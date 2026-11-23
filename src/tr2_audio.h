@@ -14,6 +14,7 @@ void tr2_audio_tick(const Tr2Level *level,const Tr2Actor *actor,const Tr2World *
 void tr2_audio_pump(void);
 void tr2_audio_close(void);
 void tr2_audio_menu(const Tr2Level *level,int sound);
+void tr2_audio_tick_loops(void);
 void tr2_audio_volume(int music,int effects);
 void tr2_audio_cut_music(int track);
 void tr2_audio_level_music(int track);

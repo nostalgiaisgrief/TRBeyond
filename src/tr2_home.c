@@ -16,6 +16,7 @@
 #include "tr2_presentation.h"
 #include "tr2_world.h"
 #include "render_interpolation.h"
+#include "render_transform.h"
 #include "tr2_render_bounds.h"
 #include "tr2_resolution.h"
 #include "render_distance.h"
@@ -51,7 +52,7 @@ static Tr2World world;
 static Tr2Actor actor;
 static int campaign_home_exit,session_level,quick_draw;
 int tr2_home_campaign_exit(void){return campaign_home_exit;}
-static int cutscene,cut1_laptop,scene_yaw,cut_pistol_hands,cut_lara_swapped;
+static int cutscene,cut1_laptop,cut3_grips,scene_yaw,cut_pistol_hands,cut_lara_swapped;
 static unsigned *cut_meshes;
 void tr2_level_cut_angle(int angle){scene_yaw=angle;}
 static Tr2CampaignTotals prior_totals;
@@ -206,12 +207,19 @@ static uint32_t hair_random;
 typedef struct Tr2RenderEntry {
     TombRenderTrack pose,root;
     int bounds[2][6];
+    int light_centre[2][3];
 } Tr2RenderEntry;
 static Tr2RenderEntry *render_entries,*render_entry;
 static size_t render_count;
 static uint64_t render_tick;
 static int render_recording,render_camera_room;
 static double render_alpha=1,render_view[16];
+static void load_view_origin(double x,double y,double z){
+    double matrix[16];tomb_render_view_origin(render_view,x,y,z,matrix);glLoadMatrixd(matrix);
+}
+static void load_view_pose(const float pose[16]){
+    double matrix[16];tomb_render_view_pose(render_view,pose,matrix);glLoadMatrixd(matrix);
+}
 static Tr2Camera render_camera_previous,render_camera_current;
 static int render_camera_key,render_camera_target,render_flip,render_cine_frame;
 static int render_shot_change;
@@ -242,7 +250,7 @@ static void render_matrix(TombRenderTrack *track,int node,int parent,int identit
 }
 static int render_sample(TombRenderTrack *track,int node,int identity){
     float matrix[16];if(!tomb_render_sample(track,render_tick,node,identity,render_alpha,matrix))return 0;
-    glLoadMatrixd(render_view);glMultMatrixf(matrix);return 1;
+    load_view_pose(matrix);return 1;
 }
 static int braid_coordinate(const float *matrix,int axis,int x,int y,int z){
     return (int)lroundf(matrix[12+axis]+matrix[axis]*x+matrix[4+axis]*y+matrix[8+axis]*z);
@@ -305,9 +313,11 @@ static void braid(void){
     for(int i=0;i<6;i++){
         glPushMatrix();
         if(valid&(UINT64_C(1)<<i)){
-            glLoadMatrixd(render_view);glTranslatef(offset[0],offset[1],offset[2]);glMultMatrixf(segments[i]);
+            double matrix[16];tomb_render_view_pose(render_view,segments[i],matrix);
+            for(int j=0;j<3;j++)matrix[12+j]+=render_view[j]*offset[0]+render_view[4+j]*offset[1]+render_view[8+j]*offset[2];
+            glLoadMatrixd(matrix);
         }else{
-            glTranslated(hair_state.point[i][0],hair_state.point[i][1],hair_state.point[i][2]);
+            load_view_origin(hair_state.point[i][0],hair_state.point[i][1],hair_state.point[i][2]);
             glRotated(hair_state.yaw[i]*(360.0/65536),0,1,0);glRotated(hair_state.pitch[i]*(360.0/65536),1,0,0);
         }
         draw_mesh(tr2_u16(model+6)+i);glPopMatrix();
@@ -371,6 +381,99 @@ static void texcoord(const Tr2Level *assets,uint16_t index,int vertex){
     const uint8_t *p=assets->textures.data+texture_index(assets,index)*20+4+vertex*4;
     glTexCoord2f(tr2_texture_coord(p),tr2_texture_coord(p+2));
 }
+/* The hardware quad dispatcher (409336) draws opaque faces immediately.
+   Keyed faces go into the polygon sort list (40a780). Keep the vertices in
+   eye space so animated objects can finish drawing before the list is flushed. */
+enum MaskedKind { MASKED_POLYGON, MASKED_SPRITE, BLENDED_SHADOW };
+typedef struct {double xyz[3];float uv[2];uint32_t rgb;} MaskedVertex;
+typedef struct {
+    MaskedVertex v[8];
+    double depth;
+    size_t order;
+    GLuint page;
+    int count,room;
+    enum MaskedKind kind;
+} MaskedFace;
+static MaskedFace *masked_faces;
+static size_t masked_count,masked_capacity;
+static int collecting_masks;
+static unsigned char *mesh_has_mask, *compiling_mask;
+
+static MaskedFace *queue_face(int count,int room,GLuint page,enum MaskedKind kind){
+    if(masked_count==masked_capacity){
+        size_t capacity=masked_capacity?masked_capacity*2:256;
+        MaskedFace *faces=realloc(masked_faces,capacity*sizeof *faces);
+        if(!faces)return NULL;
+        masked_faces=faces;masked_capacity=capacity;
+    }
+    MaskedFace *f=masked_faces+masked_count;
+    f->order=masked_count++;f->count=count;f->room=room;f->page=page;
+    f->kind=kind;f->depth=room>=0?-INFINITY:0;
+    return f;
+}
+static void queue_vertex(MaskedFace *f,int j,const double m[16],double x,double y,double z,
+                         uint32_t rgb,const uint8_t *uv){
+    MaskedVertex *v=f->v+j;
+    for(int k=0;k<3;k++)v->xyz[k]=m[k]*x+m[4+k]*y+m[8+k]*z+m[12+k];
+    v->rgb=rgb;
+    if(uv){v->uv[0]=tr2_texture_coord(uv);v->uv[1]=tr2_texture_coord(uv+2);}
+    /* 40a8a0: rooms sort by their farthest vertex, meshes by mean depth. */
+    if(f->room>=0)f->depth=fmax(f->depth,-v->xyz[2]);
+    else f->depth-=v->xyz[2]/f->count;
+}
+static int masked_order(const void *left,const void *right){
+    const MaskedFace *a=left,*b=right;
+    if(a->depth!=b->depth)return a->depth>b->depth?-1:1;
+    return a->order<b->order?-1:a->order>b->order;
+}
+static void room_scissor(unsigned room);
+static void bias_room_overlap(void);
+static void draw_masked_faces(void){
+    if(!masked_count)return;
+    qsort(masked_faces,masked_count,sizeof *masked_faces,masked_order);
+    glPushAttrib(GL_ENABLE_BIT|GL_DEPTH_BUFFER_BIT|GL_POLYGON_BIT|GL_COLOR_BUFFER_BIT|
+                 GL_TEXTURE_BIT|GL_CURRENT_BIT|GL_SCISSOR_BIT);
+    glPushMatrix();glLoadIdentity();
+    glDisable(GL_LIGHTING);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CW);
+    glEnable(GL_POLYGON_OFFSET_FILL);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    int last_room=-2,last_kind=-1;
+    for(size_t i=0;i<masked_count;i++){
+        const MaskedFace *f=masked_faces+i;
+        int room_changed=f->room!=last_room;
+        if(room_changed){
+            if(f->room>=0){glEnable(GL_SCISSOR_TEST);room_scissor((unsigned)f->room);}
+            else{glDisable(GL_SCISSOR_TEST);}
+            last_room=f->room;
+        }
+        if(room_changed || (int)f->kind!=last_kind){
+            if(f->room<0 || f->kind==MASKED_SPRITE)glEnable(GL_CLIP_PLANE0);else glDisable(GL_CLIP_PLANE0);
+        }
+        if((int)f->kind!=last_kind){
+            if(f->kind==MASKED_SPRITE)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);
+            if(f->kind==BLENDED_SHADOW){
+                glDisable(GL_ALPHA_TEST);glDisable(GL_TEXTURE_2D);glEnable(GL_BLEND);
+                glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);glDepthMask(GL_FALSE);glColor4ub(0,0,0,128);
+            }else{
+                glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.5f);glEnable(GL_TEXTURE_2D);
+                glDisable(GL_BLEND);
+                if(f->kind==MASKED_SPRITE)glDisable(GL_POLYGON_OFFSET_FILL);else bias_room_overlap();
+                /* The extra PS1-style surface pass needs the depth of solid
+                   mask texels to keep water behind foreground grilles. */
+                glDepthMask(water_style?GL_TRUE:GL_FALSE);
+            }
+            last_kind=f->kind;
+        }
+        if(f->kind!=BLENDED_SHADOW)glBindTexture(GL_TEXTURE_2D,f->page);
+        glBegin(f->kind==BLENDED_SHADOW?GL_POLYGON:f->count==4?GL_QUADS:GL_TRIANGLES);
+        for(int j=0;j<f->count;j++){
+            const MaskedVertex *v=f->v+j;
+            if(f->kind!=BLENDED_SHADOW){glColor3ub((GLubyte)(v->rgb>>16),(GLubyte)(v->rgb>>8),(GLubyte)v->rgb);glTexCoord2fv(v->uv);}
+            glVertex3dv(v->xyz);
+        }
+        glEnd();
+    }
+    glPopMatrix();glPopAttrib();masked_count=0;
+}
 /* Masked horizontal faces at the current wet/dry boundary are the water overlay. */
 static int water_surface(const Tr2Room *room,const uint8_t *face,int n){
     unsigned texture=tr2_u16(face+n*2)&0x7fff;
@@ -406,7 +509,7 @@ static int water_surfaces_init(void){
     classify_water_surfaces();
     return 1;
 }
-static uint32_t room_vertex_color(const Tr2Room *room,unsigned vertex,const uint8_t *v,int x,int y,int z,int phase){
+static int room_vertex_shade(const Tr2Room *room,unsigned vertex,const uint8_t *v,int x,int y,int z,int phase){
     int shade=tr2_i16(v+6);
     /* Root 4516ee uses the vertex effect index, not lighting2.
        Table built at 44d8be: phase * (index-16) * 512 / 31. */
@@ -414,13 +517,17 @@ static uint32_t room_vertex_color(const Tr2Room *room,unsigned vertex,const uint
     if(room->flags&1){unsigned index=room->vertices.count-vertex;int phase=(water_offsets[index&31]+(int)simulation_ticks)&31;shade+=tr2_asr(tr2_sin(phase*2048)*768,14);}
     shade=tr2_dynamic_shade(&render_light_world,x,y,z,shade);
     int depth=fog_depth(x,y,z);shade=!draw_distance_setting && depth>=20480?8191:fog_shade(shade,depth);
-    return tr2_shade_rgb(shade,camera_water || (room->flags&1));
+    return shade;
+}
+static uint32_t room_vertex_color(const Tr2Room *room,unsigned vertex,const uint8_t *v,int x,int y,int z,int phase){
+    return tr2_shade_rgb(room_vertex_shade(room,vertex,v,x,y,z,phase),camera_water || (room->flags&1));
 }
 static void room_faces(const Tr2Room *room,Tr2Span faces,int n){
     int phase=tr2_room_light_phase(level,room,light_phase);
     int wobble=!water_style && (((room->flags&1)!=0)!=camera_water);
     GLdouble view[16],projection[16];
-    if(wobble){glGetDoublev(GL_MODELVIEW_MATRIX,view);glGetDoublev(GL_PROJECTION_MATRIX,projection);}
+    if(wobble){memcpy(view,render_view,sizeof view);glGetDoublev(GL_PROJECTION_MATRIX,projection);}
+    glPushMatrix();load_view_origin(room->x,0,room->z);
     /* Room polygons are clockwise from their visible side. Drawing their backs
        exposes adjoining rooms' coplanar surfaces and causes depth fighting. */
     glPushAttrib(GL_ENABLE_BIT|GL_POLYGON_BIT);
@@ -445,15 +552,21 @@ static void room_faces(const Tr2Room *room,Tr2Span faces,int n){
             }
             if(far_count==n)continue;
         }
-        uint16_t texture=tr2_u16(p+n*2);set_texture(level,textures,texture);
+        uint16_t texture=tr2_u16(p+n*2);
+        const uint8_t *descriptor=level->textures.data+texture_index(level,texture)*20;
+        MaskedFace *queued=NULL;
+        if(collecting_masks && tr2_u16(descriptor))
+            queued=queue_face(n,(int)(room-level->rooms),textures[tr2_u16(descriptor+2)&0x7fff],MASKED_POLYGON);
+        if(!queued)set_texture(level,textures,texture);
         if(water_surface_pass)glAlphaFunc(GL_GREATER,0.25f);
-        glBegin(n==4?GL_QUADS:GL_TRIANGLES);
+        if(!queued)glBegin(n==4?GL_QUADS:GL_TRIANGLES);
         for(int j=0;j<n;j++){
             const uint8_t *v=room->vertices.data+tr2_u16(p+j*2)*12;
             int x=room->x+tr2_i16(v),y=tr2_i16(v+2),z=room->z+tr2_i16(v+4);
             uint32_t rgb=room_vertex_color(room,tr2_u16(p+j*2),v,x,y,z,phase);
-            glColor4ub((GLubyte)(rgb>>16),(GLubyte)(rgb>>8),(GLubyte)rgb,water_surface_pass?128:255);
-            texcoord(level,texture,j);
+            if(!queued)glColor4ub((GLubyte)(rgb>>16),(GLubyte)(rgb>>8),(GLubyte)rgb,water_surface_pass?128:255);
+            if(!queued)texcoord(level,texture,j);
+            double px=x,py=y,pz=z;
             /* Keep real depth. Collapsing far vertices onto one eye-ray
                distance causes z fighting and distorts crossing triangles.
                Original far shading/rejection above still determines visibility. */
@@ -466,26 +579,96 @@ static void room_faces(const Tr2Room *room,Tr2Span faces,int n){
                     tr2_water_wobble(&wx,&wy,(int)simulation_ticks,(room->flags&1)!=0,camera_water,tr2_u16(v+8));
                     wx=sx+(wx-sx)*(float)render_pixel_scale;
                     double dx=(wx-sx)*(-vz)*2/(width*projection[0]),dy=-(wy-sy)*(-vz)*2/(height*projection[5]);
-                    glVertex3d(x+view[0]*dx+view[1]*dy,y+view[4]*dx+view[5]*dy,z+view[8]*dx+view[9]*dy);
-                }else glVertex3i(x,y,z);
-            }else glVertex3i(x,y,z);
-        }glEnd();
-    }glPopAttrib();
+                    px+=view[0]*dx+view[1]*dy;py+=view[4]*dx+view[5]*dy;pz+=view[8]*dx+view[9]*dy;
+                }
+            }
+            if(queued)queue_vertex(queued,j,render_view,px,py,pz,rgb,descriptor+4+j*4);
+            else glVertex3d(px-room->x,py,pz-room->z);
+        }if(!queued)glEnd();
+    }glPopMatrix();glPopAttrib();
 }
 static int object_extended_fog(void){return world_fog && draw_distance_setting==2 && object_fog_depth>12288;}
-static void mesh_faces(const Tr2Level *assets,const GLuint *pages,const uint8_t **cursor,const uint8_t *vertices,int count_vertices,int n,int coloured,const uint8_t *lights,const uint8_t *normals,int depth,const double *smooth_matrix){
+static void mesh_faces(const Tr2Level *assets,const GLuint *pages,uint32_t mesh_index,const uint8_t **cursor,const uint8_t *vertices,int count_vertices,int n,int coloured,const uint8_t *lights,const uint8_t *normals,int depth,const double *smooth_matrix){
     int capped=smooth_matrix || object_extended_fog();
     GLdouble matrix[16];GLfloat direction[4]={0};
     if(capped && normals){if(smooth_matrix)memcpy(matrix,smooth_matrix,sizeof matrix);else glGetDoublev(GL_MODELVIEW_MATRIX,matrix);glGetLightfv(GL_LIGHT0,GL_POSITION,direction);}
+    int have_mask_matrix=0;
+    GLfloat ambient[4],diffuse[4];
     int count=tr2_u16(*cursor);*cursor+=2;
     for(int i=0;i<count;i++){
         const uint8_t *p=*cursor;*cursor+=(n+1)*2;uint16_t texture=tr2_u16(p+n*2);
-        if(coloured){glDisable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);}else set_texture(assets,pages,texture);
-        glBegin(n==4?GL_QUADS:GL_TRIANGLES);
+        uint16_t grip_face[4];int face_coloured=coloured;
+        /* The later outfit's holstered pistols also contain skin-brown
+           palette faces. Apply the same approved CUT3 correction there. */
+        if(cut3_grips && assets==level && coloured && texture==921){
+            const uint8_t *pistols=tr2_model(assets,1);
+            unsigned base=pistols?tr2_u16(pistols+6):UINT_MAX;
+            int side=pistols?(mesh_index==base+1?1:mesh_index==base+4?2:0):0;
+            if(side){
+                int a=tr2_u16(p),b=tr2_u16(p+2),c=tr2_u16(p+4);
+                if(n==4){texture=(uint16_t)(a==32?163:162);face_coloured=0;}
+                else if(n==3 && side==2 && a==35 && ((b==39 && c==40) || (b==40 && c==36))){
+                    int first=b==39;
+                    grip_face[0]=(uint16_t)(first?39:36);
+                    grip_face[1]=(uint16_t)(first?40:35);
+                    grip_face[2]=(uint16_t)(first?35:40);
+                    grip_face[3]=texture=(uint16_t)(first?178:179);
+                    p=(const uint8_t *)grip_face;face_coloured=0;
+                }
+            }
+        }
+        /* Approved authenticity exception: CUT3's alternate-outfit pistol
+           grips have two skin-textured triangles on each holster. Reuse the
+           metal grip triangles from its pistol model, preserving winding
+           and matching UVs along the shared diagonal. Source files stay intact. */
+        if(cut3_grips && assets==level && !coloured && n==3 && texture==593){
+            const uint8_t *outfit=tr2_model(assets,99);
+            unsigned base=outfit?tr2_u16(outfit+6):UINT_MAX;
+            int side=mesh_index==base+1?1:mesh_index==base+4?2:0;
+            int a=tr2_u16(p),b=tr2_u16(p+2),c=tr2_u16(p+4);
+            int first=(side==1 && a==40 && b==39 && c==35) || (side==2 && a==35 && b==39 && c==40);
+            int second=(side==1 && a==36 && b==40 && c==35) || (side==2 && a==35 && b==40 && c==36);
+            if(first || second){
+                grip_face[0]=(uint16_t)(first?39:36);
+                grip_face[1]=(uint16_t)((first==(side==1))?35:40);
+                grip_face[2]=(uint16_t)((first==(side==1))?40:35);
+                grip_face[3]=texture=(uint16_t)(first?178:179);
+                p=(const uint8_t *)grip_face;
+            }
+        }
+        const uint8_t *descriptor=NULL;
+        MaskedFace *queued=NULL;
+        if(!face_coloured && (compiling_mask || collecting_masks)){
+            descriptor=assets->textures.data+texture_index(assets,texture)*20;
+            if(tr2_u16(descriptor)){
+                if(compiling_mask)*compiling_mask=1;
+                if(collecting_masks)queued=queue_face(n,-1,pages[tr2_u16(descriptor+2)&0x7fff],MASKED_POLYGON);
+            }
+        }
+        if(queued){
+            int valid=1;
+            for(int j=0;j<n;j++)if(tr2_u16(p+j*2)>=count_vertices)valid=0;
+            if(!valid){masked_count--;continue;}
+        }
+        if(queued && !have_mask_matrix){
+            glGetDoublev(GL_MODELVIEW_MATRIX,matrix);
+            if(normals && !capped){
+                glGetFloatv(GL_LIGHT_MODEL_AMBIENT,ambient);
+                glGetLightfv(GL_LIGHT0,GL_DIFFUSE,diffuse);
+                glGetLightfv(GL_LIGHT0,GL_POSITION,direction);
+            }
+            have_mask_matrix=1;
+        }
+        if(!queued){
+            if(face_coloured){glDisable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);}else set_texture(assets,pages,texture);
+            glBegin(n==4?GL_QUADS:GL_TRIANGLES);
+        }
         for(int j=0;j<n;j++){
             int index=tr2_u16(p+j*2);if(index>=count_vertices)continue;
             const uint8_t *v=vertices+index*6;
-            uint32_t rgb=sky_mesh?tr2_shade_rgb(4095,0):lights?tr2_shade_rgb(tr2_prelit_shade(tr2_i16(lights+index*2),world_fog?object_shade:fog_shade(menu_mesh_shade,depth)),world_fog && camera_water):0xffffff;
+            /* SetupBelowWater (451d98) tints all mesh vertices, including
+               prelit statics and doors, even with the camera above water. */
+            uint32_t rgb=sky_mesh?tr2_shade_rgb(4095,0):lights?tr2_shade_rgb(tr2_prelit_shade(tr2_i16(lights+index*2),world_fog?object_shade:fog_shade(menu_mesh_shade,depth)),world_fog && object_water):0xffffff;
             if(capped && !sky_mesh){
                 int shade;
                 if(lights)shade=tr2_prelit_shade(tr2_i16(lights+index*2),object_shade);
@@ -498,14 +681,30 @@ static void mesh_faces(const Tr2Level *assets,const GLuint *pages,const uint8_t 
                     shade=object_base_light.shade+(object_base_light.divider?(int)lround((0x4000000/object_base_light.divider)*dot):0);
                 }
                 int vertex_depth=smooth_matrix?tomb_mesh_camera_distance(smooth_matrix,tr2_i16(v),tr2_i16(v+2),tr2_i16(v+4)):object_fog_depth;
-                rgb=tr2_shade_rgb(fog_shade(shade,vertex_depth),lights?camera_water:object_water);
+                rgb=tr2_shade_rgb(fog_shade(shade,vertex_depth),object_water);
+            }
+            if(queued){
+                if(normals && !capped){
+                    /* The two opposing GL lights implement one signed dot. */
+                    double dot=0,length=0,dl=0;
+                    for(int k=0;k<3;k++){
+                        double normal=0;
+                        for(int axis=0;axis<3;axis++)normal+=matrix[axis*4+k]*tr2_i16(normals+index*6+2*axis);
+                        length+=normal*normal;dl+=direction[k]*direction[k];dot+=normal*direction[k];
+                    }
+                    dot=object_base_light.divider && dl>0 && length>0?dot/sqrt(dl*length):0;
+                    rgb=0;
+                    for(int k=0;k<3;k++)rgb=(rgb<<8)|(unsigned)lround(255*fmin(1,fmax(0,ambient[k]+dot*diffuse[k])));
+                }
+                queue_vertex(queued,j,matrix,tr2_i16(v),tr2_i16(v+2),tr2_i16(v+4),rgb,descriptor+4+j*4);
+                continue;
             }
             float red=((rgb>>16)&255)/255.f,green=((rgb>>8)&255)/255.f,blue=(rgb&255)/255.f;
             if(normals)glNormal3f(tr2_i16(normals+index*6)/16384.f,tr2_i16(normals+index*6+2)/16384.f,tr2_i16(normals+index*6+4)/16384.f);
-            if(coloured){const uint8_t *c=assets->palette16+(texture>>8)*4;glColor3f(c[0]/255.f*red,c[1]/255.f*green,c[2]/255.f*blue);}
+            if(face_coloured){const uint8_t *c=assets->palette16+(texture>>8)*4;glColor3f(c[0]/255.f*red,c[1]/255.f*green,c[2]/255.f*blue);}
             else{glColor3f(red,green,blue);texcoord(assets,texture,j);}
             glVertex3s(tr2_i16(v),tr2_i16(v+2),tr2_i16(v+4));
-        }glEnd();
+        }if(!queued)glEnd();
     }
 }
 static void mesh_geometry(const Tr2Level *assets,const GLuint *pages,uint32_t index,int depth,const double *smooth_matrix){
@@ -513,12 +712,13 @@ static void mesh_geometry(const Tr2Level *assets,const GLuint *pages,uint32_t in
     int vertices_count=tr2_u16(p);p+=2;const uint8_t *vertices=p;p+=vertices_count*6;
     int normals=tr2_i16(p);p+=2;const uint8_t *lights=normals<0?p:NULL,*normal_data=normals>0?p:NULL;p+=normals<0?-normals*2:normals*6;
     glPushAttrib(GL_ENABLE_BIT);if(normal_data && !sky_mesh && !smooth_matrix && !object_extended_fog()){glEnable(GL_LIGHTING);glEnable(GL_NORMALIZE);glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);}else glDisable(GL_LIGHTING);
-    mesh_faces(assets,pages,&p,vertices,vertices_count,4,0,lights,normal_data,depth,smooth_matrix);mesh_faces(assets,pages,&p,vertices,vertices_count,3,0,lights,normal_data,depth,smooth_matrix);
-    mesh_faces(assets,pages,&p,vertices,vertices_count,4,1,lights,normal_data,depth,smooth_matrix);mesh_faces(assets,pages,&p,vertices,vertices_count,3,1,lights,normal_data,depth,smooth_matrix);
+    mesh_faces(assets,pages,index,&p,vertices,vertices_count,4,0,lights,normal_data,depth,smooth_matrix);mesh_faces(assets,pages,index,&p,vertices,vertices_count,3,0,lights,normal_data,depth,smooth_matrix);
+    mesh_faces(assets,pages,index,&p,vertices,vertices_count,4,1,lights,normal_data,depth,smooth_matrix);mesh_faces(assets,pages,index,&p,vertices,vertices_count,3,1,lights,normal_data,depth,smooth_matrix);
     glPopAttrib();
 }
 static void compile_mesh(uint32_t index){
-    glNewList(mesh_lists+index,GL_COMPILE);mesh_geometry(level,textures,index,0,NULL);glEndList();
+    compiling_mask=mesh_has_mask+index;
+    glNewList(mesh_lists+index,GL_COMPILE);mesh_geometry(level,textures,index,0,NULL);glEndList();compiling_mask=NULL;
 }
 static void draw_mesh_unculled(uint32_t index){
     if(world_fog && draw_distance_setting==DRAW_SMOOTH_FOG && !menu_mesh_shade){
@@ -530,7 +730,7 @@ static void draw_mesh_unculled(uint32_t index){
             mesh_geometry(level,textures,index,0,matrix);return;
         }
     }
-    if(menu_mesh_shade || object_extended_fog()){mesh_geometry(level,textures,index,0,NULL);return;}
+    if(menu_mesh_shade || object_extended_fog() || (collecting_masks && mesh_has_mask[index])){mesh_geometry(level,textures,index,0,NULL);return;}
     /* Prelit meshes bypass GL lighting. Their placement/room light, flares
        and fog must be added before packing vertex colours on every draw. */
     if(world_fog){
@@ -589,8 +789,21 @@ static unsigned model_mesh(uint32_t id,unsigned start,unsigned i,int track){
     if(cutscene && id==0){
         /* 43123f starts cinematic Lara with pistol-model thighs. Effects
            14/15 exchange each hand with the corresponding pistol hand. */
+        /* The outfit exchange is reversible: after CUT3 changes into the
+           wetsuit, restore the usual holster presentation. Each draw event
+           removes that side's holstered pistol as it supplies the hand. */
+        int pistol_thigh=(i==1 && (cut_pistol_hands&1)) || (i==4 && (cut_pistol_hands&2));
+        if(cut_lara_swapped && (i==1 || i==4) && (level->custom.options&TR2_CONSISTENT_WEAPONS)){
+            int sidearm=pistol_thigh?0:level->custom.sidearm;
+            if(sidearm==1)return cut_meshes[mesh];
+            if(sidearm)return weapon_mesh(tr2_weapon_model(sidearm),i,cut_meshes[mesh]);
+            /* The donor's bare thighs match the early, classic outfit;
+               CUT3's local bare thighs belong to the later wetsuit. */
+            const uint8_t *bare=weapon_assets?tr2_model(weapon_assets,0):NULL;
+            return bare?level->mesh_offsets.count+tr2_u16(bare+6)+i:mesh;
+        }
         if((!cut_lara_swapped && (i==1 || i==4)) || (i==10 && (cut_pistol_hands&2)) || (i==13 && (cut_pistol_hands&1))){
-            if((i==1 && (cut_pistol_hands&1)) || (i==4 && (cut_pistol_hands&2)))return mesh;
+            if(!cut_lara_swapped && pistol_thigh)return mesh;
             if(level->custom.options&TR2_CONSISTENT_WEAPONS){
                 if(!level->custom.sidearm)return mesh;
                 return weapon_mesh(tr2_weapon_model(level->custom.sidearm),i,mesh);
@@ -637,9 +850,8 @@ static void model(uint32_t id,int animation,double ticks,double x,double y,doubl
         for(unsigned i=0;i<meshes;i++){
             if(!(valid&(UINT64_C(1)<<i)) || render_entry->pose.nodes[i].identity!=(int)model_mesh(id,start,i,track)){sampled=0;break;}
         }
-        /* Preserve the legacy attachment fallback if its expected torso mesh
-           does not match the snapshot (normally Lara's torso is unchanged). */
-        if(id==0 && world.combat->back_weapon && render_entry->pose.nodes[7].identity!=(int)start+7)sampled=0;
+        /* The loop above validates the active outfit's torso too. The back
+           weapon must use that same interpolated torso after a mesh swap. */
     }
     double poses[2][64][16],fraction=0;
     int parents[64];
@@ -716,7 +928,7 @@ static void model(uint32_t id,int animation,double ticks,double x,double y,doubl
             while(stack-- >0)glPopMatrix();glPopMatrix();
         }
     }
-    glPushMatrix();glTranslated(x,y,z);glRotated(yaw,0,1,0);
+    glPushMatrix();if(world_fog && !render_recording && !sky_mesh)load_view_origin(x,y,z);else glTranslated(x,y,z);glRotated(yaw,0,1,0);
     glRotated(item_pitch*(360.0/65536),1,0,0);glRotated(item_roll*(360.0/65536),0,0,1);
     for(unsigned i=0;i<meshes;i++){
         int stone=(id==41 || id==43) && !(mesh_mask&(UINT64_C(1)<<i));
@@ -724,7 +936,7 @@ static void model(uint32_t id,int animation,double ticks,double x,double y,doubl
         unsigned mesh=model_mesh(id,start,i,track);
         if(stone){const uint8_t *statue=tr2_model(level,id+1);if(statue && i<tr2_u16(statue+4))mesh=tr2_u16(statue+6)+i;}
         int saved_shade=object_shade;glPushMatrix();
-        if(sampled){glLoadMatrixd(render_view);glMultMatrixf(sampled_pose[i]);}
+        if(sampled){load_view_pose(sampled_pose[i]);}
         else{
             double matrix[16];for(int j=0;j<16;j++)matrix[j]=poses[0][i][j]+(fraction>0?(poses[1][i][j]-poses[0][i][j])*fraction:0);
             glMultMatrixd(matrix);
@@ -757,10 +969,10 @@ static void model(uint32_t id,int animation,double ticks,double x,double y,doubl
                 const uint8_t *rotation_end=source->frames.data+source->frames.count*2;
                 for(int j=0;j<14 && rotation+4<=rotation_end;j++)rotation+=(tr2_u16(rotation)>>14)?2:4;
                 glPushMatrix();
-                if(sampled){glLoadMatrixd(render_view);glMultMatrixf(sampled_pose[7]);}
+                if(sampled){load_view_pose(sampled_pose[7]);}
                 else{
                     double matrix[16];for(int j=0;j<16;j++)matrix[j]=poses[0][7][j]+(fraction>0?(poses[1][7][j]-poses[0][7][j])*fraction:0);
-                    glMultMatrixd(matrix);if(render_entry)render_sample(&render_entry->pose,7,(int)start+7);
+                    glMultMatrixd(matrix);if(render_entry)render_sample(&render_entry->pose,7,(int)model_mesh(id,start,7,track));
                 }
                 glTranslatef(tr2_i32(b+4),tr2_i32(b+8),tr2_i32(b+12));rotate_frame(&rotation,rotation_end);draw_mesh(weapon_mesh(model_id,14,0));glPopMatrix();
             }
@@ -829,7 +1041,7 @@ static void room_statics(uint32_t i){
                 uint16_t mesh=tr2_u16(s+4);if(mesh>=level->mesh_offsets.count)continue;
                 int shade=placement_shade(r,p+14);
                 object_light((int)i,tr2_i32(p),tr2_i32(p+4),tr2_i32(p+8),shade);
-                glPushMatrix();glTranslatef((float)tr2_i32(p),(float)tr2_i32(p+4),(float)tr2_i32(p+8));
+                glPushMatrix();load_view_origin(tr2_i32(p),tr2_i32(p+4),tr2_i32(p+8));
                 glRotatef(tr2_u16(p+12)*(360.f/65536),0,1,0);draw_mesh(mesh);glPopMatrix();
             }
         }
@@ -869,10 +1081,16 @@ static void camera_matrix(void){
     double f[3]={sin(heading)*cos(pitch),sin(pitch),cos(heading)*cos(pitch)};
     double r[3]={cos(heading),0,-sin(heading)},u[3]={r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]},m[16]={0};
     for(int i=0;i<3;i++){m[4*i]=r[i];m[4*i+1]=u[i];m[4*i+2]=-f[i];m[12]-=r[i]*eye[i];m[13]-=u[i]*eye[i];m[14]+=f[i]*eye[i];}
-    m[15]=1;glLoadIdentity();if(world.cinematic_active)glRotated(view_roll,0,0,1);glMultMatrixd(m);
+    m[15]=1;
+    if(world.cinematic_active){double c=cos(view_roll*PI/180),s=sin(view_roll*PI/180);
+        for(int i=0;i<4;i++){double x=m[4*i],y=m[4*i+1];m[4*i]=c*x-s*y;m[4*i+1]=s*x+c*y;}}
+    memcpy(render_view,m,sizeof m);glLoadMatrixd(m);
 }
-static void sprite(int index,int x,int y,int z,uint32_t rgb){
+static void sprite(int index,int x,int y,int z,int shade,int clip_room){
     if((uint32_t)index>=level->sprites.count)return;
+    /* Hardware sprites (40b9b6..40b9d9) temporarily clear water tint.
+       Keep their authored/dynamic lighting and fog, without colour tint. */
+    uint32_t rgb=tr2_shade_rgb(shade,0);
     const uint8_t *p=level->sprites.data+index*16;unsigned tile=tr2_u16(p);if(tile>=level->tile_count)return;
     /* Root 40c030/40b6a0 projects a screen rectangle at one shared depth.
        Construct it in view space: independently transformed world-space
@@ -883,6 +1101,16 @@ static void sprite(int index,int x,int y,int z,uint32_t rgb){
     double cz=view[2]*x+view[6]*y+view[10]*z+view[14];
     int xs[4]={tr2_i16(p+8),tr2_i16(p+12),tr2_i16(p+12),tr2_i16(p+8)},ys[4]={tr2_i16(p+10),tr2_i16(p+10),tr2_i16(p+14),tr2_i16(p+14)};
     float u0=(p[2]+.5f)/256.f,v0=(p[3]+.5f)/256.f,u1=(p[2]+tr2_u16(p+4)/256.f-.5f)/256.f,v1=(p[3]+tr2_u16(p+6)/256.f-.5f)/256.f;
+    MaskedFace *face=collecting_masks?queue_face(4,clip_room,textures[tile],MASKED_SPRITE):NULL;
+    if(face){
+        face->depth=-cz;
+        for(int i=0;i<4;i++){
+            MaskedVertex *v=face->v+i;
+            v->xyz[0]=cx+xs[i];v->xyz[1]=cy-ys[i];v->xyz[2]=cz;
+            v->uv[0]=(i==0 || i==3)?u0:u1;v->uv[1]=i<2?v0:v1;v->rgb=rgb;
+        }
+        return;
+    }
     glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT);glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glBindTexture(GL_TEXTURE_2D,textures[tile]);
     glColor3ub((GLubyte)(rgb>>16),(GLubyte)(rgb>>8),(GLubyte)rgb);
     glPushMatrix();glLoadIdentity();
@@ -1006,10 +1234,21 @@ static void ground_shadow(const Tr2Actor *a,int id){
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
     /* Hardware polygon type 13 carries alpha 0x80 (40b1d0). */
     glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);glColor4f(0,0,0,128.f/255.f);
-    glPushMatrix();glTranslated(a->x,h.floor,a->z);glRotated(a->yaw*(360.0/65536),0,1,0);
+    glPushMatrix();load_view_origin(a->x,h.floor,a->z);glRotated(a->yaw*(360.0/65536),0,1,0);
     if(render_entry)render_sample(&render_entry->root,1,id);
-    glBegin(GL_POLYGON);for(int i=0;i<8;i++)glVertex3i(points[i][0],0,points[i][1]);glEnd();
+    MaskedFace *shadow=collecting_masks?queue_face(8,-1,0,BLENDED_SHADOW):NULL;
+    if(shadow){
+        double matrix[16];glGetDoublev(GL_MODELVIEW_MATRIX,matrix);
+        for(int i=0;i<8;i++)queue_vertex(shadow,i,matrix,points[i][0],0,points[i][1],0,NULL);
+    }else{glBegin(GL_POLYGON);for(int i=0;i<8;i++)glVertex3i(points[i][0],0,points[i][1]);glEnd();}
     glPopMatrix();glPopAttrib();
+}
+static void bias_room_overlap(void){
+    /* Coplanar room and mesh faces have different projected triangle edges.
+       A constant depth offset alone misses ties as the camera turns. Include
+       a quarter pixel of depth slope so the later surface wins at those angles. */
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-0.25f,-32.f);
 }
 static void render(void){
     if(water_style && water_faces_flip!=world.flip_status)classify_water_surfaces();
@@ -1026,7 +1265,7 @@ static void render(void){
     glViewport(0,0,width,height);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDisable(GL_CULL_FACE);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();double fov=world.cinematic_active?view_fov:80;double top=16*tan(fov*PI/360)*0.75,right=top*width/(height*render_pixel_scale);
-    glFrustum(-right,right,-top,top,16,render_far_distance());glMatrixMode(GL_MODELVIEW);camera_matrix();glGetDoublev(GL_MODELVIEW_MATRIX,render_view);
+    glFrustum(-right,right,-top,top,16,render_far_distance());glMatrixMode(GL_MODELVIEW);camera_matrix();
     uint8_t alternate[1024]={0},visible[1024]={0};if(cutscene){/* InitCinematicRooms 0x412060 includes every non-alternate room. */
         for(unsigned i=0;i<level->room_count;i++){visible[i]=1;room_rectangles[i][0]=room_rectangles[i][1]=-1;room_rectangles[i][2]=room_rectangles[i][3]=1;}
     }else visible_rooms(visible);
@@ -1038,8 +1277,13 @@ static void render(void){
     glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);
     object_light(-1,0,0,0,0);
     if(outside_visible){
-        /* 418d10..418d55 unions non-inside room bounds for the sky pass. */
+        /* 418a20 seeds the full viewport when the camera room has flag 8,
+           including rooms that also carry 0x40. Otherwise 418d10 builds
+           the sky bounds from the visible non-inside rooms. */
         double bounds[4]={1,1,-1,-1};
+        if((unsigned)render_camera_room<level->room_count && (level->rooms[render_camera_room].flags&8)){
+            bounds[0]=bounds[1]=-1;bounds[2]=bounds[3]=1;
+        }
         for(uint32_t i=0;i<level->room_count;i++)if(visible[i] && !(level->rooms[i].flags&64))for(int k=0;k<4;k++){
             double v=room_rectangles[i][k];if(k<2?v<bounds[k]:v>bounds[k])bounds[k]=v;
         }
@@ -1068,6 +1312,7 @@ static void render(void){
         }
         glPopMatrix();glPopAttrib();
     }
+    collecting_masks=1;
     for(uint32_t i=0;i<level->room_count;i++)if(!alternate[i] && visible[i]){room_scissor(i);draw_room(i);}
     /* Preserve the previous far clipping for statics, sprites and actors;
        all passes use the same projection/depth mapping. */
@@ -1080,15 +1325,14 @@ static void render(void){
        and accepts equal depth. Room vertices and static vertices take
        different transform paths here, so a shared plane can round apart. */
     glPushAttrib(GL_POLYGON_BIT);
-    glEnable(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(0,-4);
+    glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(0,-4);
     for(uint32_t i=0;i<level->room_count;i++)if(!alternate[i] && visible[i])room_statics(i);
     glPopAttrib();
     glEnable(GL_SCISSOR_TEST);
     for(uint32_t i=0;i<level->room_count;i++)if(!alternate[i] && visible[i]){
         room_scissor(i);
         const Tr2Room *r=level->rooms+i;
-        for(uint32_t j=0;j<r->sprites.count;j++){const uint8_t *s=r->sprites.data+j*4;const uint8_t *v=r->vertices.data+tr2_u16(s)*12;int x=r->x+tr2_i16(v),y=tr2_i16(v+2),z=r->z+tr2_i16(v+4);sprite(tr2_u16(s+2),x,y,z,room_vertex_color(r,tr2_u16(s),v,x,y,z,tr2_room_light_phase(level,r,light_phase)));}
+        for(uint32_t j=0;j<r->sprites.count;j++){const uint8_t *s=r->sprites.data+j*4;const uint8_t *v=r->vertices.data+tr2_u16(s)*12;int x=r->x+tr2_i16(v),y=tr2_i16(v+2),z=r->z+tr2_i16(v+4);sprite(tr2_u16(s+2),x,y,z,room_vertex_shade(r,tr2_u16(s),v,x,y,z,tr2_room_light_phase(level,r,light_phase)),(int)i);}
     }
     glDisable(GL_SCISSOR_TEST);
     for(uint32_t i=0;i<world.count;i++){
@@ -1109,7 +1353,7 @@ static void render(void){
             if(i<level->items.count){const uint8_t *item=level->items.data+i*24;shade=tr2_i16(item+18);
                 if(level->rooms[a->room].light_mode)shade+=(tr2_i16(item+20)-shade)*tr2_room_light_phase(level,level->rooms+a->room,light_phase)/31;}
             shade=tr2_dynamic_shade(&render_light_world,a->x,a->y,a->z,shade);
-            sprite(spr,a->x,a->y,a->z,tr2_shade_rgb(fog_shade(shade,fog_depth(a->x,a->y,a->z)),camera_water));continue;
+            sprite(spr,a->x,a->y,a->z,fog_shade(shade,fog_depth(a->x,a->y,a->z)),-1);continue;
         }
         const uint8_t *animation=level->animations.data+a->control.animation*32;
         render_entry=render_entries?render_entries+1+i:NULL;
@@ -1124,15 +1368,25 @@ static void render(void){
         }
         int depth=fog_depth(light_x,light_y,light_z);
         if(shade<0){
-            int offset[3];tr2_object_light_offset(level,a,offset);
-            light_x+=offset[0];light_y+=offset[1];light_z+=offset[2];
+            if(render_entry && render_entry->root.tick==render_tick){
+                int centre[3];
+                for(int axis=0;axis<3;axis++){
+                    int old=render_entry->light_centre[0][axis],now=render_entry->light_centre[1][axis];
+                    centre[axis]=(int)lround(old+render_alpha*(now-old));
+                }
+                light_x=centre[0];light_y=centre[1];light_z=centre[2];
+            }else{
+                int offset[3];tr2_object_light_offset(level,a,offset);
+                light_x=a->x+offset[0];light_y=a->y+offset[1];light_z=a->z+offset[2];
+            }
         }
         object_light_at_depth(a->room,light_x,light_y,light_z,shade,depth);
         model_creature=world.creatures+i;
-        /* A door frame can lie in the plane of the adjoining room wall.
-           TR2 shows the door at the Venice ladder. Bias depth toward the
-           camera without increasing the offset at grazing angles. */
-        if(door){glPushAttrib(GL_POLYGON_BIT);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(0,-32);}
+        /* TR2 accepts equal depth after room drawing. Retain the existing
+           GL workaround for now: camera-relative transforms alone do not
+           eliminate rasterization differences between coplanar triangles.
+           This bias is not a depth-bias rule found in Tomb2.exe. */
+        if(door){glPushAttrib(GL_POLYGON_BIT);bias_room_overlap();}
         model(o->id==13 && o->snow.drive.armed?51u:(uint32_t)o->id,a->control.animation,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,a->yaw*(360.0/65536),tr2_object_mesh_mask(o),a->pitch,a->control.roll,(o->id==13 || o->id==51)?o->effect_counter:0);model_creature=NULL;
         if(door)glPopAttrib();
         if(o->id==22 && o->effect_counter< -100){
@@ -1174,7 +1428,7 @@ static void render(void){
             glPushMatrix();glTranslated(a->x,a->y,a->z);glRotated(a->yaw*(360.0/65536),0,1,0);glRotated(a->pitch*(360.0/65536),1,0,0);glRotated(a->control.roll*(360.0/65536),0,0,1);if(render_entries)render_sample(&render_entries[render_darts()+i].root,0,d->id);draw_mesh(tr2_u16(m+6)+(assets==level?0:level->mesh_offsets.count));
             if(d->id==152 && ((uint16_t)d->timer&32768))draw_flare_flame(-6,6);
             glPopMatrix();}
-        for(int i=0;i<TR2_MAX_EFFECTS;i++){const Tr2Fragment *f=world.hazards->effects+i;if(!f->active || !render_visible_entry(render_effects()+i,f->room,visible))continue;if(f->object==240 || f->object==245 || f->object==247){const uint8_t *flash=tr2_model(level,f->object);if(flash){object_light(-1,0,0,0,f->shade);glPushMatrix();glTranslatef(f->x,f->y,f->z);glRotatef(f->yaw*(360.f/65536),0,1,0);glRotatef(f->pitch*(360.f/65536),1,0,0);glRotatef(f->roll*(360.f/65536),0,0,1);if(render_entries)render_sample(&render_entries[render_effects()+i].root,0,f->object);draw_mesh(tr2_u16(flash+6));glPopMatrix();}continue;}int base=sprite_index(f->object);if(base>=0){int x=f->x,y=f->y,z=f->z;render_particle_position(render_effects()+i,f->object,&x,&y,&z);sprite(base-f->mesh,x,y,z,tr2_shade_rgb(fog_shade(f->shade,fog_depth(x,y,z)),camera_water));}}
+        for(int i=0;i<TR2_MAX_EFFECTS;i++){const Tr2Fragment *f=world.hazards->effects+i;if(!f->active || !render_visible_entry(render_effects()+i,f->room,visible))continue;if(f->object==240 || f->object==245 || f->object==247){const uint8_t *flash=tr2_model(level,f->object);if(flash){object_light(-1,0,0,0,f->shade);glPushMatrix();load_view_origin(f->x,f->y,f->z);glRotatef(f->yaw*(360.f/65536),0,1,0);glRotatef(f->pitch*(360.f/65536),1,0,0);glRotatef(f->roll*(360.f/65536),0,0,1);if(render_entries)render_sample(&render_entries[render_effects()+i].root,0,f->object);draw_mesh(tr2_u16(flash+6));glPopMatrix();}continue;}int base=sprite_index(f->object);if(base>=0){int x=f->x,y=f->y,z=f->z;render_particle_position(render_effects()+i,f->object,&x,&y,&z);sprite(base-f->mesh,x,y,z,fog_shade(f->shade,fog_depth(x,y,z)),-1);}}
     }
     const uint8_t *anim=level->animations.data+actor.control.animation*32;
     int light_x=actor.x,light_y=actor.y,light_z=actor.z;render_particle_position(0,0,&light_x,&light_y,&light_z);
@@ -1186,6 +1440,7 @@ static void render(void){
         braid();
     }
     render_entry=NULL;
+    collecting_masks=0;draw_masked_faces();
     glDisable(GL_CLIP_PLANE0);
     if(water_style){
         /* Blend after opaque room geometry and actors. Keep depth testing so
@@ -1223,6 +1478,8 @@ void tr2_home_close(void){
     for(int i=0;i<1024;i++){free(water_faces[i]);water_faces[i]=NULL;}
     if(weapon_assets){glDeleteTextures((GLsizei)weapon_assets->tile_count,weapon_textures);tr2_free(weapon_assets);weapon_assets=NULL;}
     free(cut_meshes);cut_meshes=NULL;
+    free(mesh_has_mask);mesh_has_mask=NULL;
+    free(masked_faces);masked_faces=NULL;masked_count=masked_capacity=0;
     free(mesh_radius);mesh_radius=NULL;
     level=NULL;mesh_lists=0;memset(&world,0,sizeof world);memset(textures,0,sizeof textures);
 }
@@ -1254,7 +1511,7 @@ static void cut_actor(Tr2Actor *a,int id,Tr2Object *object){
             for(unsigned n=0;n<count;n++){
                 unsigned original=cut_meshes[first+n];cut_meshes[first+n]=cut_meshes[other+n];cut_meshes[other+n]=original;
             }
-            if(!object && effect==20){cut_lara_swapped=1;cut_pistol_hands=0;}
+            if(!object && effect==20){cut_lara_swapped=cut_meshes[first]!=first;cut_pistol_hands=0;}
         }
         if(effect==21 && object)object->status=3;
         if(effect==22 && object)object->status=1;
@@ -1303,6 +1560,7 @@ static int open_session(const char *root,const char *filename,int level_index,co
     const char *basename=strrchr(filename,'/');basename=basename?basename+1:filename;
     const char *backslash=strrchr(basename,'\\');
     cut1_laptop=cinema && !_stricmp(backslash?backslash+1:basename,"CUT1.TR2");
+    cut3_grips=cinema && !_stricmp(backslash?backslash+1:basename,"CUT3.TR2") && level->textures.count>593;
     if(cinema){
         cut_meshes=malloc(level->mesh_offsets.count*sizeof *cut_meshes);
         if(!cut_meshes){tr2_home_close();return 0;}
@@ -1320,7 +1578,8 @@ static int open_session(const char *root,const char *filename,int level_index,co
     if(cutscene || world.cinematic_active)camera.position.room=actor.room;
     if(cutscene || world.cinematic_active)tr2_world_camera(level,&world,&actor,&camera,&look);else for(int i=0;i<60;i++)tr2_camera_tick(level,&actor,&camera);
     mesh_radius=calloc(level->mesh_offsets.count,sizeof *mesh_radius);
-    if(!mesh_radius){tr2_home_close();return 0;}
+    mesh_has_mask=calloc(level->mesh_offsets.count,1);
+    if(!mesh_has_mask || !mesh_radius){tr2_home_close();return 0;}
     if(level_index==0 || level_index==18 || (level->custom.options&TR2_CONSISTENT_WEAPONS)){
         for(int gun=1;gun<=7;gun++)if(!tr2_model(level,tr2_weapon_model(gun))){
             snprintf(path,sizeof path,"%s/DATA/WALL.TR2",root);
@@ -1743,12 +2002,59 @@ int tr2_wall_reward_test(void){
     return world.inventory->secrets==7 && world.rewarded && world.inventory->count[141]==1 && world.combat->ammo[6]==6;
 }
 
+int tr2_cut_equipment_test(const char *root){
+    if(!open_session(root,"DATA/CUT3.TR2",-3,NULL,0,0,0,0,TR2_CONSISTENT_WEAPONS,NULL) || !weapon_assets)return 0;
+    level->custom.options|=TR2_CONSISTENT_WEAPONS;
+    world.combat->back_weapon=5;
+    unsigned base=tr2_u16(tr2_model(level,0)+6),outfit=tr2_u16(tr2_model(level,99)+6);
+    const int frames[]={100,2862,3379,3389,3640};
+    for(unsigned f=0;f<sizeof frames/sizeof *frames;f++){
+        while(actor.control.frame<frames[f] && !world.finished)tr2_home_update(1.0/30,0);
+        if(actor.control.frame!=frames[f])return 0;
+        for(int sidearm=0;sidearm<=3;sidearm++){
+            level->custom.sidearm=sidearm;
+            for(unsigned joint=1;joint<=4;joint+=3){
+                int drawn=(joint==1?frames[f]>=3389:frames[f]>=3379) && frames[f]<3640;
+                unsigned expected;
+                if(frames[f]<2861){
+                    const uint8_t *donor=tr2_model(weapon_assets,sidearm?tr2_weapon_model(sidearm):0);
+                    expected=sidearm==1?outfit+joint:level->mesh_offsets.count+tr2_u16(donor+6)+joint;
+                }else expected=drawn || !sidearm?base+joint:weapon_mesh(tr2_weapon_model(sidearm),joint,base+joint);
+                if(model_mesh(0,base,joint,0)!=expected)return 0;
+            }
+            render_capture(0);render_alpha=.5;
+            float torso[16];unsigned identity=frames[f]<2861?outfit+7:base+7;
+            if(!tomb_render_sample(&render_entries[0].pose,render_tick,7,(int)identity,render_alpha,torso))return 0;
+            tr2_home_render(width,height);
+            if(glGetError()!=GL_NO_ERROR)return 0;
+        }
+    }
+    fprintf(stderr,"TR2B CUT3: all carried sidearms and empty holsters, both outfits, separate draw events and interpolated torso attachment PASS\n");
+    return 1;
+}
 int tr2_cut_swap_test(void){
     /* CUT3 switches Lara at frame 1. CUT4 switches actor 124 at frame 630. */
     const uint8_t *swap=tr2_model(level,99);
     if(swap){
         const uint8_t *lara=tr2_model(level,0);
-        return model_mesh(0,tr2_u16(lara+6),0,0)==tr2_u16(swap+6);
+        const uint8_t *pistols=tr2_model(level,1);
+        unsigned base=tr2_u16(lara+6),gun=tr2_u16(pistols+6);
+        for(unsigned joint=0;joint<15;joint++)
+            if(model_mesh(0,base,joint,0)!=tr2_u16(swap+6)+joint)return 0;
+        /* Outfit restored, then each holster empties at its own draw event. */
+        const int frames[]={2861,3378,3379,3388,3389,3639,3640};
+        for(unsigned k=0;k<sizeof frames/sizeof *frames;k++){
+            while(actor.control.frame<frames[k] && !world.finished)tr2_home_update(1.0/30,0);
+            if(actor.control.frame!=frames[k])return 0;
+            for(unsigned joint=0;joint<15;joint++){
+                int left=frames[k]>=3379 && frames[k]<3640;
+                int right=frames[k]>=3389 && frames[k]<3640;
+                int armed=(joint==4 && !left) || (joint==10 && left) ||
+                          (joint==1 && !right) || (joint==13 && right);
+                if(model_mesh(0,base,joint,0)!=(armed?gun:base)+joint)return 0;
+            }
+        }
+        return 1;
     }
     swap=tr2_model(level,97);
     if(!swap)return 1;

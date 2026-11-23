@@ -101,11 +101,11 @@ int tr2_heights(const Tr2Level *l,Tr2Sector ref,int x,int y,int z,int chunky,Tr2
     return 1;
 }
 int tr2_query(const Tr2Level *l,int x,int y,int z,int room,Tr2Height *out,Tr2Sector *ref){Tr2Sector r;if(!tr2_find_sector(l,x,y,z,room,&r) || !tr2_heights(l,r,x,y,z,0,out))return 0;if(ref)*ref=r;return 1;}
-int tr2_water_height(const Tr2Level *l,int x,int z,int room,int *depth){
+static int water_height_at(const Tr2Level *l,int x,int y,int z,int room,int *depth){
     Tr2Sector ref;const uint8_t *s=NULL;int budget=(int)l->room_count*3+1,next;
     if(depth)*depth=TR2_NO_HEIGHT;
     do{if(!budget-- || !at(l,room,x,z,1,&ref))return TR2_NO_HEIGHT;s=sector(l,ref);if(!s)return TR2_NO_HEIGHT;next=door(l,s);if(next!=255)room=next;}while(next!=255);
-    Tr2Sector initial=ref;int water=(l->rooms[room].flags&1)!=0,surface=TR2_NO_HEIGHT;
+    int water=(l->rooms[room].flags&1)!=0,surface=TR2_NO_HEIGHT;
     while(budget--){
         next=s[water?6:4];
         if(next==255){if(water){surface=sb(s[7])*256;if(depth)*depth=32767;}break;}
@@ -113,6 +113,10 @@ int tr2_water_height(const Tr2Level *l,int x,int z,int room,int *depth){
         if(((l->rooms[next].flags&1)!=0)!=water){surface=sb(s[water?7:5])*256;break;}
         if(!at(l,next,x,z,0,&ref))return TR2_NO_HEIGHT;s=sector(l,ref);if(!s)return TR2_NO_HEIGHT;
     }
-    if(depth && *depth!=32767 && surface!=TR2_NO_HEIGHT){Tr2Height h;if(tr2_heights(l,initial,x,0,z,0,&h))*depth=h.floor-surface;}
+    /* GetWaterDepth 4326ae resolves GetFloor/GetHeight at the supplied y.
+       Using zero mistakes overhead bridges for the bottom of the water. */
+    if(depth && *depth!=32767 && surface!=TR2_NO_HEIGHT){Tr2Height h;if(tr2_query(l,x,y,z,room,&h,NULL))*depth=h.floor-surface;}
     return surface;
 }
+int tr2_water_height(const Tr2Level *l,int x,int z,int room,int *depth){return water_height_at(l,x,0,z,room,depth);}
+int tr2_water_depth(const Tr2Level *l,int x,int y,int z,int room){int depth;water_height_at(l,x,y,z,room,&depth);return depth;}

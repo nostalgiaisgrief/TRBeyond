@@ -48,7 +48,7 @@ if ($RunTests) { $testDefines += '-DTOMB_BUILD_TESTS' }
 $optimization = if ($Debug) { '-O0' } else { '-O2' }
 $outputName = if ($Debug) { 'tomb_preview_debug.exe' } else { 'tomb_preview.exe' }
 $sourceNames = @('enemies.c','creature_move.c','navigation.c','creature.c','pistols.c','hazards.c','dos_camera.c','object_contact.c','objects.c','slide.c','sound_win.c','sound.c','coop_lan.c','preview.c','room_visibility.c','gym.c','follow_camera.c','air.c','water.c','ledge.c','playtest.c','movement.c','animation.c','ground.c','collision.c','terrain.c','static.c','preview_pose.c','preview_camera.c','level.c','visual.c','lara_start.c','geometry.c','item_height.c')
-$sourceNames += 'tr3_title.c','tr3_level.c','vr.c','shooter.c','atlantean.c','cinematic.c','movie.c','folly.c','peru.c','render_interpolation.c','lighting.c','ui_dialog.c','save.c','city.c','combat.c','combat_fixture.c','interface.c','ring.c','text.c','inventory.c','pickup.c','pickup_runtime.c','progression.c'
+$sourceNames += 'tr3_home.c','tr3_title.c','tr3_level.c','vr.c','shooter.c','atlantean.c','cinematic.c','movie.c','folly.c','peru.c','render_interpolation.c','lighting.c','ui_dialog.c','save.c','city.c','combat.c','combat_fixture.c','interface.c','ring.c','text.c','inventory.c','pickup.c','pickup_runtime.c','progression.c'
 $sources = $sourceNames | ForEach-Object { Join-Path $PSScriptRoot "src\$_" }
 $sources += (Join-Path $PSScriptRoot 'src/tr2_level.c'),(Join-Path $PSScriptRoot 'src/tr2_menu.c')
 # TR2 object contact, triggers and camera form one dependency graph.

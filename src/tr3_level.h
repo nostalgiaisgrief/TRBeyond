@@ -23,6 +23,7 @@ typedef struct {
     int lara;
     int object_floors;
     Tr3Span cinematic_frames;
+    void *home_world;
 } Tr3Level;
 
 uint16_t tr3_u16(const uint8_t *p);

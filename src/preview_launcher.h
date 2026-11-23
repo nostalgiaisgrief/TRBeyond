@@ -12,6 +12,7 @@ static LRESULT CALLBACK launcher_window_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp
     if(msg==WM_PAINT){PAINTSTRUCT p;BeginPaint(w,&p);EndPaint(w,&p);return 0;}
     if(msg==WM_KILLFOCUS){launcher_input=0;return 0;}
     if(msg==WM_SYSKEYDOWN && wp==VK_RETURN && (lp&(1L<<29))){if(!(lp&(1L<<30)))toggle_fullscreen(w);return 0;}
+    if(msg==WM_SYSCOMMAND && (wp&0xfff0)==SC_KEYMENU)return 0;
     if(msg==WM_KEYDOWN){
         if(!(lp&(1L<<30))){
             if(wp==VK_LEFT || wp==VK_NUMPAD4)launcher_input|=TOMB_RING_LEFT;

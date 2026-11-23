@@ -1,0 +1,409 @@
+/* Owned PC executable: SwitchCollision 45c170, SwitchControl 45cc60,
+   SwitchTrigger 45ccb0, TriggerActive 421d80, DoorControl 459260.
+   Sector overlays retain the original loaded bytes for reference probes. */
+#include "tr3_course.h"
+#include "tr3_target.h"
+#include "tr3_creature_mood.h"
+#include "tr3_winston.h"
+#include "tr3_quad.h"
+#include "tr3_pistols.h"
+#include "tr3_flare.h"
+
+typedef struct {Tr3Lot lot;Tr3NavNode *nodes;int index,enabled,mood,max_turn,flags,target[3];} HomeCreature;
+static void world_creatures(Tr3Home *h);
+static void world_zipline_control(Tr3Home *h,Tr3HomeItem *p);
+static void world_blocks_init(Tr3Home *h);
+static void world_block_control(Tr3Home *h,Tr3HomeItem *p);
+static void world_flare_control(Tr3Home *h,Tr3HomeItem *p);
+typedef struct {int enabled,completed;int camera_pose[5];int camera_defer,fixed_active,fixed_index,fixed_last,fixed_timer,fixed_target,fixed_was,fixed_return;uint16_t fixed_flags[1024];unsigned count;const uint8_t *original_boxes;uint8_t track_flags[128];int pad_latched,targets_reset;Tr3Course course;HomeCreature creatures[2];uint32_t control_random,draw_random;Tr3Quad quad;Tr3QuadInput quad_input;int quad_index,quad_exhaust;Tr3Pistols pistols;Tr3GunShell shells[256];uint8_t shell_alive[256];Tr3Flare flare;int flare_count,flare_light_count,flare_lights[32][7];int inventory[8],inventory_choice,inventory_request,inventory_keys,inventory_denial[3];int pistols_owned,gun_smoke[2],gun_light[7],impact_count;Tr3Spark impacts[32];int audio_count;Tr3HomeSound audio[32];Tr3HomeItem items[];} HomeWorld;
+int tr3_home_completed(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled && w->completed;}
+static int world_vehicle(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled?w->course.vehicle:-1;}
+static void world_sound(Tr3Home *h,int id,int room,int x,int y,int z,unsigned flags){HomeWorld *w=h->level->home_world;if(w->audio_count<32)w->audio[w->audio_count++]=(Tr3HomeSound){id,room,x,y,z,flags};}
+int tr3_home_world_sounds(const Tr3Home *h,const Tr3HomeSound **out){HomeWorld *w=h->level->home_world;*out=w?w->audio:NULL;return w && w->enabled?w->audio_count:0;}
+/* Initial room lists are populated by head insertion. ItemNewRoom inserts
+   moved items at the head too; retain that order for CreatureCreature. */
+static void world_link_room(HomeWorld *w,Tr3HomeItem *p){
+    if(p->linked_room==p->room)return;
+    unsigned last=0;for(unsigned i=0;i<w->count;i++)if(w->items[i].room_order>last)last=w->items[i].room_order;
+    p->room_order=last+1;p->linked_room=p->room;
+}
+static void world_activate(HomeWorld *w,Tr3HomeItem *p){
+    if(p->active)return;
+    unsigned last=0;for(unsigned i=0;i<w->count;i++)if(w->items[i].active_order>last)last=w->items[i].active_order;
+    p->active_order=last+1;p->active=p->status=1;
+}
+int tr3_home_course(const Tr3Home *h,Tr3CourseSnapshot *out){HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return 0;memcpy(out,&w->course,sizeof *out);return 1;}
+void tr3_home_set_records(Tr3Home *h,const unsigned records[2][10]){HomeWorld *w=h->level->home_world;if(w && w->enabled)memcpy(w->course.records,records,sizeof w->course.records);}
+static int world_switch(int object){return object==118 || object==128 || object==129;}
+static int world_door(int object){return object>=131 && object<=138;}
+const Tr3HomeItem *tr3_home_item(const Tr3Home *h,unsigned index){
+    HomeWorld *w=h->level->home_world;
+    return w && w->enabled && index<w->count?w->items+index:NULL;
+}
+static const uint8_t *world_sector(const Tr3Level *l,int room,int x,int z){
+    if((unsigned)room>=l->room_count)return NULL;
+    const Tr3Room *r=l->rooms+room;
+    int sx=(x-r->x)>>10,sz=(z-r->z)>>10;
+    return (unsigned)sx<r->nx && (unsigned)sz<r->nz?r->sectors.data+8*(sx*r->nz+sz):NULL;
+}
+static int world_portal(const Tr3Level *l,const uint8_t *s){
+    if(!s)return -1;
+    unsigned pos=tr3_u16(s);
+    /* GetDoor 4222b0 skips a floor and ceiling tilt before the portal. */
+    for(int i=0;i<3 && pos && pos+1<l->floors.count;i++){
+        unsigned cmd=tr3_u16(l->floors.data+2*pos);
+        if((cmd&31)==1)return tr3_u16(l->floors.data+2*(pos+1));
+        if((cmd&32768) || ((cmd&31)!=2 && (cmd&31)!=3))break;
+        pos+=2;
+    }
+    return -1;
+}
+/* InitialiseDoor 458e50 chooses the box beyond a wall portal, at the same
+   coordinates as its saved sector. ShutThatDoor/OpenThatDoor 458dc0/458e10
+   toggle the blockable box's 0x4000 bit as well as closing/opening geometry. */
+static int world_door_box(const Tr3Level *l,const Tr3HomeItem *p,int side){
+    const uint8_t *s=p->door_sectors[side];if(!s)return 2047;
+    int next=world_portal(l,s);
+    if((unsigned)next<l->room_count){
+        int dx=side<2?(p->yaw==16384?-1024:p->yaw==-16384?1024:0):0;
+        int dz=side<2?(p->yaw==0?-1024:p->yaw==-32768?1024:0):0;
+        s=world_sector(l,next,p->x+dx,p->z+dz);if(!s)return 2047;
+    }
+    unsigned box=(tr3_u16(s+2)>>4)&2047;
+    return box<l->boxes.count && (tr3_u16(l->boxes.data+8*box+6)&0x8000)?(int)box:2047;
+}
+static void world_door_open(Tr3Level *l,Tr3HomeItem *p,int open){
+    for(int side=0;side<4;side++){
+        int box=world_door_box(l,p,side);if(box==2047)continue;
+        uint8_t *flags=(uint8_t *)l->boxes.data+8*box+6;
+        unsigned value=tr3_u16(flags);value=open?value&~0x4000u:value|0x4000u;
+        flags[0]=(uint8_t)value;flags[1]=(uint8_t)(value>>8);
+    }
+    p->open=open;
+}
+/* Owned loader 481a4f initializes 256 item slots. */
+static unsigned world_capacity(const Tr3Level *l){return l->items.count<256?256:l->items.count;}
+int tr3_home_enable_world(Tr3Home *h){
+    Tr3Level *l=h->level;
+    if(!l->home_world)l->home_world=calloc(1,sizeof(HomeWorld)+world_capacity(l)*sizeof(Tr3HomeItem)+2*(l->boxes.count+1)*sizeof(Tr3NavNode)+l->boxes.count*8);
+    HomeWorld *w=l->home_world;if(!w)return 0;
+    const uint8_t *original_boxes=w->original_boxes?w->original_boxes:l->boxes.data;
+    memset(w,0,sizeof(HomeWorld)+world_capacity(l)*sizeof(Tr3HomeItem));w->original_boxes=original_boxes;
+    uint8_t *boxes=(uint8_t *)((Tr3NavNode *)(w->items+world_capacity(l))+2*(l->boxes.count+1));memcpy(boxes,original_boxes,l->boxes.count*8);l->boxes.data=boxes;w->count=l->items.count;w->enabled=1;
+    w->control_random=w->draw_random=0xd371f947u;
+    for(int i=0;i<2;i++){w->creatures[i].index=-1;w->creatures[i].nodes=(Tr3NavNode *)(w->items+world_capacity(l))+i*(l->boxes.count+1);}
+    w->course.vehicle=w->quad_index=-1;
+    w->pistols.target=-1;w->inventory_choice=-1;w->fixed_index=w->fixed_last=w->fixed_target=-1;
+    for(unsigned i=0;i<l->cameras.count && i<1024;i++)w->fixed_flags[i]=tr3_u16(l->cameras.data+16*i+14);
+    for(unsigned i=0;i<w->count;i++){
+        Tr3HomeItem *p=w->items+i;const uint8_t *raw=l->items.data+24*i;
+        p->object=tr3_u16(raw);p->room=tr3_u16(raw+2);p->x=tr3_i32(raw+4);p->y=tr3_i32(raw+8);p->z=tr3_i32(raw+12);p->yaw=tr3_i16(raw+16);
+        p->linked_room=p->room;p->room_order=p->active_order=i+1;
+        p->flags=tr3_u16(raw+22);p->other_room=-1;
+        const uint8_t *m=tr3_model(l,(unsigned)p->object);
+        p->animation=m?tr3_u16(m+16):0;
+        if((unsigned)p->animation>=l->animations.count)p->animation=0;
+        const uint8_t *a=l->animations.data+32*p->animation;
+        p->frame=tr3_u16(a+16);p->state=p->goal=tr3_u16(a+6);
+        if(p->object==30)p->health=8;
+        if(p->object==16){w->quad_index=(int)i;w->quad.momentum_yaw=(int16_t)p->yaw;}
+        if(p->object==360 || p->object==361){p->health=20;w->creatures[p->object-360].index=(int)i;}
+        if(p->flags&0x100){p->status=3;p->flags&=~0x100;}
+        if((p->flags&0x3e00)==0x3e00){p->flags=(p->flags&~0x3e00)|0x4000;p->active=p->status=1;}
+        if(world_door(p->object)){
+            int dx=p->yaw==16384?-1024:p->yaw==-16384?1024:0;
+            int dz=p->yaw==0?-1024:p->yaw==-32768?1024:0;
+            p->door_sectors[0]=world_sector(l,p->room,p->x+dx,p->z+dz);
+            int alt=l->rooms[p->room].alternate;
+            p->door_sectors[1]=world_sector(l,alt,p->x+dx,p->z+dz);
+            int next=world_portal(l,p->door_sectors[0]);p->other_room=next;
+            if((unsigned)next<l->room_count){
+                p->door_sectors[2]=world_sector(l,next,p->x,p->z);
+                p->door_sectors[3]=world_sector(l,l->rooms[next].alternate,p->x,p->z);
+            }
+            world_door_open(l,p,0);
+        }
+    }
+    world_blocks_init(h);
+    return 1;
+}
+static int world_block_floor(const Tr3Level *l,const uint8_t *s,int floor){
+    HomeWorld *w=l->home_world;if(!w || !w->enabled)return floor;
+    for(unsigned i=0;i<w->count;i++){
+        const Tr3HomeItem *p=w->items+i;
+        if(p->object>=97 && p->object<=100 && p->door_sectors[0]==s)floor=p->floor;
+    }
+    return floor;
+}
+static int world_closed(const Tr3Level *l,const uint8_t *s){
+    HomeWorld *w=l->home_world;if(!w || !w->enabled)return 0;
+    for(unsigned i=0;i<w->count;i++){
+        Tr3HomeItem *p=w->items+i;
+        if(world_door(p->object) && !p->open)for(int j=0;j<4;j++)if(p->door_sectors[j]==s)return 1;
+    }
+    return 0;
+}
+static int world_active(Tr3HomeItem *p){
+    int result=!(p->flags&0x4000);
+    if((p->flags&0x3e00)!=0x3e00 || p->timer==-1)return !result;
+    if(p->timer && !--p->timer)p->timer=-1;
+    return result;
+}
+/* Trapdoor footprint and height callbacks, owned EXE 46e590..46e6e1.
+   The outdoor monkey bars are six closed object-139 trapdoors. Their
+   underside is 256 units below the top, and each spans two sectors. */
+static int world_trapdoor_contains(const Tr3HomeItem *p,int x,int z){
+    int dx=(x>>10)-(p->x>>10),dz=(z>>10)-(p->z>>10);
+    return (p->yaw==0 && !dx && (dz==0 || dz==1)) ||
+        (p->yaw==-32768 && !dx && (dz==0 || dz==-1)) ||
+        (p->yaw==16384 && !dz && (dx==0 || dx==1)) ||
+        (p->yaw==-16384 && !dz && (dx==0 || dx==-1));
+}
+static void world_object_heights(const Tr3Home *h,int room,int x,int y,int z,int *floor,int *ceiling,int *type){
+    HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;
+    const Tr3Level *l=h->level;const uint8_t *s=world_sector(l,room,x,z);if(!s)return;
+    unsigned at=tr3_u16(s);
+    /* GetHeight/GetCeiling dispatch the object references in floor data,
+       irrespective of whether their gameplay trigger is currently active. */
+    while(at && at<l->floors.count){
+        unsigned cmd=tr3_u16(l->floors.data+2*at++),kind=cmd&31;
+        if(kind==4){
+            at++; /* Trigger flags, not an object reference. */
+            while(at<l->floors.count){
+                unsigned action=tr3_u16(l->floors.data+2*at++),op=(action>>10)&15,index=action&1023;
+                if(op==0 && index<w->count){
+                    const Tr3HomeItem *p=w->items+index;
+                    if(p->object==139 && !p->state && world_trapdoor_contains(p,x,z)){
+                        if(y<=p->y && p->y<*floor){*floor=p->y;*type=0;}
+                        if(y>p->y && p->y>*ceiling)*ceiling=p->y+256;
+                    }
+                }
+                if(op==1 && at<l->floors.count)action=tr3_u16(l->floors.data+2*at++);
+                if(action&32768)break;
+            }
+        }else if(kind==1 || kind==2 || kind==3 || (kind>=7 && kind<=18))at++;
+        if(cmd&32768)break;
+    }
+}
+static void world_animate(const Tr3Level *l,Tr3HomeItem *p){
+    p->hit=p->touch=0;
+    const uint8_t *a=l->animations.data+32*p->animation;p->frame++;
+    unsigned first=tr3_u16(a+26),count=tr3_u16(a+24);
+    for(unsigned i=0;p->state!=p->goal && i<count && first+i<l->changes.count;i++){
+        const uint8_t *c=l->changes.data+6*(first+i);
+        if(tr3_u16(c)!=p->goal)continue;
+        unsigned base=tr3_u16(c+4),n=tr3_u16(c+2);
+        for(unsigned j=0;j<n && base+j<l->ranges.count;j++){
+            const uint8_t *r=l->ranges.data+8*(base+j);
+            if(p->frame<tr3_i16(r) || p->frame>tr3_i16(r+2))continue;
+            p->animation=tr3_u16(r+4);p->frame=tr3_u16(r+6);
+            a=l->animations.data+32*p->animation;p->state=tr3_u16(a+6);if(p->required==p->state)p->required=0;i=count;break;
+        }
+    }
+    if(p->frame>tr3_u16(a+18)){
+        unsigned at=tr3_u16(a+30);
+        static const unsigned args[]={0,3,2,0,0,2,2};
+        for(unsigned i=0;i<tr3_u16(a+28) && at<l->commands.count;i++){
+            unsigned op=tr3_u16(l->commands.data+2*at++);if(op>6)break;
+            if(op==4)p->status=2;
+            if(op==1){const uint8_t *v=l->commands.data+2*at;int x=tr3_i16(v),z=tr3_i16(v+4);p->x+=(x*sine(p->yaw+16384)+z*sine(p->yaw))>>14;p->y+=tr3_i16(v+2);p->z+=(z*sine(p->yaw+16384)-x*sine(p->yaw))>>14;}
+            if(op==2){p->fall=tr3_i16(l->commands.data+2*at);p->speed=tr3_i16(l->commands.data+2*at+2);p->gravity=1;}
+            at+=args[op];
+        }
+        p->animation=tr3_u16(a+20);p->frame=tr3_u16(a+22);
+        int state=tr3_u16(l->animations.data+32*p->animation+6);
+        if(state!=p->state)p->goal=p->state=state;
+        if(p->required==p->state)p->required=0;
+    }
+    a=l->animations.data+32*p->animation;
+    /* AnimateItem 420756: emit at the command frame, before applying motion.
+       Home's world objects use the ordinary room-conditioned sound path. */
+    HomeWorld *audio=l->home_world;unsigned command=tr3_u16(a+30);
+    for(unsigned i=0;i<tr3_u16(a+28) && command<l->commands.count;i++){
+        unsigned op=tr3_u16(l->commands.data+2*command++),words=op==1?3:(op==2 || op==5 || op==6)?2:0;
+        if(command+words>l->commands.count)break;
+        const uint8_t *args=l->commands.data+2*command;command+=words;
+        if(op==5 && tr3_i16(args)==p->frame && audio && audio->enabled && audio->audio_count<32 && (unsigned)p->room<l->room_count){
+            unsigned sound=tr3_u16(args+2),condition=sound&0xc000;
+            if(!condition || condition==((l->rooms[p->room].flags&1)?0x8000u:0x4000u))
+                audio->audio[audio->audio_count++]=(Tr3HomeSound){sound&0x3fff,p->room,p->x,p->y,p->z,0};
+        }
+    }
+    if(p->gravity){p->fall=(int16_t)(p->fall+(p->fall<128?6:1));p->y+=p->fall;}
+    else p->speed=(int16_t)((tr3_i32(a+8)+(int64_t)(p->frame-tr3_i16(a+16))*tr3_i32(a+12))>>16);
+    p->x+=(p->speed*sine(p->yaw))>>14;p->z+=(p->speed*sine(p->yaw+16384))>>14;
+}
+static void world_reset_targets(Tr3Home *h){
+    HomeWorld *w=h->level->home_world;if(w->targets_reset)return;
+    w->course.targets=0;
+    for(unsigned i=0;i<w->count;i++){
+        Tr3HomeItem *p=w->items+i;if(p->object!=30)continue;
+        const uint8_t *model=tr3_model(h->level,30);if(!model)continue;
+        Tr3Target t;tr3_target_reset(h->level,&t,tr3_u16(model+16));
+        p->animation=t.animation;p->frame=t.frame;p->state=t.state;p->goal=t.goal;
+        p->active=p->status=p->required=p->roll=p->pitch=p->age=p->flags=p->item_flags[2]=0;p->health=t.health;
+        w->course.targets++;
+    }
+    w->targets_reset=1;
+}
+static unsigned world_target(Tr3Home *h,Tr3HomeItem *p){
+    const uint8_t *model=tr3_model(h->level,30);if(!model)return 0;
+    Tr3Target t={p->state,p->goal,p->animation,p->frame,p->health,p->age,p->pitch,p->item_flags[0],p->item_flags[1],p->item_flags[2],p->status,p->hit};
+    unsigned events=tr3_target_control(h->level,&t,tr3_u16(model+16));
+    if(events&TR3_TARGET_HIT_SOUND)world_sound(h,119,p->room,p->x,p->y,p->z,0);
+    if(events&TR3_TARGET_FALL_SOUND)world_sound(h,120,p->room,p->x,p->y,p->z,0);
+    if(events&TR3_TARGET_RESET_SOUND)world_sound(h,119,p->room,p->x,p->y,p->z,0x2000004);
+    p->state=t.state;p->goal=t.goal;p->animation=t.animation;p->frame=t.frame;p->health=t.health;p->age=t.age;p->pitch=t.pitch;
+    p->item_flags[0]=t.velocity;p->item_flags[1]=t.bounces;p->item_flags[2]=t.destroyed;
+    HomeWorld *w=h->level->home_world;
+    if(events&TR3_TARGET_DIRTY)w->targets_reset=0;
+    if((events&TR3_TARGET_CLEAR_AIM) && w->pistols.target==(int)(p-w->items))w->pistols.target=-1;
+    if(events&TR3_TARGET_SCORED)w->course.targets--;
+    if(events&TR3_TARGET_REMOVE)p->active=0;
+    if(events&TR3_TARGET_ANIMATE)world_animate(h->level,p);
+    return events;
+}
+static void world_control(Tr3Home *h){
+    h->switch_track=0;
+    HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;
+    w->impact_count=0;
+    w->audio_count=0;w->flare_light_count=0;w->fixed_active=0;w->fixed_index=w->fixed_target=-1;
+    if(w->course.running)w->course.ticks++;
+    if(w->course.penalty_time>0)w->course.penalty_time--;
+    if(w->course.lap_time>0)w->course.lap_time--;
+    for(unsigned i=0;i<w->count;i++){
+        Tr3HomeItem *p=w->items+i;if(!p->active)continue;
+        if(p->object==179){world_flare_control(h,p);continue;}
+        if(p->object==127){world_zipline_control(h,p);continue;}
+        if(p->object>=97 && p->object<=100){world_block_control(h,p);continue;}
+        if(p->object==30){world_target(h,p);continue;}
+        if(world_switch(p->object)){
+            p->flags|=0x3e00;
+            if(!world_active(p) && !(p->flags&0x100)){p->goal=1;p->timer=0;}
+        }else if(p->object==139){
+            if(world_active(p)){if(!p->state)p->goal=1;}
+            else if(p->state==1)p->goal=0;
+        }else if(world_door(p->object)){
+            if(world_active(p)){if(p->state==0)p->goal=1;else world_door_open(h->level,p,1);}
+            else{if(p->state==1)p->goal=0;else world_door_open(h->level,p,0);}
+        }else if(p->object==319 || p->object==330 || p->object==331){p->visual_active=world_active(p);continue;}
+        else continue;
+        world_animate(h->level,p);
+    }
+    world_creatures(h);
+}
+static int world_switch_trigger(Tr3HomeItem *p,int timer){
+    if(p->status!=2)return !!(p->flags&0x100);
+    if(p->state==0 && timer>0){p->timer=timer==1?1:timer*30;p->status=1;}
+    else{p->active=p->status=0;if(p->once)p->flags|=0x100;}
+    return 1;
+}
+static void world_collisions(Tr3Home *h,unsigned keys){
+    HomeWorld *w=h->level->home_world;
+    if(!w || !w->enabled || !(keys&TR3_ACTION) || h->hands_busy || h->gravity || h->state!=2 || h->animation!=103)return;
+    for(unsigned i=0;i<w->count;i++){
+        Tr3HomeItem *p=w->items+i;
+        if(!world_switch(p->object) || p->status || (p->flags&0x100) || h->y!=p->y)continue;
+        if(abs((int16_t)(h->yaw-p->yaw))>5460 || abs(h->pitch)>1820 || abs(h->roll)>1820)continue;
+        int dx=h->x-p->x,dz=h->z-p->z;
+        if(abs(dx)>1024 || abs(dz)>1024)continue;
+        int x=(dx*sine(p->yaw+16384)-dz*sine(p->yaw))>>14;
+        int z=(dz*sine(p->yaw+16384)+dx*sine(p->yaw))>>14;
+        if(x < -220 || x>220 || z<292 || z>512)continue;
+        h->yaw=p->yaw;
+        if(p->object!=129){
+            int distance=p->object==118?362:292;
+            h->x=p->x+((distance*sine(p->yaw))>>14);h->z=p->z+((distance*sine(p->yaw+16384))>>14);h->pitch=h->roll=0;
+        }
+        int on=p->state==1;
+        set_anim(h,p->object==128?197:p->object==118?(on?195:196):(on?63:64),-1);
+        h->state=on?40:41;h->goal=2;h->hands_busy=1;
+        p->goal=on?0:1;p->active=p->status=1;world_animate(h->level,p);return;
+    }
+}
+static void world_triggers_kind(Tr3Home *h,int room,int heavy){
+    HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;
+    int pad_latched=w->pad_latched;if(!heavy)w->pad_latched=0;
+    const Tr3Level *l=h->level;const uint8_t *s=world_sector(l,room,h->x,h->z);
+    for(unsigned hops=0;s && s[4]!=255 && hops<l->room_count;hops++)s=world_sector(l,s[4],h->x,h->z);
+    if(!s || world_closed(l,s))return;
+    unsigned at=tr3_u16(s);
+    while(at && at<l->floors.count){
+        unsigned cmd=tr3_u16(l->floors.data+2*at++),kind=cmd&31;
+        if(kind==4){
+            if(at>=l->floors.count)return;
+            unsigned flags=tr3_u16(l->floors.data+2*at++),type=(cmd>>8)&63;
+            int timer=flags&255,allowed=heavy?type==5:(type==0 || type==9),switch_off=0;
+            if(heavy && type!=5)return;
+            /* TestTriggers 421685 and the Lara controller's 43e989 tail:
+               contact remains latched across adjacent pad sectors, including
+               airborne frames, until a non-pad sector is visited. */
+            if(type==1 || type==6){
+                w->pad_latched=pad_latched;
+                if(h->y==tr3_home_floor(h,h->x,h->y,h->z) && !pad_latched){allowed=1;w->pad_latched=1;}
+            }
+            if(type==2 || type==3 || type==4){
+                if(at>=l->floors.count)return;
+                unsigned index=tr3_u16(l->floors.data+2*at++)&1023;
+                if(type==2 && index<w->count){
+                    Tr3HomeItem *p=w->items+index;
+                    if(flags&0x100)p->once=1;
+                    allowed=world_switch_trigger(p,timer);switch_off=p->state==1;
+                }
+                /* KeyTrigger 45cd50: consume only after Lara releases her hands. */
+                if(type==3 && index<w->count && w->items[index].status==1 && h->hands_busy!=1){w->items[index].status=2;allowed=1;}
+                /* PickupTrigger 45cda0 consumes INVISIBLE exactly once. */
+                if(type==4 && index<w->count && w->items[index].status==3){
+                    w->items[index].status=2;allowed=1;
+                }
+            }
+            while(at<l->floors.count){
+                unsigned action=tr3_u16(l->floors.data+2*at++),target=action&1023,op=(action>>10)&15;
+                if(op==0 && allowed && target<w->count){
+                    Tr3HomeItem *p=w->items+target;
+                    /* TestTriggers 42175b / 4218cb: anti-triggers clear all
+                       code bits and reverse state, with their own once bit.
+                       They do not remove the object from the active list. */
+                    if(type==6 || type==9){
+                        if(!(p->flags&0x80)){
+                            p->timer=timer==1?1:timer*30;
+                            p->flags&=~0x7e00;
+                            if(flags&0x100)p->flags|=0x80;
+                        }
+                    }else if(!(p->flags&(type==2?0x40:0x100))){
+                        p->timer=timer==1?1:timer*30;
+                        if(type==2){p->flags^=flags&0x3e00;if(flags&0x100)p->flags|=0x40;}
+                        else p->flags|=flags&0x3e00;
+                        if((p->flags&0x3e00)==0x3e00){if(flags&0x100)p->flags|=0x100;world_activate(w,p);}
+                    }
+                }
+                /* Home switch CD cues, original 423140. Ordinary training
+                   floor cues remain handled by the existing Home audio path. */
+                if(op==8 && type==2 && allowed && target>1 && target<128){
+                    unsigned mask=(flags>>8)&63;
+                    if(target==2 || (w->track_flags[target]&mask)!=mask){
+                        w->track_flags[target]|=(uint8_t)mask;h->switch_track=(int)target;
+                    }
+                }
+                /* FinishLevel 421c68; Home gameflow returns to title at 483a10. */
+                if(op==7 && allowed)w->completed=1;
+                if(op==9 && allowed && target>=28 && target<=37 && target!=32){tr3_course_effect(&w->course,(int)target);if(target==30)world_reset_targets(h);}
+                if(op==1 && at<l->floors.count){
+                    action=tr3_u16(l->floors.data+2*at++);
+                    if(target<l->cameras.count && target<1024){
+                        /* RefreshCamera 421370 precedes switch eligibility. */
+                        if((int)target==w->fixed_last){w->fixed_index=(int)target;if(w->fixed_timer>=0 && !h->looking)w->fixed_active=1;else w->fixed_timer=-1;}
+                        if(allowed && !(w->fixed_flags[target]&0x100) && !h->looking && !(type==2 && timer && switch_off) && ((int)target!=w->fixed_last || type==2)){
+                            w->fixed_index=(int)target;w->fixed_timer=(action&255)*30;w->fixed_active=1;
+                            if(action&0x100)w->fixed_flags[target]|=0x100;
+                        }
+                    }
+                }
+                if(op==6 && target<w->count && w->fixed_active)w->fixed_target=(int)target;
+                if(action&32768)break;
+            }
+        }else if(kind==1 || kind==2 || kind==3 || (kind>=7 && kind<=18))at++;
+        if(cmd&32768)break;
+    }
+}
+static void world_triggers(Tr3Home *h,int room){world_triggers_kind(h,room,0);}

@@ -455,6 +455,16 @@ void tr2_enemy_finish(Tr2World *w,int index){
 }
 int tr2_enemy_enable(const Tr2Level *l,Tr2World *w,int index){
     if((uint32_t)index>=w->count)return 0;Tr2Object *o=w->objects+index;Tr2Creature *c=w->creatures+index;Tr2Lot *lot=&c->lot;
+    /* Recover aquatic creatures saved with a stale room by older TR2B
+       movement code. Keep their position; only repair an invalid box when
+       the portal lookup supplies a valid one in the actual room. */
+    if((o->id==25 || o->id==28 || o->id==29) && box_at(l,&o->pose)<0){
+        Tr2Sector s;
+        if(tr2_find_sector(l,o->pose.x,o->pose.y,o->pose.z,o->pose.room,&s)){
+            Tr2Actor resolved=o->pose;resolved.room=(int16_t)s.room;
+            if(box_at(l,&resolved)>=0){o->pose.room=resolved.room;tr2_world_room(w,index,s.room);}
+        }
+    }
     if(lot->nodes)return 1;
     if((o->id<15 || o->id>18) && o->id!=20 && o->id!=21 && o->id!=25 && o->id!=28 && o->id!=29 && o->id!=30 && o->id!=31 && o->id!=34 && o->id!=32 && o->id!=33 && o->id!=36 && o->id!=38 && !tr2_xian_enemy(o->id) && !tr2_tibetan_enemy(o->id) && o->id!=47 && o->id!=49 && o->id!=50 && o->id!=51 && o->id!=39 && o->id!=214)return 0;
     int box=box_at(l,&o->pose);if(box<0)return 0;
@@ -505,7 +515,9 @@ static void diver_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
         creature_float(l,w,index);return;
     }
     Tr2EnemyInfo info;int box,enemy_box;
-    if(!tr2_enemy_info(l,&c->lot,a,lara,0,&info,&box,&enemy_box))return;
+    /* Object29's pivot_length is 50 (Tomb2.exe object setup). AIInfo
+       measures aim angle and distance from this forward-offset point. */
+    if(!tr2_enemy_info(l,&c->lot,a,lara,50,&info,&box,&enemy_box))return;
     tr2_enemy_target(l,c,a,lara,box,enemy_box,0,info.distance,&w->random_state);
     int visible=0,rooms[1024],count=0;
     Tr2Position from={a->x,a->y,a->z,a->room,0},to={lara->x,lara->y,lara->z,lara->room,0};

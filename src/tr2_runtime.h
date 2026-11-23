@@ -67,6 +67,7 @@ int tr2_heights(const Tr2Level *l,Tr2Sector ref,int x,int y,int z,int chunky,Tr2
 int tr2_query(const Tr2Level *l,int x,int y,int z,int room,Tr2Height *out,Tr2Sector *sector);
 void tr2_bridge_height(int id,int object_y,int yaw,int x,int y,int z,int *floor,int *ceiling);
 int tr2_water_height(const Tr2Level *l,int x,int z,int room,int *depth);
+int tr2_water_depth(const Tr2Level *l,int x,int y,int z,int room);
 void tr2_water_control(const Tr2Level *l,Tr2Actor *actor,Tr2Water *water,uint32_t input);
 void tr2_water_tick(const Tr2Level *l,Tr2Actor *actor,Tr2Water *water,uint32_t input);
 void tr2_player_tick(const Tr2Level *l,Tr2Actor *actor,Tr2Water *water,uint32_t input);

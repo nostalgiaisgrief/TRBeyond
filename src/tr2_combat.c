@@ -326,7 +326,17 @@ void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t inp
         else if(g->arms[0].frame==13){w->level->custom.sidearm=g->weapon;sound(a,6);}
         return;
     }
-    if(a->gun_status==3){int frames[2]={g->arms[0].frame,g->arms[1].frame};if(tr2_pistol_holster(g))a->gun_status=0;for(int i=0;i<2;i++)if(frames[i]==13)sound(a,7);g->torso_yaw=(int16_t)((g->arms[0].aim.yaw+g->arms[1].aim.yaw)/4);g->torso_pitch=(int16_t)((g->arms[0].aim.pitch+g->arms[1].aim.pitch)/4);return;}
+    if(a->gun_status==3){
+        int frames[2]={g->arms[0].frame,g->arms[1].frame};
+        if(tr2_pistol_holster(g))a->gun_status=0;
+        for(int i=0;i<2;i++)if(frames[i]==13)sound(a,7);
+        /* 42d29c skips the head and torso update while Look is held. */
+        if(!(input&TR2_LOOK)){
+            g->torso_yaw=(int16_t)((g->arms[0].aim.yaw+g->arms[1].aim.yaw)/4);
+            g->torso_pitch=(int16_t)((g->arms[0].aim.pitch+g->arms[1].aim.pitch)/4);
+        }
+        return;
+    }
     if(a->gun_status!=4)return;
     if(input&TR2_ACTION)tr2_target_info(l,w,a);else g->target=-1;
     if(g->target<0)tr2_new_target(l,w,a);

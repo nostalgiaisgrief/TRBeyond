@@ -33,6 +33,7 @@ int tr2_wall_ammo_hud_test(void);
 int tr2_wall_water_fog_test(void);
 int tr2_home_campaign_exit(void);
 int tr2_cut_swap_test(void);
+int tr2_cut_equipment_test(const char *root);
 int tr2_cut_camera_test(int frame,int cut);
 int tr2_cut_actor_test(void);
 int tr2_cut1_pistols_test(int frame);

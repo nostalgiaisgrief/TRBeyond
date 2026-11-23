@@ -271,6 +271,7 @@ static int custom_campaign_test(void){
  if(!start_campaign_level(18,0,0) || !skip_from_inventory_test() || campaign_screen!=PLAY || !tr2_unarmed_shower_test())return 0;
  campaign_events();if(!home_transition() || campaign_screen!=FINAL_RESULTS)return 0;
  fprintf(stderr,"TR2B unarmed Home Sweet Home skip with Consistent Weapons: shower, shotgun reveal and final statistics PASS\n");
+ if(!tr2_cut_equipment_test(asset_root))return 0;
  launch_options=0;DeleteFileA(path);
  if(!return_to_title())return 0;
  fprintf(stderr,"TR2B enhancements: autosave, restore, sidearms, drawn rifle carry, cutscene and seven shower weapon meshes: PASS\n");

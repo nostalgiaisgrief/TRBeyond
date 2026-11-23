@@ -478,6 +478,12 @@ static void menu_tick(double dt){
  if(campaign_screen!=PLAY)return;
  ring_fraction+=dt*60;
  while(ring_fraction>=1 && running){ring_fraction-=1;remember_ring();
+  /* DisplayInventory calls SOUND_EndScene (422605) every frame. The
+     stopwatch page renews cue 113 (44fe10); putting it away stops renewal. */
+  if(home_session){
+   tr2_audio_tick_loops();
+   if(title_page==8 && page_ready() && !return_item && !ring_exit)menu_sound(113);
+  }
   if(ring_switch){
    ring_open=fmax(0,ring_open-1.0/24);
    if(ring_open<1e-8){ring_open=0;}

@@ -119,7 +119,12 @@ static void mesh_geometry(uint32_t index,int depth){
     const uint8_t *p=level->mesh_data.data+tr2_u32(level->mesh_offsets.data+index*4)+10;
     int vertices_count=tr2_u16(p);p+=2;const uint8_t *vertices=p;p+=vertices_count*6;
     int normals=tr2_i16(p);p+=2;const uint8_t *lights=normals<0?p:NULL,*normal_data=normals>0?p:NULL;p+=normals<0?-normals*2:normals*6;
-    glPushAttrib(GL_ENABLE_BIT);if(normal_data){glEnable(GL_LIGHTING);glEnable(GL_NORMALIZE);glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);}else glDisable(GL_LIGHTING);
+    /* TR2's object polygon path (408ea0/405840) rejects backfaces in
+       inventory too. Keycards have coplanar, opposite-facing front/back
+       polygons; drawing both makes their two textures fight for depth. */
+    glPushAttrib(GL_ENABLE_BIT|GL_POLYGON_BIT);
+    glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CW);
+    if(normal_data){glEnable(GL_LIGHTING);glEnable(GL_NORMALIZE);glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);}else glDisable(GL_LIGHTING);
     mesh_faces(&p,vertices,vertices_count,4,0,lights,normal_data,depth);mesh_faces(&p,vertices,vertices_count,3,0,lights,normal_data,depth);
     mesh_faces(&p,vertices,vertices_count,4,1,lights,normal_data,depth);mesh_faces(&p,vertices,vertices_count,3,1,lights,normal_data,depth);
     glPopAttrib();

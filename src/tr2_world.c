@@ -186,6 +186,9 @@ int tr2_cd_track(int cue){
 }
 void tr2_object_animate(const Tr2Level *l,Tr2Object *o){
     Tr2Actor *a=&o->pose;int old=a->control.current;const uint8_t *p=l->animations.data+a->control.animation*32;
+    /* AnimateItem 4146ce clears hit_status after this tick's controller
+       has used it. Leaving it set makes aquatic creatures repeatedly flee. */
+    a->control.flags&=(uint16_t)~16u;
     int ending=a->control.frame+1>tr2_i16(p+18);
     /* The shared step implements frame ranges, translations and sound commands. */
     /* AnimateItem 414717/4147e4 consumes required_state only at a range
@@ -194,6 +197,15 @@ void tr2_object_animate(const Tr2Level *l,Tr2Object *o){
     if(w && w->creatures && (uintptr_t)o>=(uintptr_t)w->objects &&
        (uintptr_t)o<(uintptr_t)(w->objects+w->count))required=&w->creatures[o-w->objects].required;
     tr2_animate_required(l,a,required);
+    /* AnimateItem 41485f uses SFX_WATER for aquatic animation sounds.
+       SoundEffect 43f48f accepts them only in an underwater camera room. */
+    if((o->id>=25 && o->id<=29) &&
+       ((unsigned)l->listener_room>=l->room_count || !(l->rooms[l->listener_room].flags&1))){
+        int count=0;for(int i=0;i<a->event_count;i++)if(a->event_kind[i]!=5){
+            a->event_kind[count]=a->event_kind[i];a->event_value[count++]=a->event_value[i];
+        }
+        a->event_count=count;
+    }
     if(ending){if(a->control.current!=old)a->control.goal=a->control.current;
         unsigned at=tr2_u16(p+30);static const int lengths[]={0,3,2,0,0,2,2};
         for(int n=0;n<tr2_i16(p+28) && at<l->commands.count;n++){int op=tr2_i16(l->commands.data+at++*2);if(op<1 || op>6)break;if(op==4)o->status=2;at+=(unsigned)lengths[op];}}
@@ -278,7 +290,19 @@ int tr2_flip_command(Tr2World *w,int kind,int index,int type,int flags){
 }
 void tr2_world_trigger(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t at,int heavy){
     if(!at)return;int header=floor_word(l,at++);
-    if((header&255)==5){if(!heavy && (!(a->control.flags&8) || a->control.water_status))a->control.health=-1;if(header&32768)return;header=floor_word(l,at++);}
+    if((header&255)==5){
+        /* TestTriggers 415207 and LavaBurn 442e30 compare floor heights,
+           not the gravity flag: sliding above a death pit is still safe.
+           LavaBurn also rejects an upper floor over the lethal floor. */
+        Tr2Height here,bottom;
+        if(!heavy && a->control.health>=0 &&
+           tr2_query(l,a->x,a->y,a->z,a->room,&here,NULL) &&
+           (a->y==here.floor || a->control.water_status) &&
+           tr2_query(l,a->x,32000,a->z,a->room,&bottom,NULL) && here.floor==bottom.floor){
+            a->control.health=-1;a->control.flags|=16;
+        }
+        if(header&32768)return;header=floor_word(l,at++);
+    }
     if((header&255)==6){if(header&32768)return;header=floor_word(l,at++);}
     if((header&255)!=4)return;int type=(header>>8)&63,flags=floor_word(l,at++);if(flags<0)return;
     /* Refresh the camera before checking the switch state (original 0x4150d0). */
@@ -304,10 +328,19 @@ void tr2_world_trigger(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t at,int
         else if(o->status!=3)return;
         o->status=2;
     }
-    if(type==2){int n=floor_word(l,at++)&1023;if((uint32_t)n>=w->count)return;Tr2Object *o=w->objects+n;if(o->status!=2)return;
+    if(type==2){int n=floor_word(l,at++)&1023;if((uint32_t)n>=w->count)return;Tr2Object *o=w->objects+n;
         switch_off=o->pose.control.current==1; /* Root 41532d: timed switch reset. */
-        if(o->pose.control.current==0 && (flags&255)>0){o->timer=(int16_t)((flags&255)==1?1:(flags&255)*30);o->status=1;}
-        else{o->active=0;o->status=0;}}
+        if(o->id==92){
+            /* SwitchTrigger 438e41: the wheel fires once as it turns.
+               Finishing its animation only removes it from the active list. */
+            if(o->status==2){o->active=0;o->status=0;return;}
+            if(!o->pose.control.current || (o->flags&256))return;
+            o->flags|=256;
+        }else{
+            if(o->status!=2)return;
+            if(o->pose.control.current==0 && (flags&255)>0){o->timer=(int16_t)((flags&255)==1?1:(flags&255)*30);o->status=1;}
+            else{o->active=0;o->status=0;}
+        }}
     for(unsigned limit=0;limit<l->floors.count;limit++){
         int cmd=floor_word(l,at++);if(cmd<0)return;int n=cmd&1023,kind=(cmd>>10)&15;
         if(kind==0 && (uint32_t)n<w->count){Tr2Object *o=w->objects+n;

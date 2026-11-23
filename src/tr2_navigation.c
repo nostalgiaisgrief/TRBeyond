@@ -239,7 +239,10 @@ void tr2_creature_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int tu
             }else if(a->y+bounds[2]+dy<h.ceiling){
                 if(a->y+bounds[2]<h.ceiling){a->x=ox;a->z=oz;dy=lot->fly;}else dy=0;
             }
-            a->y+=dy;room=ref.room;
+            a->y+=dy;
+            /* CreatureAnimation 0x40fc65 resolves the room again after a
+               floor/ceiling collision may have restored the old X/Z. */
+            sector_box(l,a->x,y,a->z,ref.room,&room);
         }
         int pitch=a->speed?tr2_word(tr2_atan(a->speed,-dy)):0;pitch=clamp(pitch,-3640,3640);
         a->pitch=tr2_word(clamp(pitch,a->pitch-182,a->pitch+182));

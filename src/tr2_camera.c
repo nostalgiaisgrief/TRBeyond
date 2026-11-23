@@ -100,7 +100,7 @@ uint32_t tr2_look_input(Tr2Look *v,const Tr2Actor *a,uint32_t input){
     int rolling=(input&TR2_ROLL)!=0;
     int vertical=held && !a->extra_animation && (state==10 || state==56 ||
         (a->control.health>0 && ((state==2 && (!rolling || a->control.water_status==4)) ||
-                                 (state==13 && !rolling))));
+                                 (state==13 && !rolling) || state==33)));
     v->blocked_next_tick=0;
     if(!a->extra_animation)switch(state){
         case 8: case 12: case 21: case 22: case 26: case 27: case 36: case 37:

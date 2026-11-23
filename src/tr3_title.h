@@ -8,4 +8,8 @@ int tr3_title_begin(int play_music);
 void tr3_title_tick(unsigned buttons);
 void tr3_title_draw(int width,int height);
 void tr3_title_end(void);
+void tr3_home_input(unsigned keys);
+int tr3_home_failed(void);
+int tr3_home_route_test(int width,int height);
+int tr3_home_visual_test(int scene,int width,int height);
 #endif

@@ -172,6 +172,9 @@ static void ground_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_
     a->y+=run && floor>=50?50:floor;
 }
 void tr2_ground_tick(const Tr2Level *l,Tr2Actor *a,uint32_t input){
+    /* Tomb2.exe 0x427e52: fast-fall scream is tested before AnimateLara
+       advances fall speed. Queue it after animation, which resets events. */
+    int fall_scream=a->control.current==9 && a->fall_speed==154;
     Tr2Contact c={0};c.radius=100;c.old[0]=a->x;c.old[1]=a->y;c.old[2]=a->z;c.old_state=a->control.current;c.old_animation=a->control.animation;c.old_frame=a->control.frame;
     tr2_ground_control(l,a,input);
     int roll=a->control.roll;a->control.roll=(int16_t)(roll< -182?roll+182:roll>182?roll-182:0);
@@ -183,4 +186,5 @@ void tr2_ground_tick(const Tr2Level *l,Tr2Actor *a,uint32_t input){
     c.flags=(c.old_state>=56 && c.old_state<=61)?0:24;
     if(!tr2_player_object_contacts(l,a,input,&c))ground_collision(l,a,&c,input);
     Tr2Sector ref;if(tr2_find_sector(l,a->x,a->y-381,a->z,a->room,&ref))a->room=(int16_t)ref.room;
+    if(fall_scream && a->event_count<16){int i=a->event_count++;a->event_kind[i]=5;a->event_value[i]=30;}
 }

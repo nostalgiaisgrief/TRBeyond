@@ -189,6 +189,7 @@ static void frontend_gun_power(uint32_t *options,unsigned input){
  mode=(mode+((input&TOMB_RING_LEFT)?3:1))%4;
  *options=(*options&~(uint32_t)TOMB_GUN_POWER_MASK)|((uint32_t)mode<<TOMB_GUN_POWER_SHIFT);
 }
+enum { PREF_DEFAULTS, PREF_QUALITY_OF_LIFE, PREF_CUSTOMISE, PREF_COUNT };
 static void frontend_finish_preferences(void){
  if(menu_role==2){new_game_menu=COOP_ADDRESS_PAGE;address_selected=1;menu_error[0]=0;return;}
  if(!new_game_custom_id){new_game_menu=5;return;}
@@ -266,11 +267,11 @@ static int frontend_input(unsigned *input){
   int page=(i->frame-i->open_frame)/5;
   if(new_game_menu && new_game_menu<4){
    if(new_game_menu==3){
-    if(*input&TOMB_RING_BACK){new_game_menu=2;new_game_row=1;}
+    if(*input&TOMB_RING_BACK){new_game_menu=2;new_game_row=PREF_CUSTOMISE;}
     else frontend_gameplay_input(1,&new_game_row,*input);
     *input=0;return 0;
    }
-   int rows=new_game_menu==1?(menu_role?1:4):2;
+   int rows=new_game_menu==1?(menu_role?1:4):PREF_COUNT;
    if(*input&16 && new_game_row>0)--new_game_row;
    if(*input&32 && new_game_row<rows-1)++new_game_row;
    if(*input&TOMB_RING_BACK){
@@ -284,14 +285,23 @@ static int frontend_input(unsigned *input){
      if(new_game_row==TOMB_MODE_VR && !xr_open()){snprintf(menu_error,sizeof menu_error,"%.95s",xr.error);}
      else{new_game_mode=new_game_row;new_game_menu=2;new_game_row=0;menu_error[0]=0;}
     }
-    else if(new_game_menu==2){new_game_custom=new_game_row!=0;if(new_game_custom){new_game_menu=3;new_game_row=-1;customise_page=0;}else{new_game_options=0;frontend_finish_preferences();}}
+    else if(new_game_menu==2){
+     new_game_preference=new_game_row;
+     if(new_game_preference==PREF_CUSTOMISE){new_game_menu=3;new_game_row=-1;customise_page=0;}
+     else{
+      new_game_options=new_game_preference==PREF_QUALITY_OF_LIFE?
+          TOMB_AUTOSAVE|TOMB_CONSISTENT_WEAPONS|TOMB_SHOW_LEVEL_NAME:0;
+      if(menu_role==2)new_game_options&=COOP_VISUAL_OPTIONS;
+      frontend_finish_preferences();
+     }
+    }
    }
    *input=0;return 0;
   }
   if(new_game_menu==COOP_WAIT_PAGE || new_game_menu==COOP_ADDRESS_PAGE){
    if(*input&TOMB_RING_BACK || (new_game_menu==COOP_WAIT_PAGE && (*input&TOMB_RING_SELECT))){
-    if(new_game_menu==COOP_WAIT_PAGE){coop_lan_close();menu_session=0;new_game_menu=menu_role==2?COOP_ADDRESS_PAGE:new_game_custom_id?2:5;}
-    else{new_game_menu=2;new_game_row=new_game_custom;}
+    if(new_game_menu==COOP_WAIT_PAGE){coop_lan_close();menu_session=0;new_game_menu=menu_role==2?COOP_ADDRESS_PAGE:new_game_custom_id?2:5;if(new_game_menu==2)new_game_row=new_game_preference;}
+    else{new_game_menu=2;new_game_row=new_game_preference;}
     menu_error[0]=0;
    }else if(new_game_menu==COOP_ADDRESS_PAGE && (*input&TOMB_RING_SELECT))menu_coop_wait();
    *input=0;return 0;
@@ -302,7 +312,7 @@ static int frontend_input(unsigned *input){
    if((*input&32) && new_game_row<3 && (campaign_for_load || menu_role!=2))++new_game_row;
    if(new_game_row==-1 && (*input&(TOMB_RING_LEFT|TOMB_RING_RIGHT))){
     menu_role=(menu_role+((*input&TOMB_RING_LEFT)?2:1))%3;
-    new_game_mode=launch_vr?TOMB_MODE_VR:0;new_game_options=0;new_game_custom=0;new_game_custom_id=0;menu_error[0]=0;
+    new_game_mode=launch_vr?TOMB_MODE_VR:0;new_game_options=0;new_game_preference=0;new_game_custom_id=0;menu_error[0]=0;
    }
    if(*input&TOMB_RING_BACK){new_game_menu=0;new_game_row=0;campaign_for_load=0;menu_error[0]=0;}
    else if((*input&TOMB_RING_SELECT) && new_game_row<0){
@@ -327,7 +337,7 @@ static int frontend_input(unsigned *input){
    if(*input&16 && index>(menu_role==1 && campaign_level_at(0)==0?1:0))--index;
    if(*input&32 && index<count-1)++index;
    new_game_level=campaign_level_at(index);
-   if(*input&TOMB_RING_BACK){new_game_menu=new_game_custom?3:2;new_game_row=0;if(new_game_custom)frontend_gameplay_options(1,&new_game_row);}
+   if(*input&TOMB_RING_BACK){new_game_menu=new_game_preference==PREF_CUSTOMISE?3:2;new_game_row=new_game_preference;if(new_game_menu==3)frontend_gameplay_options(1,&new_game_row);}
    else if((*input&TOMB_RING_SELECT) && menu_role==1)menu_coop_wait();
    else if(*input&TOMB_RING_SELECT){new_game_menu=0;menu_action=2;tomb_ring_finish_item(r,71);}
    *input=0;return 0;
@@ -348,7 +358,7 @@ static int frontend_input(unsigned *input){
   else if(*input&TOMB_RING_SELECT){
    if(page==0 && title_mode){menu_role=0;campaign_for_load=1;new_game_menu=4;new_game_row=CAMPAIGN_TR;}
    else if(page==0 || (page==1 && !title_mode && (level_number!=0 || passport_save))){frontend_open_slots(page);}
-   else if(page==1 && (title_mode || (level_number==0 && !passport_save))){menu_role=0;campaign_for_load=0;new_game_menu=4;new_game_row=CAMPAIGN_TR;new_game_options=0;new_game_custom=0;new_game_custom_id=0;new_game_mode=launch_vr?TOMB_MODE_VR:0;new_game_level=1;menu_error[0]=0;}
+   else if(page==1 && (title_mode || (level_number==0 && !passport_save))){menu_role=0;campaign_for_load=0;new_game_menu=4;new_game_row=CAMPAIGN_TR;new_game_options=0;new_game_preference=0;new_game_custom_id=0;new_game_mode=launch_vr?TOMB_MODE_VR:0;new_game_level=1;menu_error[0]=0;}
    else{menu_action=page+1;tomb_ring_finish_item(r,71);}*input=0;
   }
  }else if(i->object==73 && !title_mode){
@@ -537,14 +547,14 @@ static void frontend_overlay(void){
  if(i->object==71){
   if(new_game_menu && new_game_menu<4){
    if(new_game_menu==3){frontend_gameplay_overlay(1,new_game_row);return;}
-   int rows=new_game_menu==1?(menu_role?1:4):2;
+   int rows=new_game_menu==1?(menu_role?1:4):PREF_COUNT;
    tomb_dialog_layout(71,new_game_row,1,entries);
    entries[0].panel_width=380;entries[0].panel_height=40+18*rows;entries[1].panel_width=376;
    frontend_entry(entries," ",0);frontend_entry(entries+1,new_game_menu==1?"Select Mode":new_game_menu==2?"Select Gameplay":"Customise Gameplay",0);
    for(int row=0;row<rows;row++){char text[100];
     entries[row+2]=(TombDialogEntry){0,-270+18*row,TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM,row==new_game_row?360:0,16};
     if(new_game_menu==1)snprintf(text,sizeof text,"%s",new_game_modes[row]);
-    else if(new_game_menu==2)snprintf(text,sizeof text,"%s",new_game_gameplay[row]);
+    else if(new_game_menu==2)snprintf(text,sizeof text,"%s",row==PREF_QUALITY_OF_LIFE?"Play with Quality of Life Changes":new_game_gameplay[row==PREF_CUSTOMISE]);
     if(entries[row+2].panel_width)entries[row+2].panel_width=360;frontend_entry(entries+row+2,text,0);
    }if(menu_error[0])ui_text(0,-40,menu_error,TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM);return;
   }

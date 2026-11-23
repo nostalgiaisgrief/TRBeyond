@@ -147,7 +147,7 @@ static TombInventory level_inventory;
 static int load_next_level(void);
 static int title_mode,options_ring,death_menu,slot_menu,slot_current,menu_action,option_row;
 static int new_game_menu,new_game_level=1;
-static int new_game_row,new_game_custom,new_game_mode,controls_page;
+static int new_game_row,new_game_preference,new_game_mode,controls_page;
 static int launch_vr;
 static int new_game_custom_id;
 enum { COOP_ADDRESS_PAGE=9,COOP_WAIT_PAGE };
@@ -929,26 +929,98 @@ static int lara(void){
         ok=draw_lara_actor(NULL,&partner);
     return ok;
 }
-/* Eight-segment bolts and two branches. Drawing randomness is independent of
-   gameplay; the controller fixes the target and branch seed for each pulse. */
+#include "lightning.h"
+typedef struct LightningDrawState {
+    TombLightning bolt;
+    uint64_t tick;
+    uint32_t pulse;
+    int timer,ready;
+    int32_t ends[3][3];
+} LightningDrawState;
+static LightningDrawState *lightning_states;
+static size_t lightning_count;
+static void lightning_reset(void){
+    free(lightning_states);lightning_states=NULL;lightning_count=0;
+}
+static void lightning_view_point(const GLdouble view[16],const int32_t world[3],int32_t point[3]){
+    for(int axis=0;axis<3;axis++){
+        double value=view[12+axis];
+        for(int j=0;j<3;j++)value+=view[4*j+axis]*world[j];
+        /* OpenGL looks down -Z with +Y up; DOS uses +Z forward and +Y down. */
+        point[axis]=(int32_t)llround(value*(axis? -16384:16384));
+    }
+}
+static void lightning_vertex(const int32_t p[3],double xoffset){
+    glVertex3d(p[0]/16384.0+xoffset,-p[1]/16384.0,-p[2]/16384.0);
+}
 static void draw_lightning(const TombObject *o){
     if(render_recording || o<objects.items || o>=objects.items+objects.count)return;
-    const TombCreature *c=objects.enemies->items+(o-objects.items);if(!(c->flags&1))return;
-    float points[8][3];uint32_t seed=c->touch^(uint32_t)c->required*0x9e3779b9u;
-    for(int i=0;i<8;i++){
-        float t=i/7.f;points[i][0]=o->actor.x+(c->target_x-o->actor.x)*t;points[i][1]=o->actor.y+(c->target_y-o->actor.y)*t;points[i][2]=o->actor.z+(c->target_z-o->actor.z)*t;
-        if(i && i<7)for(int j=0;j<3;j++){seed=seed*1664525u+1013904223u;points[i][j]+=((int)(seed>>24)-128)*2.f;}
+    size_t index=(size_t)(o-objects.items);
+    const TombCreature *c=objects.enemies->items+index;
+    if(lightning_count!=objects.count){
+        lightning_reset();lightning_states=calloc(objects.count,sizeof *lightning_states);
+        if(!lightning_states)return;lightning_count=objects.count;
     }
+    LightningDrawState *state=lightning_states+index;
+    if(!(c->flags&1)){state->ready=0;return;}
+    if(!state->ready || state->pulse!=c->touch || c->required>state->timer){
+        memset(&state->bolt,0,sizeof state->bolt);
+        state->pulse=c->touch;state->bolt.random=c->touch;
+        state->ends[0][0]=c->target_x;state->ends[0][1]=c->target_y;state->ends[0][2]=c->target_z;
+        uint32_t seed=c->touch;
+        for(int branch=0;branch<2;branch++){
+            state->bolt.branch[branch]=tomb_lightning_random(&seed)*7/32767;
+            memcpy(state->ends[branch+1],state->ends[0],sizeof state->ends[0]);
+            state->ends[branch+1][0]+=tomb_lightning_random(&seed)*1024/32767;
+            state->ends[branch+1][2]+=tomb_lightning_random(&seed)*1024/32767;
+        }
+        state->ready=1;state->tick=UINT64_MAX;
+    }
+    /* Advance once per game tick so high refresh rates and stereo views
+       cannot multiply the original 30 Hz lightning motion. */
+    if(state->tick!=render_tick){
+        tomb_lightning_step(&state->bolt);state->tick=render_tick;
+    }
+    state->timer=c->required;
+    GLdouble view[16];glGetDoublev(GL_MODELVIEW_MATRIX,view);
+    int32_t origin[3]={o->actor.x,o->actor.y,o->actor.z},start[3],ends[3][3];
+    lightning_view_point(view,origin,start);
+    for(int i=0;i<3;i++)lightning_view_point(view,state->ends[i],ends[i]);
+    TombLightningSegment segments[24];
+    int count=tomb_lightning_build(&state->bolt,start,(const int32_t (*)[3])ends,segments);
     glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_LINE_BIT|GL_DEPTH_BUFFER_BIT);
-    glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);glDepthMask(GL_FALSE);glLineWidth(2.f);glColor3f(.65f,.8f,1.f);
-    glBegin(GL_LINE_STRIP);for(int i=0;i<8;i++)glVertex3fv(points[i]);glEnd();
-    seed=c->touch;
-    for(int branch=0;branch<2;branch++){
-        int start=tomb_control_random(&seed)*7/32767;float end[3]={(float)c->target_x, (float)c->target_y,(float)c->target_z};
-        end[0]+=tomb_control_random(&seed)*1024/32767;end[2]+=tomb_control_random(&seed)*1024/32767;
-        glBegin(GL_LINE_STRIP);glVertex3fv(points[start]);for(int j=1;j<=4;j++){float t=j/4.f;glVertex3f(points[start][0]+(end[0]-points[start][0])*t+(j<4?((j&1)?50.f:-50.f):0),points[start][1]+(end[1]-points[start][1])*t,points[start][2]+(end[2]-points[start][2])*t);}glEnd();
+    glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);glLineWidth(1);
+    float colours[2][3]={{0,0,1},{1,1,1}};
+    if(!settings_full_colour && !visual->rgba_tiles){
+        for(int colour=0;colour<2;colour++){
+            int best=0,distance=INT_MAX;
+            for(int entry=0;entry<256;entry++){
+                int sum=0;
+                for(int channel=0;channel<3;channel++){
+                    int delta=visual->palette[entry*3+channel]-(int)(colours[colour][channel]*63);
+                    sum+=delta*delta;
+                }
+                if(sum<distance){distance=sum;best=entry;}
+            }
+            for(int channel=0;channel<3;channel++)colours[colour][channel]=visual->palette[best*3+channel]/63.f;
+        }
     }
-    glPopAttrib();
+    glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
+    for(int i=0;i<count;i++){
+        TombLightningSegment *segment=segments+i;
+        if(segment->a[2]<10*16384 || segment->b[2]<10*16384)continue;
+        /* DOS InsertLightning 10b28 projects a blue strip and white centre.
+           Full resolution enlarges the DOS High reference presentation. */
+        int reference_width=settings_detail==0?320:settings_detail==3?384:640;
+        double thickness=(double)(reference_width/(segment->branch?16:6));
+        glColor3fv(colours[0]);glBegin(GL_QUADS);
+        lightning_vertex(segment->a,0);lightning_vertex(segment->a,thickness);
+        lightning_vertex(segment->b,thickness);lightning_vertex(segment->b,0);glEnd();
+        glColor3fv(colours[1]);glBegin(GL_LINES);
+        lightning_vertex(segment->a,thickness*.5);lightning_vertex(segment->b,thickness*.5);glEnd();
+    }
+    glPopMatrix();glPopAttrib();
 }
 static void vr_upright_sprite_matrix(const float position[16],double m[16]){
     double head[3];tomb_vr_point(&vr,vr.input.head.p,head);double dx=head[0]-position[12],dz=head[2]-position[14],n=hypot(dx,dz);
@@ -1199,6 +1271,7 @@ static int make_tiles(void) {
     return 1;
 }
 static int load_game_level(int next_number,int carry,const char *saved) {
+    lightning_reset();
     crystal_pending=-1;crystal_held=0;level_start_save=0;
     xr.reset=1;
     free(cinematic_pixels);cinematic_pixels=NULL;
@@ -1349,6 +1422,7 @@ static void menu_coop_leave(HWND window,const char *reason){
     draw_requested=0;memset(held_keys,0,sizeof held_keys);
     if(in_setup){
         new_game_menu=menu_role==2?COOP_ADDRESS_PAGE:new_game_custom_id?2:5;
+        if(new_game_menu==2)new_game_row=new_game_preference;
         snprintf(menu_error,sizeof menu_error,"%s",reason?reason:"");
     }else{
         objects.progress->complete=0;menu_role=0;frontend_title();
@@ -2840,7 +2914,7 @@ static int tr1_main(int argc,char **argv) {
     if(jaw_log){fclose(jaw_log);jaw_log=NULL;}
     KillTimer(window,1);
     if(coop_mode || menu_session)coop_lan_close();
-    pad_close();xr_close();mouse_release();render_reset();frontend_free();audio_stop();
+    lightning_reset();pad_close();xr_close();mouse_release();render_reset();frontend_free();audio_stop();
     tomb_sound_output_close(ring_sound_output);tomb_sound_output_close(sound_output);tomb_sound_bank_free(&sound_bank);
     glDeleteTextures((GLsizei)visual->tile_count,font_tiles);free(font_tiles);glDeleteTextures((GLsizei)(visual->tile_count*2+2),tiles); free(tiles);
     glDeleteTextures(1,&crystal_scene);
@@ -2852,9 +2926,11 @@ static int tr1_main(int argc,char **argv) {
 }
 
 #include "tr3_title.h"
+#include "tr3_home.h"
 static int tr3_available(void){return tr3_title_available(install_root);}
 static int tr3_main(int argc,char **argv){
-    int hidden=argc>=2 && !strcmp(argv[1],"--tr3-test");
+    int home_test=argc>=2 && !strcmp(argv[1],"--tr3-home-test");
+    int hidden=home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
     xr_close();
     if(!tr3_title_begin(!hidden)){
         if(hidden)return 1;
@@ -2865,11 +2941,12 @@ static int tr3_main(int argc,char **argv){
         for(int i=0;i<32;i++)tr3_title_tick(0);
         tr3_title_draw(width,height);
         int ok=!IsWindowVisible(launcher_window.window) && glGetError()==GL_NO_ERROR;
-        if(argc==4)ok=capture(argv[3]) && ok;
+        if(home_test)ok=(argc==6?tr3_home_visual_test(atoi(argv[5]),width,height):tr3_home_route_test(width,height)) && ok;
+        if((argc==4 || argc==6) && ok)ok=capture(argv[3]);
         tr3_title_end();return ok?0:1;
     }
     pad_init();
-    unsigned previous=launcher_pad(),pending=0;
+    unsigned previous=launcher_pad(),pending=0;int tr3_draw_down=0,tr3_draw_pending=0,tr3_flare_down=0,tr3_flare_pending=0;
     LARGE_INTEGER freq,start,now;QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&start);
     double accumulator=0;launcher_input=0;
     while(!launcher_quit){
@@ -2879,7 +2956,31 @@ static int tr3_main(int argc,char **argv){
         previous=buttons;launcher_input=0;
         QueryPerformanceCounter(&now);
         accumulator+=fmin(.25,(double)(now.QuadPart-start.QuadPart)/freq.QuadPart);start=now;
-        while(accumulator>=1./60){tr3_title_tick(pending);pending=0;accumulator-=1./60;}
+        unsigned held=0;
+        if(GetActiveWindow()==launcher_window.window){
+            if((GetAsyncKeyState(VK_UP)&0x8000) || (buttons&16))held|=TR3_FORWARD;
+            if((GetAsyncKeyState(VK_DOWN)&0x8000) || (buttons&32))held|=TR3_BACK;
+            if((GetAsyncKeyState(VK_LEFT)&0x8000) || (buttons&TOMB_RING_LEFT))held|=TR3_LEFT;
+            if((GetAsyncKeyState(VK_RIGHT)&0x8000) || (buttons&TOMB_RING_RIGHT))held|=TR3_RIGHT;
+            if(GetAsyncKeyState(VK_SHIFT)&0x8000)held|=TR3_WALK;
+            if(GetAsyncKeyState(VK_MENU)&0x8000)held|=TR3_JUMP;
+            if(GetAsyncKeyState(VK_END)&0x8000)held|=TR3_ROLL;
+            if((GetAsyncKeyState(VK_INSERT)|GetAsyncKeyState(VK_NUMPAD0))&0x8000)held|=TR3_LOOK;
+            if(GetAsyncKeyState(VK_DELETE)&0x8000)held|=TR3_STEP_LEFT;
+            if(GetAsyncKeyState(VK_NEXT)&0x8000)held|=TR3_STEP_RIGHT;
+            if((GetAsyncKeyState(VK_OEM_PERIOD)|GetAsyncKeyState(VK_DECIMAL))&0x8000)held|=TR3_CROUCH;
+            if((GetAsyncKeyState(VK_OEM_2)|GetAsyncKeyState(VK_NUMPAD1))&0x8000)held|=TR3_SPRINT;
+            if(GetAsyncKeyState(VK_CONTROL)&0x8000)held|=TR3_ACTION;
+            int draw=(GetAsyncKeyState(VK_SPACE)&0x8000)!=0;if(draw && !tr3_draw_down)tr3_draw_pending=1;tr3_draw_down=draw;
+            int flare=(GetAsyncKeyState(VK_OEM_COMMA)&0x8000)!=0;if(flare && !tr3_flare_down)tr3_flare_pending=1;tr3_flare_down=flare;
+        }
+        if(tr3_draw_pending)held|=32;
+        if(tr3_flare_pending)held|=TR3_FLARE;
+        while(accumulator>=1./60){tr3_title_tick(pending);tr3_home_input(held);held&=~(32u|TR3_FLARE);tr3_draw_pending=tr3_flare_pending=0;pending=0;accumulator-=1./60;}
+        if(tr3_home_failed()){
+            MessageBoxA(launcher_window.window,"Could not load the Tomb Raider III Home or title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
+            pad_close();tr3_title_end();return 1;
+        }
         RECT client;GetClientRect(launcher_window.window,&client);tr3_title_draw(client.right,client.bottom);
         SwapBuffers(launcher_window.dc);
         MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
@@ -2895,8 +2996,8 @@ static const TombLauncherGame launcher_games[]={
  {"TR5","Tomb Raider Chronicles",NULL,NULL,NULL,NULL}
 };
 int main(int argc,char **argv){
- if(argc>=2 && !strcmp(argv[1],"--tr3-test")){
-  if(argc!=2 && !(argc==4 && !strcmp(argv[2],"--capture")))return 1;
+ if(argc>=2 && (!strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test"))){
+  if(argc!=2 && !(argc==4 && !strcmp(argv[2],"--capture")) && !(argc==6 && !strcmp(argv[2],"--capture") && !strcmp(argv[4],"--scene")))return 1;
   source_root_init();tr2_menu_root(install_root);
   int selected=launcher_run(launcher_games,5,0,NULL,1);
   if(selected<0)return 1;

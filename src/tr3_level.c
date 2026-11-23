@@ -15,7 +15,7 @@ static const uint8_t *take(Reader *r,size_t count,size_t width){
 }
 static uint32_t count(Reader *r,int width){const uint8_t *p=take(r,1,(size_t)width);return width==2?tr3_u16(p):tr3_u32(p);}
 static Tr3Span span(Reader *r,int prefix,int width){uint32_t n=count(r,prefix);const uint8_t *p=take(r,n,(size_t)width);return (Tr3Span){p,r->bad?0:n};}
-void tr3_free(Tr3Level *l){if(l){free(l->rooms);free(l->bytes);free(l);}}
+void tr3_free(Tr3Level *l){if(l){free(l->home_world);free(l->rooms);free(l->bytes);free(l);}}
 const uint8_t *tr3_model(const Tr3Level *l,uint32_t id){for(uint32_t i=0;i<l->models.count;i++){const uint8_t *p=l->models.data+i*18;if(tr3_u32(p)==id)return p;}return NULL;}
 
 Tr3Level *tr3_load(const char *path,char *error,size_t cap){

@@ -92,7 +92,9 @@ int tr2_air_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input
         a->y+=c->sample[0][0];a->fall_speed=0;s->flags&=(uint16_t)~8u;
         if(state==3){a->speed=0;tr2_animate(l,a);}
     }
-    if(state>=25 && state<=27 && abs(c->sample[0][1]-c->sample[0][0])<762){
-        s->current=s->goal=9;tr2_set_animation(l,a,32,1);a->speed=(int16_t)(a->speed/4);a->move_angle=tr2_word(a->move_angle+32768);if(a->fall_speed<=0)a->fall_speed=1;
-    }return 1;
+    /* Approved accuracy exception: retain the CD executable's back/side-jump
+       behaviour (0x42a020). The patched 0x42a040 routine adds a <762-unit
+       clearance rejection that repeatedly cancels backflips on some slopes.
+       Normal airborne collision and ceiling deflection above still apply. */
+    return 1;
 }

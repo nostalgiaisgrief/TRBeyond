@@ -8,14 +8,52 @@
 #include "tr3_level.h"
 #include "tr3_title_ring.h"
 #include "tr3_title_font.h"
+#include "tr3_menu_text.h"
 #include "tr3_title.h"
 #include "ring.h"
+#include "tr3_home.h"
+#include "tr3_visual_math.h"
+#include "tr3_gamma.h"
+#include "tr3_sound_options.h"
+#include "tr3_sky.h"
 
 #define PI 3.14159265358979323846
 static Tr3Level *level;
 static GLuint textures[256],mesh_lists,title_picture;
 static char asset_root[MAX_PATH];
+static char tr3_config_path[MAX_PATH];
+static unsigned tr3_saved_records[2][10];
 static int font_base;
+static Tr3Home home;
+static unsigned visual_tick;
+static uint16_t *texture_map;
+static double visual_view[16];
+static int visual_width,visual_height;
+static int visual_mesh,visual_water,visual_rotation[9];
+static double visual_mesh_matrix[16];
+static const uint8_t *visual_normals;
+static Tr3LightState visual_light;
+static Tr3LightCache visual_cache[1024];
+static unsigned visual_cache_tick[1024];
+static Tr3LightState visual_cached_light[1024];
+static int play_audio,selection_ticks,home_phase,home_half_tick;
+static GLuint loading_picture;
+static int option_index,inventory_age,inventory_turn,inventory_direction;
+static int16_t inventory_spin[12];
+static int inventory_selected,inventory_select_age,record_scroll;
+static Tr3SoundOptions sound_options={10,10,0};
+static int sound_screen,sound_age,sound_repeat;
+static unsigned sound_held;
+enum {HOME_TITLE,HOME_LOADING,HOME_PLAY,HOME_INVENTORY,HOME_OPTIONS,HOME_PASSPORT,HOME_RECORDS,HOME_KEYS,HOME_FAILED};
+/* Original inventory descriptors 4c5e70, 4c5ec0, 4c6500..4c6730. */
+static const Tr3TitleItem home_inventory_items[]={
+ {146,4352,-1536,0,0,-170,320},{185,3200,2848,0,0,38,352},{203,3200,0,0,0,0,296},
+ {228,7200,-4352,0,0,0,256},{229,7200,-4352,0,0,0,256},{230,7200,-4352,0,0,0,256},{231,7200,-4352,0,0,0,256},
+ {209,7200,-4352,0,0,0,256},{210,7200,-4352,0,0,0,256},{211,7200,-4352,0,0,0,256},{212,7200,-4352,0,0,0,256}};
+static int home_inventory_list(int keys,int entries[12]){
+ int count=0;for(int i=keys?3:0;i<(keys?11:3);i++)if(tr3_home_inventory_count(&home,home_inventory_items[i].object))entries[count++]=i;return count;
+}
+static void home_inventory_open(int phase){home_phase=phase;inventory_age=0;option_index=inventory_turn=inventory_selected=inventory_select_age=0;memset(inventory_spin,0,sizeof inventory_spin);}
 static SDL_AudioStream *music;
 static Uint8 *music_pcm;
 static int music_size;
@@ -29,6 +67,7 @@ static int asset_path(char path[MAX_PATH],const char *name){
     return n>0 && n<MAX_PATH;
 }
 int tr3_title_available(const char *root){
+    snprintf(tr3_config_path,sizeof tr3_config_path,"%s/Config/TR3/settings.ini",root);
     const char *dirs[]={"Source/TR3/PC","data_reference_files/TR3/PC/Tomb Raider III"};
     const char *files[]={"data/title.tr2","pix/titleuk.bmp","data/tombpc.dat","audio/cdaudio.wad"};
     for(unsigned i=0;i<2;i++){
@@ -44,27 +83,43 @@ int tr3_title_available(const char *root){
 }
 static uint16_t tr3_texture_uv(uint16_t raw){return (uint16_t)((raw&0xff00)+(raw&0x80?-1:256));}
 static float brightness(int shade){float v=(8192-shade)/8192.f;return v<0?0:v>1?1:v;}
+static unsigned mapped_texture(unsigned index){index&=0x7fff;return texture_map?texture_map[index]:index;}
+static void visual_rgb_material(int colour,int water,int depth,const uint8_t *material){
+    colour=tr3_object_fog(colour,depth);
+    unsigned r=tr3_gamma[(colour>>7)&248],g=tr3_gamma[(colour>>2)&248],b=tr3_gamma[(colour&31)*8];
+    if(water){r>>=1;g=g*7/8;}
+    /* Hardware Gouraud material modulation 408d4e is an eight-bit multiply,
+       after conversion of the vertex colour to display RGB. */
+    if(material){r=r*material[0]>>8;g=g*material[1]>>8;b=b*material[2]>>8;}
+    glColor3ub((GLubyte)r,(GLubyte)g,(GLubyte)b);
+}
+static void visual_rgb(int colour,int water,int depth){visual_rgb_material(tr3_room_fog(colour,depth),water,0,NULL);}
 static void set_texture(uint16_t index){
-    const uint8_t *p=level->textures.data+(index&0x7fff)*20;
+    const uint8_t *p=level->textures.data+mapped_texture(index)*20;
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,textures[tr3_u16(p+2)&0x7fff]);
-    if(tr3_u16(p)){glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,0.5f);}else glDisable(GL_ALPHA_TEST);
+    unsigned material=tr3_u16(p);
+    if(material==1){glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,0.5f);}else glDisable(GL_ALPHA_TEST);
+    if(material>=2){glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);glDepthMask(GL_FALSE);}
+    else{glDisable(GL_BLEND);glDepthMask(GL_TRUE);}
 }
 static void texcoord(uint16_t index,int vertex){
-    const uint8_t *p=level->textures.data+(index&0x7fff)*20+4+vertex*4;
+    const uint8_t *p=level->textures.data+mapped_texture(index)*20+4+vertex*4;
     glTexCoord2f(tr3_texture_uv(tr3_u16(p))/65536.f,tr3_texture_uv(tr3_u16(p+2))/65536.f);
 }
 static void face_sides(int double_sided){
     glFrontFace(GL_CW);glCullFace(GL_BACK);
     if(double_sided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);
 }
+#include "tr3_visual_blend.h"
 static void mesh_faces(const uint8_t **cursor,const uint8_t *vertices,int n,int coloured,const uint8_t *lights){
     int count=tr3_u16(*cursor);*cursor+=2;
     for(int i=0;i<count;i++){
         const uint8_t *p=*cursor;*cursor+=(n+1)*2;
         unsigned texture=tr3_u16(p+n*2);
-        if(coloured){glDisable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);}else set_texture((uint16_t)texture);
+        if(visual_mesh==2 && coloured && n==3)texture=tr3_sky_triangle_material(texture,i,count,0,tr3_sky_black(level->palette16));
+        if(coloured){glDisable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);glDisable(GL_BLEND);glDepthMask(GL_TRUE);}else set_texture((uint16_t)texture);
         face_sides(!coloured && (texture&0x8000));
-        glBegin(n==4?GL_QUADS:GL_TRIANGLES);
+        if(coloured)glBegin(n==4?GL_QUADS:GL_TRIANGLES);else visual_face_begin(n,texture,!coloured && (texture&0x8000));
         for(int j=0;j<n;j++){
             unsigned index=tr3_u16(p+j*2);
             const uint8_t *v=vertices+index*6;
@@ -73,9 +128,22 @@ static void mesh_faces(const uint8_t **cursor,const uint8_t *vertices,int n,int 
                 const uint8_t *rgb=level->palette16+(texture>>8)*4;
                 glColor3f(rgb[0]*light/255,rgb[1]*light/255,rgb[2]*light/255);
             }else{texcoord((uint16_t)texture,j);glColor3f(light,light,light);}
-            glVertex3s(tr3_i16(v),tr3_i16(v+2),tr3_i16(v+4));
+            if(visual_mesh){
+                int colour=0;
+                if(visual_normals){int16_t normal[3];for(int k=0;k<3;k++)normal[k]=tr3_i16(visual_normals+index*6+k*2);colour=tr3_normal_colour(normal,visual_rotation,&visual_light);}
+                else{
+                    int scale=lights?(8191-tr3_i16(lights+index*2))>>5:255;if(!scale)scale=255;
+                    for(int k=0;k<3;k++){int channel=(visual_light.ambient[k]*scale)>>11;if(channel>31)channel=31;colour=(colour<<5)|channel;}
+                }
+                int depth=(int)-(visual_mesh_matrix[2]*tr3_i16(v)+visual_mesh_matrix[6]*tr3_i16(v+2)+visual_mesh_matrix[10]*tr3_i16(v+4)+visual_mesh_matrix[14]);
+                if(visual_mesh==2){colour=0x4210;depth=0;}
+                /* 487550 loads low BGR555 bits into the red ambient channel. */
+                if(visual_mesh==3)colour=((600&31)<<10)|(600&992)|(600>>10);
+                visual_rgb_material(colour,visual_water,depth,coloured?level->palette16+(texture>>8)*4:NULL);
+            }
+            if(coloured)glVertex3s(tr3_i16(v),tr3_i16(v+2),tr3_i16(v+4));else visual_face_vertex(j,tr3_i16(v),tr3_i16(v+2),tr3_i16(v+4));
         }
-        glEnd();
+        if(coloured)glEnd();else visual_face_end();
     }
     glDisable(GL_CULL_FACE);
 }
@@ -90,6 +158,17 @@ static void compile_mesh(unsigned index){
     mesh_faces(&p,vertices,4,1,lights);mesh_faces(&p,vertices,3,1,lights);
     glEndList();
 }
+static void draw_mesh(unsigned index){
+    if(!visual_mesh){glCallList(mesh_lists+index);return;}
+    const uint8_t *p=level->mesh_data.data+tr3_u32(level->mesh_offsets.data+index*4)+10;
+    unsigned count=tr3_u16(p);const uint8_t *vertices=p+2;p=vertices+count*6;
+    int normals=tr3_i16(p);p+=2;const uint8_t *lights=normals<0?p:NULL;visual_normals=normals>0?p:NULL;
+    p+=normals<0?-normals*2:normals*6;glGetDoublev(GL_MODELVIEW_MATRIX,visual_mesh_matrix);
+    for(int row=0;row<3;row++)for(int col=0;col<3;col++){
+        double v=0;for(int k=0;k<3;k++)v+=visual_view[row*4+k]*visual_mesh_matrix[col*4+k];visual_rotation[row*3+col]=(int)lround(v*16384);
+    }
+    mesh_faces(&p,vertices,4,0,lights);mesh_faces(&p,vertices,3,0,lights);mesh_faces(&p,vertices,4,1,lights);mesh_faces(&p,vertices,3,1,lights);
+}
 static void rotate_frame(const uint8_t **cursor,const uint8_t *end){
     if(end-*cursor<2)return;
     uint16_t a=tr3_u16(*cursor);*cursor+=2;unsigned x=0,y=0,z=0;
@@ -103,16 +182,11 @@ static void rotate_frame(const uint8_t **cursor,const uint8_t *end){
     }
     glRotatef(y*(360.f/1024),0,1,0);glRotatef(x*(360.f/1024),1,0,0);glRotatef(z*(360.f/1024),0,0,1);
 }
-static void draw_model(int id){
-    const uint8_t *m=tr3_model(level,(unsigned)id);
-    if(!m)return;
-    unsigned animation=tr3_u16(m+16);
-    if(animation>=level->animations.count)return;
-    unsigned offset=tr3_u32(level->animations.data+animation*32);
-    size_t bytes=(size_t)level->frames.count*2;
-    if(offset>bytes || bytes-offset<18)return;
-    const uint8_t *frame=level->frames.data+offset,*end=level->frames.data+bytes;
+typedef GLfloat JointMatrix[16];
+static void pose_tree(const uint8_t *m,const uint8_t *meshes,const uint8_t *frame,
+                      const uint8_t *end,unsigned mask,JointMatrix *joints){
     glPushMatrix();
+    if(joints)glLoadIdentity();
     glTranslated(tr3_i16(frame+12),tr3_i16(frame+14),tr3_i16(frame+16));frame+=18;
     unsigned stack=0;
     for(unsigned i=0;i<tr3_u16(m+4);i++){
@@ -124,11 +198,57 @@ static void draw_model(int id){
             glTranslated(tr3_i32(bone+4),tr3_i32(bone+8),tr3_i32(bone+12));
         }
         rotate_frame(&frame,end);
-        glCallList(mesh_lists+tr3_u16(m+6)+i);
+        if(m==tr3_model(level,0) && home_phase>=HOME_PLAY && (i==7 || i==14)){
+            glRotatef((i==7?home.torso_yaw:home.head_yaw)*(360.f/65536),0,1,0);
+            glRotatef((i==7?home.torso_pitch:home.head_pitch)*(360.f/65536),1,0,0);
+        }
+        if(joints)glGetFloatv(GL_MODELVIEW_MATRIX,joints[i]);
+        else if(i>=32 || (mask&(1u<<i)))draw_mesh(tr3_u16(meshes+6)+i);
     }
     while(stack){glPopMatrix();stack--;}glPopMatrix();
 }
+enum {LARA_JOINTS=15,POSE_JOINTS=64};
+static void lara_pose_between(const uint8_t *model,const uint8_t *frame,size_t stride,
+                              GLfloat blend,JointMatrix joints[POSE_JOINTS]){
+    JointMatrix second[POSE_JOINTS];
+    pose_tree(model,model,frame,frame+stride,0,joints);
+    pose_tree(model,model,frame+stride,frame+2*stride,0,second);
+    /* The PC interpolates the accumulated joint transforms after traversing
+       both frames, so a foot follows its animated hip and knee together. */
+    for(unsigned i=0;i<tr3_u16(model+4);i++)for(unsigned j=0;j<16;j++)
+        joints[i][j]+=(second[i][j]-joints[i][j])*blend;
+}
+static void draw_pose(int id,int skin,int animation,int frame_number,unsigned mask){
+    const uint8_t *m=tr3_model(level,(unsigned)id);
+    if(!m)return;
+    if(animation<0)animation=tr3_u16(m+16);
+    const uint8_t *meshes=skin==id?m:tr3_model(level,(unsigned)skin);
+    if(!meshes || tr3_u16(meshes+4)<tr3_u16(m+4))return;
+    if((unsigned)animation>=level->animations.count)return;
+    const uint8_t *a=level->animations.data+animation*32;
+    size_t offset=tr3_u32(a),stride=2u*a[5],bytes=(size_t)level->frames.count*2;
+    int rate=a[4],elapsed=frame_number-tr3_u16(a+16),fraction=0;
+    if(elapsed>=0 && frame_number<=tr3_u16(a+18) && rate){
+        offset+=(size_t)(elapsed/rate)*stride;
+        fraction=elapsed%rate;
+    }
+    if(offset>bytes || bytes-offset<18)return;
+    const uint8_t *frame=level->frames.data+offset,*end=level->frames.data+bytes;
+    if(tr3_u16(m+4)>POSE_JOINTS || !fraction || stride<18 || bytes-offset<2*stride){
+        pose_tree(m,meshes,frame,end,mask,NULL);return;
+    }
+    /* GetFrames 429db0 shortens the interpolation interval at its tail. */
+    int remaining=tr3_u16(a+18)-elapsed+fraction;if(remaining<rate)rate=remaining;
+    JointMatrix joints[POSE_JOINTS];
+    lara_pose_between(m,frame,stride,(GLfloat)fraction/rate,joints);
+    for(unsigned i=0;i<tr3_u16(m+4);i++)if(i>=32 || (mask&(1u<<i))){
+        glPushMatrix();glMultMatrixf(joints[i]);draw_mesh(tr3_u16(meshes+6)+i);glPopMatrix();
+    }
+}
 static void init_geometry(void){
+    free(texture_map);texture_map=malloc(level->textures.count*sizeof *texture_map);
+    if(texture_map)for(unsigned i=0;i<level->textures.count;i++)texture_map[i]=(uint16_t)i;
+    tr3_surface_init();
     glGenTextures((GLsizei)level->tile_count,textures);uint8_t pixels[256*256*4];
     for(uint32_t tile=0;tile<level->tile_count;tile++){
         for(int i=0;i<65536;i++){
@@ -202,13 +322,9 @@ int tr3_title_style(TombLauncherStyle *style){
 fail:
     tr3_title_close(style);return 0;
 }
-static void start_music(void){
-    char path[MAX_PATH];unsigned char header[340],entry[8];
-    if(!asset_path(path,"data/tombpc.dat"))return;
-    FILE *f=fopen(path,"rb");if(!f)return;
-    int ok=fread(header,1,sizeof header,f)==sizeof header;fclose(f);
-    if(!ok || tr3_u32(header)!=3)return;
-    unsigned cue=tr3_u16(header+338);
+static void play_wad(unsigned cue){
+    char path[MAX_PATH];unsigned char entry[8];
+    FILE *f;
     if(cue>=130 || !asset_path(path,"audio/cdaudio.wad"))return;
     f=fopen(path,"rb");if(!f)return;
     if(!fseek(f,268*cue+260,SEEK_SET) && fread(entry,1,8,f)==8){
@@ -218,10 +334,13 @@ static void start_music(void){
             if(raw && fread(raw,1,bytes,f)==bytes){
                 SDL_AudioSpec spec;Uint8 *pcm;Uint32 length;
                 if(SDL_LoadWAV_IO(SDL_IOFromConstMem(raw,bytes),true,&spec,&pcm,&length)){
-                    if(length && length<=INT32_MAX && (audio_initialized=SDL_InitSubSystem(SDL_INIT_AUDIO))){
+                    if(length && length<=INT32_MAX && (audio_initialized || (audio_initialized=SDL_InitSubSystem(SDL_INIT_AUDIO)))){
+                        if(music)SDL_DestroyAudioStream(music);
+                        SDL_free(music_pcm);music_pcm=NULL;music_size=0;
                         music=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,NULL,NULL);
                         if(music){
                             music_pcm=pcm;pcm=NULL;music_size=(int)length;
+                            SDL_SetAudioStreamGain(music,tr3_music_volume(sound_options.music)/255.f);
                             SDL_PutAudioStreamData(music,music_pcm,music_size);
                             SDL_ResumeAudioStreamDevice(music);
                         }
@@ -234,6 +353,14 @@ static void start_music(void){
     }
     fclose(f);
 }
+static void start_music(void){
+    char path[MAX_PATH];unsigned char header[340];
+    if(!asset_path(path,"data/tombpc.dat"))return;
+    FILE *f=fopen(path,"rb");if(!f)return;
+    int ok=fread(header,1,sizeof header,f)==sizeof header;fclose(f);
+    if(ok && tr3_u32(header)==3)play_wad(tr3_u16(header+338));
+}
+#include "tr3_home_sound.h"
 int tr3_title_begin(int play_music){
     TombLauncherStyle style={0};char path[MAX_PATH];
     if(!tr3_title_style(&style))return 0;
@@ -241,16 +368,108 @@ int tr3_title_begin(int play_music){
         tr3_title_close(NULL);return 0;
     }
     init_meshes();
+    play_audio=play_music;selection_ticks=0;home_phase=HOME_TITLE;
+    sound_screen=sound_age=sound_repeat=0;sound_held=0;
+    sound_options=(Tr3SoundOptions){10,10,0};
+    if(play_audio){
+        unsigned m=GetPrivateProfileIntA("Sound","Music",10,tr3_config_path),e=GetPrivateProfileIntA("Sound","Effects",10,tr3_config_path);
+        sound_options.music=m<=10?(int)m:10;sound_options.effects=e<=10?(int)e:10;
+    }
     memset(title_spin,0,sizeof title_spin);
     tr3_title_ring_init(&title_ring,0);if(play_music)start_music();return 1;
 }
 void tr3_title_end(void){
+    free(texture_map);texture_map=NULL;visual_mesh=0;
+    free(blend_faces);blend_faces=NULL;blend_count=blend_capacity=0;
+    clear_home_sound();
     if(music){SDL_DestroyAudioStream(music);music=NULL;}
     SDL_free(music_pcm);music_pcm=NULL;music_size=0;
     if(audio_initialized){SDL_QuitSubSystem(SDL_INIT_AUDIO);audio_initialized=0;}
+    glDeleteTextures(1,&loading_picture);loading_picture=0;
     tr3_title_close(NULL);
+    memset(&home,0,sizeof home);
 }
+#include "tr3_home_render.h"
 void tr3_title_tick(unsigned buttons){
+    if(home_phase==HOME_FAILED)return;
+    if(sound_screen){
+        if(sound_age<16){sound_age++;if(home_phase>=HOME_PLAY)inventory_select_age=sound_age;return;}
+        if(buttons&(TOMB_RING_BACK|TOMB_RING_SELECT)){
+            sound_screen=0;inventory_selected=inventory_select_age=0;return;
+        }
+        unsigned edge=((buttons&16)?1:0)|((buttons&32)?2:0);
+        unsigned held=sound_held|((buttons&TOMB_RING_LEFT)?4:0)|((buttons&TOMB_RING_RIGHT)?8:0);
+        if(sound_repeat)sound_repeat--;
+        if(tr3_sound_options_step(&sound_options,edge,sound_repeat?0:held)){
+            sound_repeat=11;
+            if(music)SDL_SetAudioStreamGain(music,tr3_music_volume(sound_options.music)/255.f);
+            home_sound_set_volume();sound_options_save();
+            play_home_effect(115,home_phase>=HOME_PLAY?home.room:0,home.x,home.y,home.z);
+        }
+        if(music && SDL_GetAudioStreamQueued(music)<music_size/2)SDL_PutAudioStreamData(music,music_pcm,music_size);
+        return;
+    }
+    if(home_phase==HOME_LOADING){
+        if(!home_enter())home_phase=HOME_FAILED;
+        return;
+    }
+    if(home_phase>=HOME_PLAY){
+        if(inventory_age<32)inventory_age++;
+        if(inventory_selected && inventory_select_age<16)inventory_select_age++;
+        int entries[12],ring_count=(home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS)?home_inventory_list(home_phase==HOME_KEYS,entries):4;
+        if(ring_count<1)ring_count=1;
+        for(int i=0;i<ring_count;i++)if(i==option_index && !inventory_turn && !inventory_selected)inventory_spin[i]=(int16_t)(inventory_spin[i]+256);
+        if(inventory_turn && !--inventory_turn)option_index=(option_index+inventory_direction+ring_count)%ring_count;
+        if(buttons&TOMB_RING_BACK){
+            if(home_phase==HOME_RECORDS){home_phase=HOME_INVENTORY;inventory_selected=inventory_select_age=0;}
+            else if(home_phase==HOME_PASSPORT){home_phase=HOME_OPTIONS;inventory_age=32;inventory_selected=inventory_select_age=0;}
+            else if(home_phase==HOME_PLAY)home_inventory_open(HOME_INVENTORY);
+            else {home_phase=HOME_PLAY;tr3_home_inventory_cancel(&home);}
+            return;
+        }
+        if(inventory_age<32 || inventory_turn)return;
+        if(home_phase==HOME_INVENTORY || home_phase==HOME_KEYS){
+            if(buttons&32){home_inventory_open(home_phase==HOME_KEYS?HOME_INVENTORY:HOME_OPTIONS);}
+            else if((buttons&16) && home_phase==HOME_INVENTORY){int keys[12];if(home_inventory_list(1,keys))home_inventory_open(HOME_KEYS);}
+            else if((buttons&(TOMB_RING_LEFT|TOMB_RING_RIGHT)) && ring_count>1){inventory_direction=buttons&TOMB_RING_LEFT?1:-1;inventory_turn=24;}
+            else if(buttons&TOMB_RING_SELECT){
+                int object=home_inventory_items[entries[option_index]].object;
+                if(object==146){home_phase=HOME_RECORDS;inventory_selected=1;inventory_select_age=record_scroll=0;}
+                else if(tr3_home_inventory_select(&home,object))home_phase=HOME_PLAY;
+            }
+        }
+        else if(home_phase==HOME_RECORDS){
+            Tr3Course c;if(tr3_home_course(&home,&c)){
+                Tr3RecordRow rows[24];int count=tr3_course_records(&c,rows);
+                if((buttons&16) && record_scroll>0)record_scroll--;
+                if((buttons&32) && record_scroll+7<count)record_scroll++;
+            }
+        }
+        else if(home_phase==HOME_OPTIONS){
+            if(buttons&16)home_inventory_open(HOME_INVENTORY);
+            else if(buttons&(TOMB_RING_LEFT|TOMB_RING_RIGHT)){
+                inventory_direction=buttons&TOMB_RING_LEFT?1:-1;inventory_turn=24;
+            }else if(buttons&TOMB_RING_SELECT){
+                if(option_index==0){home_phase=HOME_PASSPORT;inventory_selected=1;inventory_select_age=0;}
+                else if(option_index==2){sound_screen=1;sound_age=sound_repeat=0;sound_options.row=0;inventory_selected=1;inventory_select_age=0;}
+            }
+        }else if(home_phase==HOME_PASSPORT && (buttons&TOMB_RING_SELECT)){
+            tr3_title_end();
+            if(!tr3_title_begin(play_audio))home_phase=HOME_FAILED;
+        }
+        return;
+    }
+    if(selection_ticks){
+        if(++selection_ticks==33)home_phase=HOME_LOADING;
+        return;
+    }
+    if(title_ring.current==2 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){
+        sound_screen=1;sound_age=sound_repeat=0;sound_options.row=0;return;
+    }
+    if(title_ring.current==4 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){
+        char path[MAX_PATH];if(asset_path(path,"pix/house.bmp"))loading_picture=load_picture_texture(path);
+        selection_ticks=1;return;
+    }
     if(music && SDL_GetAudioStreamQueued(music)<music_size/2)
         SDL_PutAudioStreamData(music,music_pcm,music_size);
     if(buttons&TOMB_RING_LEFT)tr3_title_ring_rotate(&title_ring,1);
@@ -263,6 +482,8 @@ void tr3_title_tick(unsigned buttons){
     }
 }
 void tr3_title_draw(int w,int h){
+    if(home_phase==HOME_FAILED)return;
+    if(home_phase>=HOME_PLAY){home_draw(w,h);return;}
     int cw=w,ch=h;
     if(cw*3>ch*4)cw=ch*4/3;else ch=cw*3/4;
     if(!cw||!ch)return;
@@ -273,10 +494,11 @@ void tr3_title_draw(int w,int h){
     glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
     float fade=(32-title_ring.opening)/32.f;
-    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,title_picture);glColor3f(fade,fade,fade);
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,home_phase==HOME_LOADING && loading_picture?loading_picture:title_picture);glColor3f(fade,fade,fade);
     glBegin(GL_QUADS);
     glTexCoord2f(0,1);glVertex2i(0,0);glTexCoord2f(1,1);glVertex2i(640,0);
     glTexCoord2f(1,0);glVertex2i(640,480);glTexCoord2f(0,0);glVertex2i(0,480);glEnd();
+    if(home_phase==HOME_LOADING)return;
     glEnable(GL_DEPTH_TEST);glMatrixMode(GL_PROJECTION);glLoadIdentity();
     double top=16*tan(80*PI/360)*.75;glFrustum(-top*cw/ch,top*cw/ch,-top,top,16,4096);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
@@ -285,22 +507,24 @@ void tr3_title_draw(int w,int h){
     glRotated(title_ring.yaw*360./65536.,0,1,0);
     for(int i=0;i<5;i++){
         glPushMatrix();glRotated(i*13107*360./65536.,0,1,0);glTranslated(title_ring.radius,0,0);
-        glRotated(90,0,1,0);glRotated(title_spin[i]*360./65536.,0,1,0);
+        glRotated(90,0,1,0);
+        double selected=i==4?fmin(1.,selection_ticks/16.):i==2 && sound_screen?sound_age/16.:0;
+        glRotated(selected*tr3_title_items[i].pt_select*360./65536.,1,0,0);
+        glTranslated(0,selected*tr3_title_items[i].ytrans,selected*tr3_title_items[i].ztrans);
+        glRotated((1-selected)*title_spin[i]*360./65536.,0,1,0);
+        glRotated(selected*tr3_title_items[i].x_select*360./65536.,1,0,0);
         glRotated(tr3_title_items[i].x_idle*360./65536.,1,0,0);
-        draw_model(tr3_title_items[i].object);glPopMatrix();
+        draw_pose(tr3_title_items[i].object,tr3_title_items[i].object,-1,-1,~0u);glPopMatrix();
     }
-    if(!title_ring.opening && !title_ring.remaining){
-        const char *name=title_names[title_ring.current];
-        int length=0;
-        for(const char *p=name;*p;p++)length+=*p==' '?6:T_textSpacing[T_remapASCII[*p-32]];
+    if(!sound_screen && !title_ring.opening && !title_ring.remaining){
         glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
         glMatrixMode(GL_MODELVIEW);glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
-        glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);glColor3f(1,1,1);
-        int x=320-length/2;
-        for(const char *p=name;*p;p++){
-            if(*p==' '){x+=6;continue;}
-            int glyph=T_remapASCII[*p-32];
-            TombTextGlyph g={glyph,x,432,65536,65536};draw_glyph(NULL,&g);x+=T_textSpacing[glyph];
-        }
+        glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
+        home_menu_text(title_names[title_ring.current],432,0);
+    }
+    if(sound_screen && sound_age==16){
+        glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
+        glMatrixMode(GL_MODELVIEW);glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
+        sound_options_draw();
     }
 }

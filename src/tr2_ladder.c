@@ -71,9 +71,13 @@ static int release(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input){
 int tr2_ladder_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input){
     Tr2Control *s=&a->control;int state=s->current;if(state<56 || state>61)return 0;if(state==59)return 1;
     if(release(l,a,c,input))return 1;int left=0,right=0,ledge_left=0,ledge_right=0,radius=c->radius,rl,rr,shift=0;
+    /* TestClimb (42e0d0) rejects an unmarked sector. TR2's trigger flag
+       describes the position before this tick's animation moved Lara. */
+    Tr2Actor previous=*a;previous.x=c->old[0];previous.y=c->old[1];previous.z=c->old[2];
+    int marked=tr2_ladder_marked(l,&previous);
     if(state==58 || state==60){
         a->move_angle=tr2_word(a->yaw+(state==58?-16384:16384));
-        int result=tr2_ladder_position(l,a,radius,state==58?-80-radius:radius+120,-512,512,&shift);
+        int result=(marked?tr2_ladder_position(l,a,radius,state==58?-80-radius:radius+120,-512,512,&shift):0);
         if(result==1){s->goal=(input&TR2_LEFT)?58:(input&TR2_RIGHT)?60:56;a->y+=shift;}
         else if(!result){a->x=c->old[0];a->z=c->old[2];s->current=s->goal=56;
             if(c->old_state!=56)tr2_set_animation(l,a,164,0);else{s->animation=c->old_animation;s->frame=c->old_frame;tr2_animate(l,a);}}
@@ -85,7 +89,7 @@ int tr2_ladder_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t in
             if(!rr || !rl)return 1;if(rr<0 || rl<0){if(abs(ledge_left-ledge_right)<=120){s->goal=19;a->y+=(ledge_left+ledge_right)/2-256;}}
             else if(combine(left,right,&shift)){s->goal=57;a->y+=shift;}
         }else if((input&TR2_BACK) && s->goal!=10){s->goal=56;a->y+=256;
-            rr=tr2_ladder_position(l,a,radius,radius+120,-512,512,&right);rl=tr2_ladder_position(l,a,radius,-80-radius,-512,512,&left);a->y-=256;
+            rr=(marked?tr2_ladder_position(l,a,radius,radius+120,-512,512,&right):0);rl=(marked?tr2_ladder_position(l,a,radius,-80-radius,-512,512,&left):0);a->y-=256;
             if(!rr || !rl || !combine(left,right,&shift))return 1;if(rr==1 && rl==1){s->goal=61;a->y+=shift;}else s->goal=10;
         }return 1;
     }
@@ -96,7 +100,7 @@ int tr2_ladder_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t in
             if(!rr || !rl || !(input&TR2_FORWARD)){s->goal=56;if(offset)tr2_animate(l,a);}
             else if(rr>0 && rl>0){s->goal=57;a->y-=offset;}
             else{s->goal=56;tr2_animate(l,a);if(abs(ledge_left-ledge_right)<=120){s->goal=19;a->y+=(ledge_left+ledge_right)/2-256;}}
-        }else{a->y+=offset+256;rr=tr2_ladder_position(l,a,radius,radius+120,-512,512,&right);rl=tr2_ladder_position(l,a,radius,-80-radius,-512,512,&left);a->y-=256;
+        }else{a->y+=offset+256;rr=(marked?tr2_ladder_position(l,a,radius,radius+120,-512,512,&right):0);rl=(marked?tr2_ladder_position(l,a,radius,-80-radius,-512,512,&left):0);a->y-=256;
             if(!rr || !rl || !(input&TR2_BACK)){s->goal=56;if(offset)tr2_animate(l,a);}
             else if(!combine(left,right,&shift)){s->goal=56;tr2_animate(l,a);}
             else if(rr!=-1 && rl!=-1){s->goal=61;a->y-=offset;}

@@ -59,6 +59,16 @@ static void render_capture(int advance_hair){
     for(unsigned i=0;i<world.count;i++){
         const Tr2Object *o=world.objects+i;if((int)i==level->lara || o->listed_room<0 || o->status==3 || (o->flags&0x8000) || dummy_draw_item(o->id))continue;
         render_begin_entry(1+i,&o->pose,o->id);model_creature=world.creatures+i;
+        if(i>=level->items.count || tr2_i16(level->items.data+i*24+18)<0){
+            /* A block's last animation tick transfers its displacement from
+               the frame bounds to the item origin. Combine them on each tick
+               before interpolating so the lighting stays on the moving mesh. */
+            int (*centre)[3]=render_entry->light_centre;
+            memcpy(centre[0],centre[1],sizeof centre[0]);
+            tr2_object_light_offset(level,&o->pose,centre[1]);
+            centre[1][0]+=o->pose.x;centre[1][1]+=o->pose.y;centre[1][2]+=o->pose.z;
+            if(render_entry->root.reset)memcpy(centre[0],centre[1],sizeof centre[0]);
+        }
         render_capture_model(&o->pose,o->id==13 && o->snow.drive.armed?51:o->id,tr2_object_mesh_mask(o),(o->id==13 || o->id==51)?o->effect_counter:0);model_creature=NULL;
         if(o->id==103 || (cut1_laptop && o->id==128)){
             /* The push button flips its face in one tick. CUT1 uses the

@@ -97,9 +97,12 @@ static void check_background_music(void){
                          (uint64_t)music_sample.frames*TOMB_SOUND_RATE)
         play_music(background_track,1,1);
 }
+void tr2_audio_tick_loops(void){
+    for(int i=0;i<VOICE_COUNT-1;i++)if(voices[i].loop && !--voices[i].loop)voices[i].sample.data=NULL;
+}
 void tr2_audio_tick(const Tr2Level *l,const Tr2Actor *a,const Tr2World *w){
     check_background_music();
-    if(!device)return;for(int i=0;i<VOICE_COUNT-1;i++)if(voices[i].loop && !--voices[i].loop)voices[i].sample.data=NULL;
+    if(!device)return;tr2_audio_tick_loops();
     for(unsigned i=0;i<l->sounds.count;i++){
         Tr2Position p;int id=tr2_sound_source(l,i,w->flip_status,&p);if(id<0)continue;
         Tr2Actor source={0};source.x=p.x;source.y=p.y;source.z=p.z;

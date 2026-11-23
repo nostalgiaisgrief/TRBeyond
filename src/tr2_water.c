@@ -33,8 +33,8 @@ void tr2_current_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Contact *c){
 }
 void tr2_water_control(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     Tr2Control *s=&a->control;int state=s->current;
-    /* Pickup / flare pickup controls 428450 / 428480 do not steer. */
-    if(state==39 || state==67)return;
+    /* Pickup, flare pickup and switch controls do not read swim inputs. */
+    if(state==39 || state==67 || state==40 || state==41)return;
     if(state==44){a->fall_speed=tr2_word(a->fall_speed-8);if(a->fall_speed<0)a->fall_speed=0;a->pitch=(int16_t)damp(a->pitch,364);return;}
     if(state==35){if(input&TR2_FORWARD)a->pitch=tr2_word(a->pitch-182);return;}
     if(state==66){a->fall_speed=0;return;}
@@ -50,6 +50,8 @@ void tr2_water_control(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input)
     }
     if(state==33){a->fall_speed=tr2_word(a->fall_speed-4);if(a->fall_speed<0)a->fall_speed=0;}
     if(s->health<=0){s->goal=44;return;}
+    /* Surface tread 431a25 tail-calls LookUpDown and skips swim/dive input. */
+    if(state==33 && (input&TR2_LOOK))return;
     int turn=state==33 || state==34?728:364;
     if(input&TR2_LEFT)a->yaw=tr2_word(a->yaw-turn);else if(input&TR2_RIGHT)a->yaw=tr2_word(a->yaw+turn);
     if(state==33){
@@ -71,6 +73,12 @@ int tr2_surface_exit(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input)
 }
 static void collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input,int surface){
     Tr2Control *s=&a->control;Tr2Actor query=*a;int height;
+    /* Switch collision (429d80 -> 42a000) samples the surroundings without
+       applying the swim collision handler's wall turn or pitch correction. */
+    if(s->current==40 || s->current==41){
+        a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->flags|=3;
+        tr2_contact(l,a,c,762,1);return;
+    }
     if(surface){int state=s->current;
         a->move_angle=tr2_word(a->yaw+(state==47?32768:state==48?-16384:state==49?16384:0));
         if(state==33 && s->goal==17)dive(l,a);
@@ -96,13 +104,14 @@ static void collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input
         else if(c->type==16)a->fall_speed=0;
         else if(c->type==2 || c->type==4)a->yaw=tr2_word(a->yaw+(c->type==2?910:-910));
         if(c->sample[0][0]<0){a->y+=c->sample[0][0];a->pitch=tr2_word(a->pitch+364);}
-        int depth;tr2_water_height(l,a->x,a->z,a->room,&depth);
+        int depth=tr2_water_depth(l,a->x,a->y,a->z,a->room);
         if(depth==TR2_NO_HEIGHT){a->x=c->old[0];a->y=c->old[1];a->z=c->old[2];a->fall_speed=0;}
         else if(depth<=512){tr2_set_animation(l,a,192,0);s->current=55;s->goal=2;s->flags&=(uint16_t)~8u;reset_angles(a);a->speed=a->fall_speed=0;s->water_status=4;Tr2Height h;if(tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))a->y=h.floor;}
     }
 }
 void tr2_water_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     int surface=a->control.water_status==2;Tr2Contact c={0};c.old[0]=a->x;c.old[1]=a->y;c.old[2]=a->z;c.radius=surface?100:300;c.positive=32512;c.negative=surface?-128:-400;c.ceiling_limit=surface?100:400;c.flags=surface?0:8;
+    if(a->control.current==40 || a->control.current==41)c.flags&=(uint16_t)~24u; /* Switch control 4284e0 disables object push and hit reaction. */
     tr2_water_control(l,a,w,input);a->control.roll=(int16_t)damp(a->control.roll,364);
     if(!surface){a->pitch=(int16_t)clamp(a->pitch,15470);a->control.roll=(int16_t)clamp(a->control.roll,4004);a->control.turn_rate=(int16_t)damp(a->control.turn_rate,364);a->yaw=tr2_word(a->yaw+a->control.turn_rate);}
     tr2_current_tick(l,l->world,a,&c);tr2_animate(l,a);
@@ -115,7 +124,7 @@ void tr2_water_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     if(!tr2_player_object_contacts(l,a,input,&c))collision(l,a,&c,input,surface);room_at(l,a,surface?100:0);
 }
 void tr2_water_transition(const Tr2Level *l,Tr2Actor *a,Tr2Water *w){
-    Tr2Control *s=&a->control;int depth,wh=tr2_water_height(l,a->x,a->z,a->room,&depth),distance=wh==TR2_NO_HEIGHT?TR2_NO_HEIGHT:a->y-wh,wet=l->rooms[a->room].flags&1;
+    Tr2Control *s=&a->control;int depth=tr2_water_depth(l,a->x,a->y,a->z,a->room),wh=tr2_water_height(l,a->x,a->z,a->room,NULL),distance=wh==TR2_NO_HEIGHT?TR2_NO_HEIGHT:a->y-wh,wet=l->rooms[a->room].flags&1;
     a->water_distance=-distance;
     if(s->water_status==0 && distance>=384){
         if(depth>474 && wet){w->air=1800;s->water_status=1;s->flags&=(uint16_t)~8u;a->y+=100;room_at(l,a,0);
