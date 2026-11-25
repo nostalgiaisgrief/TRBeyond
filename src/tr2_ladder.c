@@ -2,6 +2,9 @@
 #include <stdlib.h>
 
 int tr2_ladder_marked(const Tr2Level *l,const Tr2Actor *a){
+    /* Opt-in enhancement: waive authored ladder markings, not the wall,
+       stance, ledge or clearance tests performed by the callers. */
+    if(l->custom.options&TR2_CLIMB_ANYTHING)return 1;
     Tr2Height h;if(!tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))return 0;unsigned at=h.trigger;if(!at || at>=l->floors.count)return 0;
     int w=tr2_u16(l->floors.data+at*2);if((w&255)==5 && !(w&32768) && ++at<l->floors.count)w=tr2_u16(l->floors.data+at*2);
     return (w&255)==6 && (w&(1<<((((a->yaw+8192)&65535)>>14)+8)));

@@ -7,7 +7,7 @@
 #include "tr2_stopwatch.h"
 enum { TR2_CAMERA_FIXED=1, TR2_CAMERA_LOOK=2, TR2_CAMERA_COMBAT=3, TR2_CAMERA_HEAVY=5 };
 typedef struct {uint8_t *sector;uint8_t saved[8];int box;} Tr2DoorSector;
-typedef struct {Tr2Actor pose;int id,active,status;uint16_t flags;int16_t timer;Tr2DoorSector door[4];int next_room,listed_room;uint64_t mesh_mask;union {Tr2Boat boat;Tr2Snowmobile snow;};int carried;int lift_origin,lift_wait;int floor,effect_counter;int linked[2];} Tr2Object;
+typedef struct {Tr2Actor pose;int id,active,status;uint16_t flags;int16_t timer;Tr2DoorSector door[4];int next_room,listed_room;uint64_t mesh_mask;union {Tr2Boat boat;Tr2Snowmobile snow;};int carried;int lift_origin;union {int lift_wait;int no_enemies_removed;};int floor,effect_counter;int linked[2];} Tr2Object;
 typedef struct {int16_t exit;uint16_t search;int16_t next,box;} Tr2LotNode;
 typedef struct {
     Tr2LotNode *nodes;
@@ -128,6 +128,9 @@ void tr2_dragon_contact(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lar
 int tr2_tibetan_enemy(int id);
 int tr2_player_damage(Tr2World *w,Tr2Object *o,int amount);
 int tr2_object_intelligent(int id);
+int tr2_no_enemies_hidden(const Tr2Level *l,int id);
+int tr2_no_enemies_activate(const Tr2Level *l,Tr2World *w,int index);
+void tr2_no_enemies_apply(const Tr2Level *l,Tr2World *w);
 void tr2_mine_tick(const Tr2Level *l,Tr2World *w,Tr2Object *mine,Tr2Actor *lara);
 void tr2_venice_sound_tick(Tr2World *w,Tr2Object *o);
 int tr2_boat_use(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara,uint32_t input);
@@ -164,6 +167,7 @@ void tr2_inventory_add(Tr2World *w,int id);
 void tr2_carried_init(Tr2World *w);
 void tr2_carried_drop(Tr2World *w,int index);
 int tr2_inventory_weapon(int id);
+int tr2_inventory_model(int id);
 int tr2_inventory_use(Tr2World *w,Tr2Actor *a,int id);
 extern const int tr2_weapon_items[7];
 void tr2_give_weapon(Tr2World *world,int item);
@@ -177,6 +181,7 @@ void tr2_blood(Tr2World *w,const Tr2Position *p,int speed,int yaw);
 void tr2_object_fragments(const Tr2Level *l,Tr2World *w,const Tr2Object *o,uint64_t mask);
 int tr2_pickup_use(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uint32_t input);
 int tr2_pickup_id(int id);
+void tr2_extinguish(Tr2World *world);
 void tr2_hazards_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a);
 void tr2_emitter_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,int index);
 void tr2_flame_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,Tr2Actor *a);

@@ -144,11 +144,14 @@ static int water_step(Tr3Home *h,unsigned keys){
     int old_water=h->water;
     int surface=water_height(h),height=h->y-surface;
     Sector here=actor_sector(h,h->x,h->y,h->z);
+    /* LaraControl 44c80f: wading precedes the water-state transition. */
+    if(h->water_sink)h->water_sink(h->sound_user,h,0,tr3_home_sound_random(h));
     if(h->water==0 && surface!=-32512 && height>=256){
         if(here.floor-surface>474 && wet(h,h->room)){
             h->water=1;h->y+=100;h->gravity=0;h->pitch=h->state==53?-15470:-8190;
             if(h->state==52 || h->state==53){h->goal=35;advance(h);h->fall*=2;}
             else{set_anim(h,112,-1);h->goal=17;h->fall=h->fall*3/2;}
+            if(h->water_sink)h->water_sink(h->sound_user,h,1,tr3_home_sound_random(h));
         }else if(here.floor-surface<=474 && height>256){
             h->water=4;
             if(!h->gravity)h->goal=2;
@@ -162,8 +165,8 @@ static int water_step(Tr3Home *h,unsigned keys){
         }
     }else if(h->water==1 && !wet(h,h->room) && surface!=-32512 && abs(height)<256){
         /* LaraControl 44cca0, in addition to animation 114's own commands. */
-        if(h->sound_count<16){h->sound_flags[h->sound_count]=2;h->sounds[h->sound_count++]=36;}
         set_anim(h,114,-1);h->goal=33;h->water=2;h->y=surface+1;
+        home_sound_emit(h,36,2);
         h->fall=h->pitch=h->roll=0;h->dive_count=11;
     }
     if((h->water==1 || h->water==2) && !wet(h,h->room) &&

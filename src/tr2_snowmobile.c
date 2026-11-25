@@ -121,7 +121,7 @@ static void contacts(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *rider)
             if(abs(s->x-p->x)>=2048 || abs(s->y-p->y)>=2048 || abs(s->z-p->z)>=2048 ||
                !tr2_object_overlap(l,p,s,500))continue;
             if(target->id==83){
-                if(p->control.current==1){rider->control.health-=100;rider->control.flags|=16;}
+                if(p->control.current==1 && !tr2_invincible(l,rider)){rider->control.health-=100;rider->control.flags|=16;}
             }else if(target->id==51){
                 int b[6];if(tr2_best_bounds(l,p,b))tr2_push_horizontal(p,&o->pose,b,500);
             }else{
@@ -179,7 +179,7 @@ static int dynamics(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *rider){
     if(hit){
         int speed=tr2_asr((a->x-origin[0])*s+(a->z-origin[2])*c,14);
         if(a->speed>110 && speed<a->speed-10){
-            rider->control.health-=tr2_asr(a->speed-speed,1);rider->control.flags|=16;
+            if(!tr2_invincible(l,rider)){rider->control.health-=tr2_asr(a->speed-speed,1);rider->control.flags|=16;}
         }
         if(a->speed>0 && speed<a->speed)a->speed=speed>0?speed:0;
         if(a->speed<0 && speed>a->speed)a->speed=speed<0?speed:0;
@@ -230,7 +230,7 @@ static void rider_state(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,int hit,uint3
     case 3:if(!(input&TR2_RIGHT))a->control.goal=0;break;
     case 4:
         if(s->fall_speed<=0 || o->snow.left_fall<=0 || o->snow.right_fall<=0){sound(s,203);a->control.goal=0;}
-        else if(s->fall_speed>154)a->control.goal=10;
+        else if(s->fall_speed>154)a->control.goal=tr2_invincible(l,a)?4:10;
         break;
     }
 }
@@ -242,6 +242,10 @@ void tr2_snow_view_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *a,uint
     const uint8_t *rider=tr2_model(l,10),*sled=tr2_model(l,13);
     if(!rider || !sled)return;
     int rb=tr2_u16(rider+16),sb=tr2_u16(sled+16);
+    /* Enabling protection during a pending fatal fall keeps Lara aboard. */
+    if(a->control.current==10 && !(o->flags&256) && tr2_invincible(l,a)){
+        tr2_set_animation(l,a,rb+8,0);a->control.current=a->control.goal=4;
+    }
     int hit=dynamics(l,w,o,a),left[3],right[3];
     int lh=sample(l,s,550,-260,left),rh=sample(l,s,550,260,right);
     Tr2Height h;Tr2Sector sector;

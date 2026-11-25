@@ -7,6 +7,10 @@ static void render_begin_entry(size_t index,const Tr2Actor *a,int id){
     if(render_shot_change)render_entry->pose.reset=render_entry->root.reset=1;
     /* Push-block quadrant alignment is a discrete gameplay snap. */
     if(id>=67 && id<=70 && render_entry->root.yaw!=a->yaw)render_entry->pose.reset=render_entry->root.reset=1;
+    /* Rolling blade 4417b0 reverses its travel heading instantaneously.
+       Blending that half-turn invents a visible sideways flip at each end. */
+    if(id==80 && tr2_word(a->yaw-render_entry->root.yaw)==-32768)
+        render_entry->pose.reset=render_entry->root.reset=1;
     render_entry->root.yaw=a->yaw;
     glLoadIdentity();glTranslated(a->x,a->y,a->z);glRotated(a->yaw*(360.0/65536),0,1,0);glRotated(a->pitch*(360.0/65536),1,0,0);glRotated(a->control.roll*(360.0/65536),0,0,1);
     render_matrix(&render_entry->root,0,-1,id);
@@ -141,4 +145,25 @@ static void render_particle_position(size_t index,int id,int *x,int *y,int *z){
     float matrix[16];if(render_entries && tomb_render_sample(&render_entries[index].root,render_tick,0,id,render_alpha,matrix)){
         *x=(int)lroundf(matrix[12]);*y=(int)lroundf(matrix[13]);*z=(int)lroundf(matrix[14]);
     }
+}
+int tr2_home_blade_turn_test(void){
+    int index=-1;for(unsigned i=0;i<world.count;i++)if(world.objects[i].id==80){index=(int)i;break;}
+    if(index<0 || !render_entries)return 0;
+    Tr2Object *o=world.objects+index;o->flags|=0x3e00;o->active=o->status=1;
+    render_capture(0);
+    for(int tick=0;tick<2000;tick++){
+        int yaw=o->pose.yaw;tr2_wall_trap_tick(level,o,&actor,0);render_capture(0);
+        if(tr2_word(o->pose.yaw-yaw)!=-32768)continue;
+        TombRenderTrack *tracks[2]={&render_entries[1+index].root,&render_entries[1+index].pose};
+        for(int t=0;t<2;t++){
+            TombRenderTrack *r=tracks[t];if(!r->reset)return 0;
+            for(int j=0;j<TOMB_RENDER_NODES;j++)if(r->nodes[j].tick==render_tick){
+                float matrix[16];if(!tomb_render_sample(r,render_tick,j,r->nodes[j].identity,.5,matrix))return 0;
+                for(int k=0;k<16;k++)if(fabsf(matrix[k]-r->nodes[j].world[k])>.02f)return 0;
+            }
+        }
+        tr2_wall_trap_tick(level,o,&actor,0);render_capture(0);
+        return !render_entries[1+index].pose.reset && !render_entries[1+index].root.reset;
+    }
+    return 0;
 }

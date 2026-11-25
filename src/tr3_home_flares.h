@@ -3,6 +3,7 @@
 static int world_flare_light(Tr3Home *h,const int point[3],int age){
     HomeWorld *w=h->level->home_world;int light[7];int lit=tr3_flare_light(&w->control_random,point,age,light);
     if(light[3] && w->flare_light_count<32)memcpy(w->flare_lights[w->flare_light_count++],light,sizeof light);
+    if(light[3] && h->light_sink)h->light_sink(h->sound_user,light);
     return lit;
 }
 static void world_flare_point(const Tr3Home *h,int point[3]){
@@ -18,15 +19,19 @@ void tr3_home_object_point(const Tr3HomeItem *item,int point[3]){
 static void world_flare_burn(Tr3Home *h,int room,const int point[3]){
     HomeWorld *w=h->level->home_world;int water=h->level->rooms[room].flags&1;
     world_sound(h,12,room,point[0],point[1],point[2],water?1:0x2000004);
-    if(water && tr3_nav_random(&w->control_random)<16384 && h->bubble_events<4){
-        int *b=h->bubble_points[h->bubble_events++];memcpy(b,point,3*sizeof *b);b[3]=room;
+    if(water && tr3_nav_random(&w->control_random)<16384){
+        int b[]={point[0],point[1],point[2],room};
+        if(h->bubble_sink)h->bubble_sink(h->sound_user,b,1,&w->control_random);
+        if(h->bubble_events<4)memcpy(h->bubble_points[h->bubble_events++],b,sizeof b);
     }
 }
 static void world_flare_held(Tr3Home *h){
     HomeWorld *w=h->level->home_world;Tr3Flare *f=&w->flare;
     int point[]={11,32,41};world_flare_point(h,point);f->lit=world_flare_light(h,point,f->age);
     if(f->age<900){f->age++;int at[]={h->x,h->y,h->z};world_flare_burn(h,h->room,at);}
-    else if(!f->status)f->status=3;
+    /* 44bbb3 tests Lara's shared gun/hand status, not only the flare's
+       arm state. Let the interaction release her hands before discarding. */
+    else if(!f->status && !h->hands_busy)f->status=3;
 }
 static void world_flare_spawn(Tr3Home *h,int thrown){
     HomeWorld *w=h->level->home_world;unsigned n=h->level->items.count;
@@ -83,13 +88,13 @@ static void world_flare_bounce(Tr3Home *h,Tr3HomeItem *p,int ox,int oy,int oz){
     at=actor_sector(&q,p->x,p->y,p->z);if(at.room>=0)p->room=at.room;world_link_room(h->level->home_world,p);
 }
 static void world_flare_control(Tr3Home *h,Tr3HomeItem *p){
-    if(h->level->rooms[p->room].flags&128){p->active=0;p->status=3;return;}
+    if(h->level->rooms[p->room].flags&128){world_deactivate(h->level->home_world,p);p->status=3;return;}
     if(p->fall){p->pitch=(int16_t)(p->pitch+546);p->roll=(int16_t)(p->roll+910);}else p->pitch=p->roll=0;
     int ox=p->x,oy=p->y,oz=p->z;
     p->x+=(p->speed*sine(p->yaw))>>14;p->z+=(p->speed*sine(p->yaw+16384))>>14;
     if(h->level->rooms[p->room].flags&1){p->fall+=(5-p->fall)/2;p->speed+=(5-p->speed)/2;}else p->fall=(int16_t)(p->fall+6);
     p->y+=p->fall;world_flare_bounce(h,p,ox,oy,oz);
-    if(p->age>=900 && !p->fall && !p->speed){p->status=3;p->active=0;return;}
+    if(p->age>=900 && !p->fall && !p->speed){p->status=3;world_deactivate(h->level->home_world,p);return;}
     if(p->age<900)p->age++;int point[]={p->x,p->y,p->z};p->visual_active=world_flare_light(h,point,p->age);
     if(p->visual_active)world_flare_burn(h,p->room,point);
 }

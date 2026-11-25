@@ -18,9 +18,14 @@ typedef struct {
     int32_t event_count,event_kind[16],event_value[16];
     int extra_animation;
 } Tr2Actor;
+/* Call only for Lara: enemy/NPC health retains the original rules. */
+static inline int tr2_invincible(const Tr2Level *l,const Tr2Actor *a){
+    return (l->custom.options&TR2_INVINCIBLE) && a->control.health>0;
+}
 typedef struct {int32_t x,y,z;int16_t room,pad;} Tr2Position;
 typedef struct {int16_t air,dive_count;} Tr2Water;
 typedef struct {int16_t yaw,pitch,torso_yaw,torso_pitch;int active,blocked_next_tick;} Tr2Look;
+uint32_t tr2_swim_toggle(Tr2Level *l,Tr2Actor *a,Tr2Water *water,Tr2Look *look,uint32_t input);
 uint32_t tr2_look_input(Tr2Look *look,const Tr2Actor *actor,uint32_t input);
 typedef struct {
     int32_t sample[4][3],radius,positive,negative,ceiling_limit,shift[3],old[3];
@@ -64,6 +69,7 @@ int tr2_spheres_shot(const Tr2Level *l,const Tr2Actor *a,int id,const Tr2Positio
 uint32_t tr2_touch(const Tr2Level *l,const Tr2Actor *a,int id,const Tr2Actor *b,int bid);
 int tr2_find_sector(const Tr2Level *l,int x,int y,int z,int room,Tr2Sector *out);
 int tr2_heights(const Tr2Level *l,Tr2Sector ref,int x,int y,int z,int chunky,Tr2Height *out);
+int tr2_floor_tilt(const Tr2Level *l,Tr2Sector ref,int x,int y,int z);
 int tr2_query(const Tr2Level *l,int x,int y,int z,int room,Tr2Height *out,Tr2Sector *sector);
 void tr2_bridge_height(int id,int object_y,int yaw,int x,int y,int z,int *floor,int *ceiling);
 int tr2_water_height(const Tr2Level *l,int x,int z,int room,int *depth);

@@ -3,8 +3,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum { TR2_AUTOSAVE=1, TR2_CONSISTENT_WEAPONS=2 };
-typedef struct { uint32_t options; int32_t sidearm,last_drawn,switch_pending,campaign_home; } Tr2Customisation;
+enum { TR2_AUTOSAVE=1, TR2_CONSISTENT_WEAPONS=2, TR2_3D_PICKUPS=4, TR2_SKIP_STATS=8, TR2_SHOW_LEVEL_NAME=16, TR2_INVINCIBLE=32, TR2_INFINITE_AMMO=64, TR2_INFINITE_FLARES=128, TR2_INFINITE_FLARE_DURATION=256, TR2_NO_ENEMIES=2048, TR2_DOUBLE_JUMP_SWIM=4096, TR2_GUN_POWER_SHIFT=9, TR2_GUN_POWER_MASK=3u<<TR2_GUN_POWER_SHIFT };
+enum { TR2_CLIMB_ANYTHING=8192 };
+typedef struct { uint32_t options; int32_t sidearm,last_drawn,switch_pending,campaign_home; int32_t swim_override,swim_jump_held,swim_tap_ticks; } Tr2Customisation;
 
 typedef struct { const uint8_t *data; uint32_t count; } Tr2Span;
 typedef struct {
@@ -31,6 +32,9 @@ typedef struct Tr2Level {
     int listener_room;
     Tr2Customisation custom;
     struct Tr2Level *weapon_donor;
+    uint8_t water_tint[3],water_tint_authored;
+    int transparency_profile,reflection_profile;
+    uint8_t *texture_cutout_bounds;
 } Tr2Level;
 
 uint16_t tr2_u16(const uint8_t *p);
@@ -40,6 +44,7 @@ int32_t tr2_i32(const uint8_t *p);
 Tr2Level *tr2_load(const char *path,char *error,size_t cap);
 void tr2_free(Tr2Level *level);
 const uint8_t *tr2_model(const Tr2Level *level,uint32_t id);
+const uint8_t *tr2_model_static_frame(const Tr2Level *level,uint32_t id);
 static inline const Tr2Level *tr2_weapon_assets(const Tr2Level *level,int model){
     return level->weapon_donor && !tr2_model(level,model)?level->weapon_donor:level;
 }

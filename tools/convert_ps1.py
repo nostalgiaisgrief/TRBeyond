@@ -19,7 +19,7 @@ class Atlas:
     def __init__(self,pages,cluts):
         self.pages,self.cluts=pages,cluts;self.tiles=[];self.cache={};self.x=self.y=self.height=0
     def put(self,tile,clut,uv):
-        if not 0<=tile<13 or not 0<=clut<1024:raise ValueError('Invalid PS1 texture page/palette')
+        if not 0<=tile<len(self.pages)//32768 or not 0<=clut<len(self.cluts)//32:raise ValueError('Invalid PS1 texture page/palette')
         x0=min(p[0] for p in uv);y0=min(p[1] for p in uv);x1=max(p[0] for p in uv);y1=max(p[1] for p in uv)
         key=(tile,clut,x0,y0,x1,y1)
         if key not in self.cache:
@@ -58,7 +58,7 @@ def geometry(data,room=False):
     else:out+=bytes(4) # PS1 stores coloured surfaces in its texture table too.
     return bytes(out)
 
-def adpcm(data):
+def adpcm(data, rate=11025):
     coefficients=((0,0),(60,0),(115,-52),(98,-55),(122,-60));a=b=0;pcm=bytearray()
     if len(data)%16:raise ValueError('Unaligned SPU sample')
     for off in range(0,len(data),16):
@@ -71,7 +71,7 @@ def adpcm(data):
                 v=max(-32768,min(32767,v+((a*c+b*d+32)>>6)));b,a=a,v;pcm+=pack('h',v)
         if flags&1:break
     output=io.BytesIO()
-    with wave.open(output,'wb') as f:f.setparams((1,2,11025,0,'NONE','not compressed'));f.writeframes(pcm)
+    with wave.open(output,'wb') as f:f.setparams((1,2,rate,0,'NONE','not compressed'));f.writeframes(pcm)
     return output.getvalue()
 
 def sections(data,cut=False):

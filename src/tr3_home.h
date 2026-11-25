@@ -5,7 +5,10 @@
 typedef struct Tr3CourseSnapshot {int ticks,running,visible,penalty,penalty_time,targets,target_penalty,lap,lap_time,vehicle;unsigned records[2][10];} Tr3CourseSnapshot;
 enum {TR3_FORWARD=1,TR3_BACK=2,TR3_LEFT=4,TR3_RIGHT=8,TR3_JUMP=16,TR3_ACTION=64,TR3_WALK=128,TR3_STEP_LEFT=1024,TR3_STEP_RIGHT=2048};
 enum {TR3_LOOK=512,TR3_ROLL=4096,TR3_FLARE=0x80000,TR3_CROUCH=0x20000000,TR3_SPRINT=0x40000000};
-typedef struct {
+typedef struct {int sound,room,x,y,z;unsigned flags;} Tr3HomeSound;
+typedef void (*Tr3HomeSoundSink)(void *user,const Tr3HomeSound *sound,uint32_t *random);
+enum {TR3_FRAME_BEGIN,TR3_FRAME_ITEM,TR3_FRAME_EFFECTS,TR3_FRAME_BEFORE_LARA};
+typedef struct Tr3Home {
     Tr3Level *level;
     int x,y,z,room,yaw,turn,state,goal,animation,frame;
     int eye[3],target[3],camera_room,camera_key[6],ideal[3],roll;
@@ -26,6 +29,18 @@ typedef struct {
     int camera_control[5],camera_control_valid,camera_last_look;
     int camera_pose[5];
     unsigned sound_flags[16];
+    Tr3HomeSoundSink sound_sink;
+    void *sound_user;
+    uint32_t sound_random;
+    void (*bubble_sink)(void *user,const int point[4],int count,uint32_t *random);
+    void (*water_sink)(void *user,const struct Tr3Home *home,int entry,uint32_t *random);
+    void (*before_camera)(void *user);
+    void (*frame_sink)(void *user,struct Tr3Home *home,int phase,int item,uint32_t *random);
+    uint32_t draw_random;
+    void (*light_sink)(void *user,const int light[7]);
+    void (*spark_sink)(void *user,const Tr3Spark *sparks,int count);
+    int look_permitted;
+    int burning,hit;
 } Tr3Home;
 int tr3_home_flare_pose(const Tr3Home *home,int out[4]);
 int tr3_home_flare_lights(const Tr3Home *home,const int (**out)[7]);
@@ -53,7 +68,11 @@ int tr3_home_impact_sparks(const Tr3Home *home,const Tr3Spark **out);
 typedef struct {int x,y,z;int16_t pitch,yaw,roll,room,object,next,active,speed,fall,frame,bounces,shade,direction,pad;} Tr3GunShell;
 int tr3_home_gun_shells(const Tr3Home *home,const Tr3GunShell **out,const uint8_t **alive);
 int tr3_home_gun_light(const Tr3Home *home,int out[7]);
-typedef struct {int sound,room,x,y,z;unsigned flags;} Tr3HomeSound;
+void tr3_home_set_sound_sink(Tr3Home *home,Tr3HomeSoundSink sink,void *user);
+uint32_t *tr3_home_sound_random(Tr3Home *home);
+uint32_t *tr3_home_draw_random(Tr3Home *home);
+void *tr3_home_effect_slots(Tr3Home *home);
+void *tr3_home_effect_records(Tr3Home *home);
 int tr3_home_world_sounds(const Tr3Home *home,const Tr3HomeSound **out);
 const Tr3HomeItem *tr3_home_item(const Tr3Home *home,unsigned index);
 int tr3_home_init(Tr3Home *home,Tr3Level *level);
@@ -67,4 +86,8 @@ int tr3_home_water_height(const Tr3Home *home);
 void tr3_home_reset_camera(Tr3Home *home);
 int tr3_home_course(const Tr3Home *home,Tr3CourseSnapshot *out);
 void tr3_home_set_records(Tr3Home *home,const unsigned records[2][10]);
+typedef struct {int xyz[3][3],colour,flip,sprite,room;} Tr3FishTriangle;
+int tr3_home_fish(const Tr3Home *home,unsigned item,Tr3FishTriangle out[24]);
+int tr3_home_frame_bound(const Tr3Home *home,int offset);
+
 #endif

@@ -3,7 +3,7 @@
 #include "tr3_home_quad_dynamics.h"
 #include "tr3_quad_rider.h"
 static void quad_rider_copy(Tr3Home *h,Tr3HomeItem *r,int to_item){
-    if(to_item){*r=(Tr3HomeItem){.x=h->x,.y=h->y,.z=h->z,.yaw=h->yaw,.state=h->state,.goal=h->goal,.animation=h->animation,.frame=h->frame,.speed=h->speed,.fall=h->fall,.gravity=h->gravity,.status=1};}
+    if(to_item){*r=(Tr3HomeItem){.x=h->x,.y=h->y,.z=h->z,.room=h->room,.yaw=h->yaw,.state=h->state,.goal=h->goal,.animation=h->animation,.frame=h->frame,.speed=h->speed,.fall=h->fall,.gravity=h->gravity,.status=1};}
     else {h->x=r->x;h->y=r->y;h->z=r->z;h->yaw=r->yaw;h->state=r->state;h->goal=r->goal;h->animation=r->animation;h->frame=r->frame;h->speed=r->speed;h->fall=r->fall;h->gravity=r->gravity;}
 }
 static void world_quad_mount(Tr3Home *h,unsigned keys){
@@ -30,6 +30,9 @@ static int world_quad_step(Tr3Home *h,unsigned keys){
     else tr3_quad_input(q,&w->quad_input,keys,v.y,sector.floor,v.yaw,&p->speed);
     q->unused34=q->velocity || q->charge?q->engine:0;
     if(q->unused34< -32768)q->unused34=-32768;else if(q->unused34>40960)q->unused34=40960;
+    /* QuadBikeControl 45efa2..45f00c, before suspension and rider motion. */
+    if(q->velocity || q->charge)world_sound(h,155,p->room,v.x,v.y,v.z,((uint32_t)q->unused34<<8)+0x1000004u);
+    else if(!mounting || q->flags)world_sound(h,153,p->room,v.x,v.y,v.z,0);
     int16_t wheels[2];memcpy(wheels,&q->unused4,4);wheels[0]=(int16_t)(wheels[0]-(q->velocity>>2));wheels[1]=(int16_t)(wheels[1]-(q->charge>>3)-(q->velocity>>2));memcpy(&q->unused4,wheels,4);
     q->unused22=tr3_quad_suspension(lf,q->unused22,left+1);q->unused26=tr3_quad_suspension(rf,q->unused26,right+1);p->fall=(int16_t)tr3_quad_suspension(sector.floor,p->fall,&v.y);
     int average=(left[1]+right[1])>>1;
@@ -42,8 +45,8 @@ static int world_quad_step(Tr3Home *h,unsigned keys){
         Tr3QuadRider r={h->state,h->goal,h->animation,h->frame,h->health,w->quad_exhaust};
         unsigned events=tr3_quad_rider(h->level,&r,q,base,keys,v.y,p->floor,p->fall,hit,dead,slide,w->quad_input.charging,tr3_quad_can_exit(h,&v,-1),tr3_quad_can_exit(h,&v,1),0,h->level->rooms[p->room].flags);
         h->state=r.state;h->goal=r.goal;h->animation=r.animation;h->frame=r.frame;h->health=r.health;w->quad_exhaust=r.exhaust;
-        if(events&TR3_QUAD_CRASH_SOUND && h->sound_count<16)h->sounds[h->sound_count++]=202;
-        Tr3HomeItem rider;quad_rider_copy(h,&rider,1);world_animate(h->level,&rider);quad_rider_copy(h,&rider,0);animation_sounds(h);
+        if(events&TR3_QUAD_CRASH_SOUND)home_sound_emit(h,202,0);
+        Tr3HomeItem rider;quad_rider_copy(h,&rider,1);world_animate(h->level,&rider);quad_rider_copy(h,&rider,0);
         p->animation=h->animation+tr3_u16(bike+16)-base;
         p->frame=h->frame+tr3_i16(h->level->animations.data+32*p->animation+16)-tr3_i16(h->level->animations.data+32*h->animation+16);
         /* 45f195: vehicle elevation; rider state IDs are not on-foot states. */

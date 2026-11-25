@@ -1,7 +1,54 @@
 #include "tr2_level.h"
+#include "tr2_transparency.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+typedef struct {int mesh,room,vertices,face,texture,coloured;} Tr2TransparencyRule;
+typedef struct {const char *name;unsigned textures,start,count,rule_start,rule_count;} Tr2TransparencyProfile;
+#include "tr2_transparency_data.h"
+typedef struct {unsigned short mesh,vertices,pc_face,ps1_face;} Tr2ReflectionFace;
+typedef struct {const char *name;unsigned pc_textures,ps1_textures,meshes,start,count;} Tr2ReflectionProfile;
+#include "tr2_reflection_data.h"
+int tr2_reflective_face(const Tr2Level *l,unsigned mesh,int vertices,int face){
+    if(l->reflection_profile<0)return 0;
+    const Tr2ReflectionProfile *p=tr2_reflection_profiles+l->reflection_profile;
+    for(unsigned i=0;i<p->count;i++){
+        const Tr2ReflectionFace *f=tr2_reflection_faces+p->start+i;
+        if(f->mesh==mesh && (face<0 || (f->vertices==vertices && (l->water_tint_authored?f->ps1_face:f->pc_face)==face)))return 1;
+    }
+    return 0;
+}
+static void transparency_profile(Tr2Level *l,const char *path){
+    l->transparency_profile=l->reflection_profile=-1;
+    const char *name=path;for(const char *p=path;*p;p++)if(*p=='/' || *p=='\\')name=p+1;
+    for(unsigned i=0;i<sizeof tr2_reflection_profiles/sizeof *tr2_reflection_profiles;i++){
+        const Tr2ReflectionProfile *p=tr2_reflection_profiles+i;
+        if(!_stricmp(name,p->name) && l->mesh_offsets.count==p->meshes && l->textures.count==(l->water_tint_authored?p->ps1_textures:p->pc_textures)){l->reflection_profile=(int)i;break;}
+    }
+    for(unsigned i=0;i<sizeof tr2_transparency_profiles/sizeof *tr2_transparency_profiles;i++)
+        if(!_stricmp(name,tr2_transparency_profiles[i].name) && l->textures.count==tr2_transparency_profiles[i].textures){l->transparency_profile=(int)i;break;}
+}
+int tr2_transparent_face(const Tr2Level *l,unsigned texture,int mesh,int room,int vertices,int face,int coloured){
+    if(l->water_tint_authored)return !coloured && texture<l->textures.count && tr2_u16(l->textures.data+texture*20)==2;
+    if(l->transparency_profile<0)return 0;
+    const Tr2TransparencyProfile *p=tr2_transparency_profiles+l->transparency_profile;
+    if(!coloured)for(unsigned i=0;i<p->count;i++)if(tr2_transparency_ids[p->start+i]==texture)return 1;
+    for(unsigned i=0;i<p->rule_count;i++){
+        const Tr2TransparencyRule *r=tr2_transparency_rules+p->rule_start+i;
+        if(r->texture==(int)texture && r->coloured==coloured &&
+           ((mesh>=0 && r->mesh==mesh) || (room>=0 && r->room==room && r->vertices==vertices && r->face==face)))return 1;
+    }
+    return 0;
+}
+int tr2_transparent_sprite(const Tr2Level *l,unsigned sprite){
+    /* SLUS_004.37 55eb4..55fd8; generic sprite draw 25594/2573c. */
+    for(unsigned i=0;i<l->sequences.count;i++){
+        const uint8_t *s=l->sequences.data+i*8;int id=tr2_i32(s),count=-tr2_i16(s+4),base=tr2_u16(s+6);
+        if((id==234 || id==250 || id==252) && (int)sprite>=base && (int)sprite<base+count)return 1;
+    }
+    return 0;
+}
 
 uint16_t tr2_u16(const uint8_t *p){return (uint16_t)(p[0]|(uint16_t)p[1]<<8);}
 int16_t tr2_i16(const uint8_t *p){uint16_t n=tr2_u16(p);return (int16_t)(n<32768?n:(int)n-65536);}
@@ -15,8 +62,28 @@ static const uint8_t *take(Reader *r,size_t count,size_t width){
 }
 static uint32_t count(Reader *r,int width){const uint8_t *p=take(r,1,(size_t)width);return width==2?tr2_u16(p):tr2_u32(p);}
 static Tr2Span span(Reader *r,int prefix,int width){uint32_t n=count(r,prefix);const uint8_t *p=take(r,n,(size_t)width);return (Tr2Span){p,r->bad?0:n};}
-void tr2_free(Tr2Level *l){if(l){free(l->rooms);free(l->bytes);free(l);}}
+void tr2_free(Tr2Level *l){if(l){free(l->texture_cutout_bounds);free(l->rooms);free(l->bytes);free(l);}}
 const uint8_t *tr2_model(const Tr2Level *l,uint32_t id){for(uint32_t i=0;i<l->models.count;i++){const uint8_t *p=l->models.data+i*18;if(tr2_u32(p)==id)return p;}return NULL;}
+
+/* A model's stored pose is independent of its optional animation entry. */
+const uint8_t *tr2_model_static_frame(const Tr2Level *l,uint32_t id){
+    const uint8_t *m=tr2_model(l,id);if(!m)return NULL;
+    unsigned meshes=tr2_u16(m+4),start=tr2_u16(m+6),tree=tr2_u32(m+8);
+    size_t offset=tr2_u32(m+12),size=(size_t)l->frames.count*2;
+    if(!meshes || meshes>64 || start+meshes>l->mesh_offsets.count ||
+       offset>size || size-offset<18)return NULL;
+    if(meshes>1 && (tree>l->trees.count || (meshes-1)*4>l->trees.count-tree))return NULL;
+    const uint8_t *frame=l->frames.data+offset;
+    for(int i=0;i<6;i+=2)if(tr2_i16(frame+i*2)>tr2_i16(frame+(i+1)*2))return NULL;
+    size_t cursor=offset+18;
+    for(unsigned i=0;i<meshes;i++){
+        if(size-cursor<2)return NULL;
+        unsigned bytes=(tr2_u16(l->frames.data+cursor)>>14)?2:4;
+        if(size-cursor<bytes)return NULL;
+        cursor+=bytes;
+    }
+    return frame;
+}
 
 Tr2Level *tr2_load(const char *path,char *error,size_t cap){
     Tr2Level *l=NULL;FILE *f=fopen(path,"rb");const char *why="Cannot read level";
@@ -56,10 +123,40 @@ Tr2Level *tr2_load(const char *path,char *error,size_t cap){
     l->animated_textures=span(&r,4,2);l->items=span(&r,4,24);
     take(&r,8192,1);l->cinematic=span(&r,2,16);span(&r,2,1);
     l->sound_map=take(&r,370,2);l->sound_details=span(&r,4,8);l->sample_indices=span(&r,4,4);
+    l->water_tint[0]=64;l->water_tint[1]=l->water_tint[2]=128;
+    /* Optional normalized PS1 cache metadata; never reinterpret PC bytes. */
+    if(!r.bad && r.size-r.pos==12 && !memcmp(r.bytes+r.pos,"TR2WATR1",8)){
+        const uint8_t *p=take(&r,12,1);
+        if(p[11])goto fail;
+        memcpy(l->water_tint,p+8,3);l->water_tint_authored=1;
+    }
     if(r.bad || r.pos!=r.size)goto fail;
     l->parsed=r.pos;
     for(uint32_t i=0;i<l->items.count;i++)if(tr2_u16(l->items.data+i*24)==0){l->lara=(int)i;break;}
+    transparency_profile(l,path);
     if(!tr2_validate(l,error,cap)){tr2_free(l);return NULL;}
+    if(l->water_tint_authored){
+        l->texture_cutout_bounds=calloc(l->textures.count,1);
+        if(!l->texture_cutout_bounds)goto fail;
+        for(unsigned i=0;i<l->textures.count;i++){
+            const uint8_t *t=l->textures.data+i*20;
+            if(tr2_u16(t)!=1)continue;
+            const uint8_t *page=l->tiles16+(tr2_u16(t+2)&0x7fff)*131072;
+            for(int n=3;n<=4;n++){
+                int x0=255,y0=255,x1=0,y1=0;
+                for(int j=0;j<n;j++){
+                    int x=t[5+j*4],y=t[7+j*4];
+                    if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+                }
+                /* Conservative bounds: unused transparent corners retain the
+                   sorted path. Never convert a real cutout to opaque alpha. */
+                int cutout=0;
+                for(int y=y0;y<=y1 && !cutout;y++)for(int x=x0;x<=x1;x++)
+                    if(!(tr2_u16(page+(y*256+x)*2)&0x8000)){cutout=1;break;}
+                if(cutout)l->texture_cutout_bounds[i]|=(uint8_t)(n==3?1:2);
+            }
+        }
+    }
     return l;
 fail:
     if(f)fclose(f);tr2_free(l);if(error && cap)snprintf(error,cap,"%s: %s",why,path);return NULL;

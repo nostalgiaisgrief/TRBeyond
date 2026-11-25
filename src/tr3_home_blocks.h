@@ -89,14 +89,14 @@ static void world_blocks_collision(Tr3Home *h,unsigned keys){
     }
 }
 static void world_block_control(Tr3Home *h,Tr3HomeItem *p){
-    if(p->flags&0x100){world_block_floor_set(h,p,0);p->status=3;p->active=0;return;}
+    if(p->flags&0x100){world_block_floor_set(h,p,0);p->status=3;world_deactivate(h->level->home_world,p);return;}
     world_animate(h->level,p);
     Tr3Home query=*h;query.room=p->room;Sector at=actor_sector(&query,p->x,p->y,p->z);
     if(p->y<at.floor)p->gravity=1;
     else if(p->gravity){p->gravity=0;p->status=2;p->y=at.floor;world_sound(h,70,p->room,p->x,p->y,p->z,0);}
     p->room=at.room;world_link_room(h->level->home_world,p);
     if(p->status==2){
-        p->active=p->status=0;world_block_floor_set(h,p,1);
+        p->status=0;world_deactivate(h->level->home_world,p);world_block_floor_set(h,p,1);
         query.x=p->x;query.y=p->y;query.z=p->z;query.room=p->room;world_triggers_kind(&query,p->room,1);
     }
 }

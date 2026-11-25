@@ -20,7 +20,7 @@ static void world_collect(HomeWorld *w,Tr3HomeItem *p){
     if(p->object==160)w->pistols_owned=1;
     else if(p->object==178)w->flare_count+=8;
     else {int slot=inventory_slot(p->object+4);if(slot>=0)w->inventory[slot]++;}
-    p->status=3;p->active=0;
+    p->status=3;world_deactivate(w,p);
 }
 /* MoveLaraPosition 41f430 / Move3DPosTo3DPos 41f5c0. */
 static int pickup_swim_align(Tr3Home *h,const Tr3HomeItem *p){
@@ -43,7 +43,7 @@ static void world_pickup_underwater(Tr3Home *h,Tr3HomeItem *p,unsigned keys){
         world_collect(w,p);return;
     }
     if(h->state==67 && p->object==179 && !w->flare.equipped && h->frame==tr3_i16(h->level->animations.data+32*206+16)+20){
-        w->flare=(Tr3Flare){.equipped=1,.status=5,.age=p->age,.mesh=1};h->hands_busy=5;p->status=3;p->active=0;return;
+        w->flare=(Tr3Flare){.equipped=1,.status=5,.age=p->age,.mesh=1};h->hands_busy=5;p->status=3;world_deactivate(w,p);return;
     }
     if(!(keys&TR3_ACTION) || h->state!=13 || h->hands_busy || (p->object==179 && w->flare.equipped) || !pickup_swim_align(h,p))return;
     if(p->object==179){h->fall=0;set_anim(h,206,-1);h->state=67;}
@@ -66,7 +66,7 @@ static void world_pickups(Tr3Home *h,unsigned keys){
         }
         if(h->state==67){
             if(p->object==179 && !w->flare.equipped && (h->frame==tr3_i16(h->level->animations.data+32*204+16)+58 || h->frame==tr3_i16(h->level->animations.data+32*312+16)+22)){
-                w->flare=(Tr3Flare){.equipped=1,.status=5,.age=p->age,.frame=93,.mesh=1};p->status=3;p->active=0;h->hands_busy=5;
+                w->flare=(Tr3Flare){.equipped=1,.status=5,.age=p->age,.frame=93,.mesh=1};p->status=3;world_deactivate(w,p);h->hands_busy=5;
             }
             continue;
         }

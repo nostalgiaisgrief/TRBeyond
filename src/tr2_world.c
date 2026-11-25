@@ -295,7 +295,7 @@ void tr2_world_trigger(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t at,int
            not the gravity flag: sliding above a death pit is still safe.
            LavaBurn also rejects an upper floor over the lethal floor. */
         Tr2Height here,bottom;
-        if(!heavy && a->control.health>=0 &&
+        if(!heavy && !tr2_invincible(l,a) && a->control.health>=0 &&
            tr2_query(l,a->x,a->y,a->z,a->room,&here,NULL) &&
            (a->y==here.floor || a->control.water_status) &&
            tr2_query(l,a->x,32000,a->z,a->room,&bottom,NULL) && here.floor==bottom.floor){
@@ -347,6 +347,7 @@ void tr2_world_trigger(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t at,int
             if(!(o->flags&256)){o->timer=(int16_t)((flags&255)==1?1:(flags&255)*30);
                 if(type==2)o->flags^=(uint16_t)(flags&0x3e00);else if(type==6 || type==9){o->flags&=(uint16_t)~(flags&0x3e00);if(flags&256)o->flags|=256;}else o->flags|=(uint16_t)(flags&0x3e00);
                 if((o->flags&0x3e00)==0x3e00){if(flags&256)o->flags|=256;if(!o->active){o->active=1;
+                    if(tr2_no_enemies_activate(l,w,n)){if(cmd&32768)break;continue;}
                     if((o->id>=15 && o->id<=18) || o->id==20 || o->id==21 || o->id==25 || o->id==28 || o->id==29 || o->id==30 || o->id==31 || o->id==34 || (o->id==32 || o->id==33) || o->id==36 || o->id==38 || tr2_xian_enemy(o->id) || tr2_tibetan_enemy(o->id) || o->id==47 || o->id==49 || o->id==50 || o->id==51 || o->id==39 || o->id==214)o->status=tr2_enemy_enable(l,w,n)?1:3;else o->status=1;}}}
         }else if(kind==1){int camera=floor_word(l,at++);
             if((uint32_t)n<l->cameras.count && n<1024 && !w->camera_used[n])w->camera_index=n;
@@ -436,6 +437,7 @@ static uint32_t trap_touch(const Tr2Level *l,const Tr2Object *o,const Tr2Actor *
 }
 void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2Look *look){
     w->lara=a;
+    tr2_no_enemies_apply(l,w);
     if(w->hazards){w->hazards->light_count=0;memset(w->hazards->lights,0,sizeof w->hazards->lights);}
     for(uint32_t i=0;i<w->count;i++){w->objects[i].pose.event_count=0;if(w->objects[i].listed_room>=0)tr2_world_room(w,(int)i,w->objects[i].pose.room);}
 
@@ -554,6 +556,7 @@ void tr2_falling_block_tick(const Tr2Level *l,Tr2Object *o,const Tr2Actor *lara)
 }
 void tr2_world_camera(const Tr2Level *l,Tr2World *w,const Tr2Actor *a,Tr2Camera *c,Tr2Look *look){
     w->lara=a;
+    tr2_no_enemies_apply(l,w);
     if(w->cinematic_active){
         if(!c->initialized)c->position.room=a->room;
         tr2_cinematic_camera(l,&w->cinematic_origin,w->cinematic_yaw,&w->cinematic_frame,c,&w->cinematic_fov,&w->cinematic_roll);

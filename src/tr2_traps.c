@@ -4,7 +4,7 @@
 #include "tr2_enemy.h"
 
 static void sound(Tr2Actor *a,int id){if(a->event_count<16){int n=a->event_count++;a->event_kind[n]=5;a->event_value[n]=id;}}
-static void damage(Tr2Actor *a,int amount){a->control.health=tr2_word(a->control.health-amount);a->control.flags|=16;}
+static void damage(const Tr2Level *l,Tr2Actor *a,int amount){if(tr2_invincible(l,a))return;a->control.health=tr2_word(a->control.health-amount);a->control.flags|=16;}
 static int control_random(Tr2World *w){w->random_state=w->random_state*0x41c64e6du+12345;return (int)((w->random_state>>10)&32767);}
 static void contact_blood(Tr2World *w,const Tr2Actor *lara){
         int x=lara->x+(control_random(w)-16384)/256;
@@ -17,8 +17,8 @@ static void contact_blood(Tr2World *w,const Tr2Actor *lara){
 void tr2_pendulum_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara,uint32_t touch){
     Tr2Actor *a=&o->pose;
     a->control.goal=tr2_trigger_active(o->flags,&o->timer) && a->control.current==1?2:1;
-    if((touch&128) && a->control.current==2){
-        damage(lara,20);
+    if((touch&128) && a->control.current==2 && !tr2_invincible(l,lara)){
+        damage(l,lara,20);
         contact_blood(w,lara);
     }
     tr2_object_animate(l,o);
@@ -31,11 +31,11 @@ void tr2_wall_trap_tick(const Tr2Level *l,Tr2Object *o,Tr2Actor *lara,uint32_t t
             if(!tr2_query(l,x,a->y,z,a->room,&h,&sector) || h.floor!=a->y)o->status=2;
             else{a->x=x;a->z=z;a->room=(int16_t)sector.room;}sound(a,204);
         }
-        if(touch){damage(lara,20);sound(a,205);}return;
+        if(touch){damage(l,lara,20);sound(a,205);}return;
     }
     if(o->id==81){
         a->control.goal=tr2_trigger_active(o->flags,&o->timer) && a->control.current==1?2:1;
-        if((touch&2) && a->control.current==2)damage(lara,100);
+        if((touch&2) && a->control.current==2)damage(l,lara,100);
         tr2_object_animate(l,o);return;
     }
     if(o->id==80){
@@ -43,7 +43,7 @@ void tr2_wall_trap_tick(const Tr2Level *l,Tr2Object *o,Tr2Actor *lara,uint32_t t
         if(moving){
             if(a->control.goal!=1){int x=a->x+tr2_asr(1536*tr2_sin(a->yaw),14),z=a->z+tr2_asr(1536*tr2_cos(a->yaw),14);
                 if(!tr2_query(l,x,a->y,z,a->room,&h,NULL) || h.floor==TR2_NO_HEIGHT)a->control.goal=1;}
-            if(touch)damage(lara,100);
+            if(touch)damage(l,lara,100);
         }else if(tr2_trigger_active(o->flags,&o->timer))a->control.goal=2;
         tr2_object_animate(l,o);
         if(moving)sound(a,231);
@@ -52,7 +52,7 @@ void tr2_wall_trap_tick(const Tr2Level *l,Tr2Object *o,Tr2Actor *lara,uint32_t t
     }
 }
 void tr2_spikes_contact(const Tr2Level *l,const Tr2Object *o,Tr2Actor *a){
-    if(a->control.health<0)return;
+    if(a->control.health<0 || tr2_invincible(l,a))return;
     if(a->control.flags&8){if(a->fall_speed>6)a->control.health=-1;}
     else if(a->speed<30)return;
     a->control.health=tr2_word(a->control.health-15);
@@ -90,7 +90,7 @@ void tr2_boulder_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara)
 /* RollingBallCollision 0x441f70, including inactive solid-object contact. */
 void tr2_boulder_contact(const Tr2Level *l,Tr2World *w,const Tr2Object *o,Tr2Actor *a,Tr2Contact *contact){
     if(o->status==3 || !tr2_object_overlap(l,&o->pose,a,contact->radius) || !tr2_touch(l,&o->pose,o->id,a,0))return;
-    if(o->status!=1){if(contact->flags&8)tr2_object_push(l,&o->pose,a,contact);return;}
+    if(o->status!=1 || tr2_invincible(l,a)){if(contact->flags&8)tr2_object_push(l,&o->pose,a,contact);return;}
     if(a->control.flags&8){
         if(contact->flags&8)tr2_object_push_reaction(l,&o->pose,a,contact,contact->flags&16);
         a->control.health=tr2_word(a->control.health-100);
@@ -128,7 +128,7 @@ void tr2_detonator_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o){
 void tr2_falling_trap_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara,uint32_t touch){
     Tr2Actor *a=&o->pose;Tr2Height h;Tr2Sector sector;
     if(a->control.current==0){a->control.flags|=8;a->control.goal=1;}
-    else if(a->control.current==1 && touch)damage(lara,300);
+    else if(a->control.current==1 && touch)damage(l,lara,300);
     tr2_object_animate(l,o);
     if(o->status==2){o->active=0;return;}
     if(!tr2_query(l,a->x,a->y,a->z,a->room,&h,&sector))return;
@@ -148,7 +148,7 @@ void tr2_icicle_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara,uint
             a->control.flags|=8;
             a->fall_speed=50;
         }
-        if(touch)damage(lara,200);
+        if(touch)damage(l,lara,200);
         break;
     case 3:
         a->control.flags&=(uint16_t)~8u;
@@ -171,7 +171,7 @@ void tr2_icicle_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara,uint
 }
 /* SwingingBladeControl 0x4424a0, used by objects58 and96. */
 void tr2_swinging_trap_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara,uint32_t touch){
-    if(touch){damage(lara,50);contact_blood(w,lara);}
+    if(touch && !tr2_invincible(l,lara)){damage(l,lara,50);contact_blood(w,lara);}
     Tr2Height h;Tr2Sector sector;
     if(tr2_query(l,o->pose.x,o->pose.y,o->pose.z,o->pose.room,&h,&sector))o->pose.room=(int16_t)sector.room;
     tr2_object_animate(l,o);
@@ -209,8 +209,8 @@ void tr2_lift_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o){
 static int draw_random(Tr2World *w){uint32_t *r=&w->hazards->random_draw;*r=*r*0x41c64e6du+12345;return (int)((*r>>10)&32767);}
 /* Spinning blade controller 0x441420; shared suppression flag 0x4d7e70. */
 void tr2_blade78_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uint32_t touch){
-    if(touch && !w->blade_suppressed){
-        damage(a,50);
+    if(touch && !w->blade_suppressed && !tr2_invincible(l,a)){
+        damage(l,a,50);
         for(int i=0;i<3;i++){
             int z=a->z+256-(draw_random(w)*512)/32768;
             int y=a->y-512+256-(draw_random(w)*512)/32768;
@@ -236,8 +236,8 @@ void tr2_propeller_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lar
     Tr2Actor *a=&o->pose;int cue=-1;
     if(tr2_trigger_active(o->flags,&o->timer) && !(o->flags&256)){
         a->control.goal=0;
-        if(touch&6){
-            damage(lara,200);int speed=draw_random(w)>>10,yaw=tr2_word(a->yaw+16384);
+        if((touch&6) && !tr2_invincible(l,lara)){
+            damage(l,lara,200);int speed=draw_random(w)>>10,yaw=tr2_word(a->yaw+16384);
             for(int i=0;i<3;i++){
                 int z=lara->z+256-(draw_random(w)*512)/32768;
                 int y=lara->y-512+256-(draw_random(w)*512)/32768;

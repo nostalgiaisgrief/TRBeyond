@@ -1,10 +1,12 @@
 /* Home uses TR3 portal clipping and the original room/object drawing passes. */
 #include "tr3_visibility.h"
+#include "tr3_object_bounds.h"
 #include "tr3_home_hair.h"
 #include "tr3_home_hud.h"
 #include "tr3_home_effects.h"
 #include "tr3_texture_animation.h"
 static TombScreenRect home_bounds[1024];
+static int home_outside;
 static void home_menu_text(const char *text,int y,int colour){
     Tr3MenuGlyph glyphs[128];int n=tr3_menu_text_layout(text,320-tr3_menu_text_width(text)/2,y,glyphs);
     for(int i=0;i<n;i++){
@@ -62,8 +64,17 @@ static int home_enter(void){
     Tr3Level *next=tr3_load(path,error,sizeof error);
     Tr3Home initial;
     if(!next || !tr3_home_init(&initial,next) || !tr3_home_enable_world(&initial)){tr3_free(next);return 0;}
-    tr3_title_end();
+    /* The loading picture outlives the title level and its audio/resources.
+       Keep this texture until the post-load fade has finished. */
+    GLuint picture=loading_picture;loading_picture=0;
+    tr3_title_end();loading_picture=picture;
     home=initial;level=next;init_geometry();init_meshes();
+    tr3_home_set_sound_sink(&home,home_sound_event,NULL);
+    home.bubble_sink=home_bubble_event;
+    home.water_sink=home_water_event;home.before_camera=home_before_camera;
+    home.frame_sink=home_frame_event;
+    home.light_sink=home_light_event;
+    home.spark_sink=home_spark_event;
     font_base=-1;
     for(unsigned i=0;i<level->sequences.count;i++){
         const uint8_t *p=level->sequences.data+8*i;
@@ -81,11 +92,15 @@ static int home_enter(void){
 int tr3_home_failed(void){return home_phase==HOME_FAILED;}
 void tr3_home_input(unsigned keys){
     static unsigned pending_actions;
-    if(home_phase==HOME_PLAY)pending_actions|=keys&(32u|TR3_FLARE);else pending_actions=0;
+    int playing=home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT;
+    if(playing)pending_actions|=keys&(32u|TR3_FLARE);else pending_actions=0;
     sound_held=((keys&TR3_LEFT)?4:0)|((keys&TR3_RIGHT)?8:0);
-    if(home_phase==HOME_PLAY && !sound_screen && (home_half_tick^=1)){Tr3Home previous=home;visual_tick++;tr3_home_step(&home,keys|pending_actions);pending_actions=0;home_lights_tick();home_hair_update();home_effects_tick(&previous);home_hud_tick();home_audio_step();
+    if(playing && !sound_screen && (home_half_tick^=1)){tr3_home_step(&home,keys|pending_actions);pending_actions=0;visual_tick++;home_effects_tick();home_hud_tick();home_audio_step();
         if(tr3_home_completed(&home)){home_records_save();int audio=play_audio;tr3_title_end();if(!tr3_title_begin(audio))home_phase=HOME_FAILED;return;}
-        if(tr3_home_inventory_requested(&home)){int entries[12];if(home_inventory_list(1,entries))home_inventory_open(HOME_KEYS);else tr3_home_inventory_cancel(&home);}
+        if(tr3_home_inventory_requested(&home)){
+            if(home_phase==HOME_LOAD_FADE_OUT)tr3_home_inventory_cancel(&home);
+            else{int entries[12];if(home_inventory_list(1,entries))home_inventory_open(HOME_KEYS);else tr3_home_inventory_cancel(&home);}
+        }
     }
 }
 static void visual_animate_textures(void){
@@ -156,6 +171,7 @@ static void home_room_items(unsigned id){
         int object=item?item->object:tr3_u16(p);
         int room=item?(item->other_room>=0?item->other_room:item->room):tr3_u16(p+2);
         if((int)i==level->lara || room!=(int)id || (item?(item->status==3 || (object==160 && item->status==2)):(tr3_u16(p+22)&0x100)!=0))continue;
+        if(object==339){home_fish_draw(i);continue;}
         const uint8_t *m=tr3_model(level,(unsigned)object);
         if(m && tr3_i16(m+4)>0){
             int x=item?item->x:tr3_i32(p+4),y=item?item->y:tr3_i32(p+8),z=item?item->z:tr3_i32(p+12),yaw=item?item->yaw:tr3_i16(p+16);
@@ -168,7 +184,16 @@ static void home_room_items(unsigned id){
             visual_item_light(i,room,x,y,z,p?tr3_i16(p+18):-1);
             glPushMatrix();glTranslated(x,y,z);glRotated(yaw*360./65536,0,1,0);
             if(item){glRotated(item->pitch*360./65536,1,0,0);glRotated(item->roll*360./65536,0,0,1);}
-            draw_pose(object,object,item?item->animation:-1,item?item->frame:-1,~0u);glPopMatrix();
+            draw_pose(object,object,item?item->animation:-1,item?item->frame:-1,~0u);
+            if(object==179 && item && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)){
+                double model[16];int32_t fixed[12];glGetDoublev(GL_MODELVIEW_MATRIX,model);
+                for(int row=0;row<3;row++)for(int col=0;col<4;col++)fixed[row*4+col]=(int32_t)llround(model[col*4+row]*16384*(row?-1:1));
+                const uint8_t *a=level->animations.data+32*item->animation;
+                const uint8_t *frame=level->frames.data+tr3_u32(a);int16_t bounds[6];for(int j=0;j<6;j++)bounds[j]=tr3_i16(frame+2*j);
+                int clip[]={0,0,visual_width,visual_height};int perspective=(int)(visual_height/(2*tan(80*PI/360)*.75));
+                if(tr3_object_bounds(bounds,fixed,visual_width,visual_height,perspective,16*16384,20480*16384,home_outside,clip))home_flare_draw((int)i);
+            }
+            glPopMatrix();
             visual_mesh=0;
         }
     }
@@ -218,6 +243,8 @@ static void home_draw(int w,int h){
     memcpy(visual_view,matrix,sizeof visual_view);
     double focal=h*8/top;
     tr3_room_visibility(level,home.camera_room,eye,matrix,w,h,focal,home_bounds);
+    home_outside=0;
+    for(unsigned i=0;i<level->room_count;i++)if((level->rooms[i].flags&8) && home_bounds[i].right>home_bounds[i].left && home_bounds[i].top>home_bounds[i].bottom){home_outside=1;break;}
     home_sky();
     glEnable(GL_SCISSOR_TEST);
     for(unsigned i=0;i<level->room_count;i++){
@@ -265,10 +292,11 @@ static void home_draw(int w,int h){
         int previous_mesh=visual_mesh;visual_mesh=2;glPushMatrix();glTranslated(s->x,s->y,s->z);glRotated(s->yaw*360./65536.,0,1,0);glRotated(s->pitch*360./65536.,1,0,0);glRotated(s->roll*360./65536.,0,0,1);draw_mesh((unsigned)s->frame);glPopMatrix();visual_mesh=previous_mesh;
     }
     home_hair_draw();
+    if(home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)home_flare_draw(-1);
     home_effects_draw();
     visual_mesh=0;visual_blend_draw();glDepthMask(GL_TRUE);glDisable(GL_BLEND);
-    if(home_phase==HOME_PLAY)home_hud_draw(w,h);
-    if(home_phase!=HOME_PLAY){
+    if(home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)home_hud_draw(w,h);
+    if(home_phase>=HOME_INVENTORY){
         glClear(GL_DEPTH_BUFFER_BIT);glLoadIdentity();
         double open=inventory_age/32.,selected=inventory_select_age/16.;
         double camera_y=-1536+1280*open,radius=688*open;
@@ -312,12 +340,75 @@ static int home_test_enter(void){
     for(int t=0;t<32;t++)tr3_title_tick(0);
     for(int t=0;t<24;t++)tr3_title_tick(t?0:TOMB_RING_RIGHT);
     tr3_title_tick(TOMB_RING_SELECT);
-    for(int t=0;t<34;t++)tr3_title_tick(0);
+    for(int t=0;t<16;t++)tr3_title_tick(0);
+    tr3_title_tick(TOMB_RING_SELECT);
+    for(int t=0;t<48;t++)tr3_title_tick(0);
+    for(int t=0;t<110 && home_phase!=HOME_PLAY;t++){
+        tr3_title_draw(640,480);glFinish();tr3_title_presented(1);tr3_title_tick(0);
+    }
     return home_phase==HOME_PLAY && home.room==55 && home.x==26112 && home.z==20992 &&
            home.y==256 && home.yaw==16384 && home.frame==185;
 }
 int tr3_home_visual_test(int scene,int w,int h){
     if(!home_test_enter())return 0;
+    if(scene==35){
+        Tr3Home initial=home;
+        for(int side=0;side<2;side++){
+            home=initial;home.x=side?22426:20992;home.z=side?24064:25498;
+            home.y=768;home.room=33;home.yaw=side?16384:0;home.water=4;
+            int climbed=0;
+            for(int tick=0;tick<110;tick++){
+                tr3_home_input(TR3_FORWARD|TR3_ACTION);tr3_home_input(TR3_FORWARD|TR3_ACTION);
+                climbed|=home.state==19;
+                if(tick%4==0)tr3_title_draw(w,h);
+            }
+            if(!climbed || home.water || home.y!=0)return 0;
+        }
+        tr3_title_draw(w,h);
+        fprintf(stderr,"PASS TR3B bath: both open rims climb out with Forward + Action, world and renderer active\n");
+        return glGetError()==GL_NO_ERROR;
+    }
+    if(scene==33){
+        /* Enter the real aquarium viewing-corridor trigger. The fish item is
+           in another room; its normal controller must start the shoal. */
+        home.x=32256;home.y=5120;home.z=42496;home.room=11;
+        for(int tick=0;tick<32;tick++){tr3_home_input(0);tr3_home_input(0);}
+        Tr3FishTriangle fish[24];if(tr3_home_fish(&home,55,fish)!=24)return 0;
+        home.eye[0]=44544;home.eye[1]=3712;home.eye[2]=26500;home.target[0]=44544;home.target[1]=3800;home.target[2]=29000;home.camera_room=69;
+        home_draw(w,h);if(glGetError()!=GL_NO_ERROR)return 0;
+        fprintf(stderr,"TR3 aquarium: real floor trigger activated 24 fish; native textured triangles drawn\n");return 1;
+    }
+    if(scene==34){
+        home_lara_burn(&home);int health=home.health;
+        for(int tick=0;tick<8;tick++){tr3_home_input(0);tr3_home_input(0);}
+        if(!home.burning || home.health!=health-56)return 0;
+        home_draw(w,h);if(glGetError()!=GL_NO_ERROR)return 0;
+        home.x=24064;home.y=4000;home.z=51712;home.room=14;
+        for(int tick=0;tick<8;tick++){tr3_home_input(0);tr3_home_input(0);}
+        if(home.burning)return 0;health=home.health;
+        for(int tick=0;tick<8;tick++){tr3_home_input(0);tr3_home_input(0);}
+        if(home.health!=health)return 0;
+        fprintf(stderr,"TR3 burning: attached sparks drawn, eight damage ticks, real pool extinguished flames and stopped damage\n");return 1;
+    }
+    if(scene==32){
+        /* Explicit fixture: a burning world flare. Exercise the actual draw
+           entry point repeatedly without advancing gameplay. */
+        Tr3HomeItem *p=(Tr3HomeItem *)tr3_home_item(&home,45);const uint8_t *m=tr3_model(level,179);if(!p || !m)return 0;
+        p->object=179;p->room=home.room;p->other_room=-1;p->status=1;p->visual_active=1;
+        p->x=home.x+512;p->y=home.y-256;p->z=home.z;p->yaw=p->pitch=p->roll=0;
+        p->animation=tr3_u16(m+16);p->frame=tr3_u16(level->animations.data+32*p->animation+16);
+        home.eye[0]=home.x-1024;home.eye[1]=home.y-256;home.eye[2]=home.z;
+        home.target[0]=p->x;home.target[1]=p->y;home.target[2]=p->z;home.camera_room=home.room;
+        uint32_t control=*tr3_home_sound_random(&home),seed=*tr3_home_draw_random(&home);
+        for(int draws=0;draws<4;draws++){
+            home_draw(w,h);uint32_t next=*tr3_home_draw_random(&home);if(next==seed || *tr3_home_sound_random(&home)!=control)return 0;seed=next;
+        }
+        p->room=14;home_draw(w,h);if(*tr3_home_draw_random(&home)!=seed)return 0;
+        p->room=home.room;p->status=3;home_draw(w,h);if(*tr3_home_draw_random(&home)!=seed)return 0;
+        p->status=1;p->x=home.x+50000;home_draw(w,h);if(*tr3_home_draw_random(&home)!=seed)return 0;
+        fprintf(stderr,"TR3 flare drawing: repeated draws emit; hidden room, invisible item and far clip do not; control RNG unchanged\n");
+        return glGetError()==GL_NO_ERROR;
+    }
     if(scene==30){
         /* Exercise actual decoded MAIN.SFX PCM through SDL, without speakers. */
         if(!audio_initialized)audio_initialized=SDL_InitSubSystem(SDL_INIT_AUDIO);
@@ -395,21 +486,50 @@ int tr3_home_visual_test(int scene,int w,int h){
         for(int i=0;i<32;i++)tr3_title_tick(0);
         tr3_title_draw(w,h);fprintf(stderr,"TR3 Home exit trigger returned to title\n");return glGetError()==GL_NO_ERROR;
     }
-    if(scene==27){
+    if(scene==27 || scene==31){
+        if(scene==31){
+            if(!audio_initialized)audio_initialized=SDL_InitSubSystem(SDL_INIT_AUDIO);
+            if(!audio_initialized || strcmp(SDL_GetCurrentAudioDriver(),"dummy"))return 0;
+            play_audio=1;
+        }
         /* Hidden continuous walkthrough: input events only, no actor resets. */
         FILE *f=fopen("work/tr3-home-walkthrough-inputs.bin","rb");if(!f)return 0;
-        unsigned keys;int ticks=0;
+        const char *trace_path=SDL_getenv("TR3_HOME_TRACE");FILE *trace=trace_path?fopen(trace_path,"rb"):NULL;
+        const char *record_path=SDL_getenv("TR3_HOME_RECORD");FILE *record=record_path?fopen(record_path,"wb"):NULL;
+        unsigned keys;int ticks=0,held=0,held_ticks=0,trace_difference=0;
         while(fread(&keys,sizeof keys,1,f)==1){
+            if((keys&0xff000000u)==0x83000000u){
+                unsigned checks=keys&0xffffffu;const Tr3HomeItem *block=tr3_home_item(&home,43);
+                if(((checks&1) && !tr3_home_item(&home,27)->open) || ((checks&2) && !tr3_home_item(&home,47)->open) ||
+                   ((checks&4) && tr3_home_item(&home,62)->status<2) || ((checks&8) && !tr3_home_item(&home,12)->open) ||
+                   ((checks&16) && (block->z!=31232 || block->active)) ||
+                   ((checks&32) && (tr3_home_item(&home,74)->state!=0 || home.burning)) ||
+                   ((checks&64) && (!tr3_home_item(&home,52)->open || tr3_home_item(&home,52)->timer<=0)) ||
+                   ((checks&128) && home.room!=64) || ((checks&256) && (block->z!=28160 || block->active))){fprintf(stderr,"TR3 route objective %u failed\n",checks);fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}
+                continue;
+            }
+            if((keys&0xff000000u)==0x81000000u){fprintf(stderr,"TR3 checkpoint %u tick %d actor %d %d %d %d %d %d %d\n",keys&0xffffffu,ticks,home.x,home.y,home.z,home.room,home.yaw,home.state,home.animation);continue;}
+            if(keys==0x800000f1u){held=1;continue;}
+            if(keys==0x800000f2u){if(held_ticks!=1800){fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}held=0;continue;}
             if(keys==0x800000e4u){
                 /* Recorded public inventory choice, through the actual ring UI. */
-                if(home_phase!=HOME_KEYS){fclose(f);return 0;}
+                if(home_phase!=HOME_KEYS){fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}
                 for(int i=0;i<32;i++)tr3_title_tick(0);
                 tr3_title_tick(TOMB_RING_SELECT);
-                if(home_phase!=HOME_PLAY){fclose(f);return 0;}
-            }else{tr3_home_input(keys);tr3_home_input(keys);ticks++;}
+                if(home_phase!=HOME_PLAY){fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}
+            }else{tr3_home_input(keys);tr3_home_input(keys);ticks++;if(home.health<=0){fprintf(stderr,"TR3 route died at tick %d\n",ticks);fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}}
+            if(record){const Tr3HomeItem *butler=tr3_home_item(&home,53);int frame[]={home.x,home.y,home.z,home.room,home.yaw,home.state,home.animation,butler->x,butler->y,butler->z,butler->room};fwrite(frame,sizeof frame,1,record);}
+            if(trace){int expected[11],actual[]={home.x,home.y,home.z,home.room,home.yaw,home.state,home.animation};
+                if(fread(expected,sizeof expected,1,trace)==1 && !trace_difference && memcmp(expected,actual,sizeof actual)){
+                    const Tr3HomeItem *butler=tr3_home_item(&home,53);trace_difference=ticks;
+                    fprintf(stderr,"TR3 first trace difference tick %d keys %u expected %d %d %d %d %d %d %d actual %d %d %d %d %d %d %d; Winston expected %d %d %d %d actual %d %d %d %d\n",ticks,keys,expected[0],expected[1],expected[2],expected[3],expected[4],expected[5],expected[6],actual[0],actual[1],actual[2],actual[3],actual[4],actual[5],actual[6],expected[7],expected[8],expected[9],expected[10],butler->x,butler->y,butler->z,butler->room);
+                }
+            }
+            if(held){const Tr3HomeItem *door=tr3_home_item(&home,68),*butler=tr3_home_item(&home,53);if(door->open || butler->room!=94){fprintf(stderr,"TR3 freezer hold failed tick %d room %d\n",ticks,butler->room);fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}held_ticks++;}
         }
-        int ok=!ferror(f);fclose(f);
+        int ok=!ferror(f);fclose(f);if(trace)fclose(trace);if(record)fclose(record);
         fprintf(stderr,"TR3 continuous walkthrough: %d ticks, position %d %d %d room %d state %d\n",ticks,home.x,home.y,home.z,home.room,home.state);
+        if(held_ticks)fprintf(stderr,"TR3 Winston remained in freezer for %d ticks\n",held_ticks);
         Tr3CourseSnapshot course;tr3_home_course(&home,&course);
         const Tr3HomeItem *freezer=tr3_home_item(&home,68),*winston=tr3_home_item(&home,53);
         fprintf(stderr,"TR3 walkthrough result: timer %d running %d lap %d best %u freezer %d Winston %d %d %d room %d\n",

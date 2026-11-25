@@ -1,6 +1,4 @@
-#include "tr3_hair.h"
-static Tr3Hair home_hair;
-static void home_hair_update(void){tr3_hair_update(&home_hair,&home);}
+#include "tr3_home_hair_sim.h"
 static void home_hair_draw(void){
     const uint8_t *model=tr3_model(level,2);if(!model || !home_hair.ready)return;
     for(int i=0;i<6;i++){

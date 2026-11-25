@@ -40,6 +40,7 @@ static int gun_fire(Tr3Home *h,int yaw,int pitch){
         if(!gun_clip(h,from,to)){
             Tr3Spark sparks[2];int angle=((int16_t)-tr3_angle(to[2]-h->z,to[0]-h->x)>>4)&4095;winston_ricochet(sparks,&w->control_random,to,angle);
             if(w->impact_count+2<=32){memcpy(w->impacts+w->impact_count,sparks,sizeof sparks);w->impact_count+=2;}
+            if(h->spark_sink)h->spark_sink(h->sound_user,sparks,2);
             world_sound(h,10,to[3],to[0],to[1],to[2],0);
         }
         return -1;
@@ -51,7 +52,8 @@ static int gun_fire(Tr3Home *h,int yaw,int pitch){
         if(p->object==361){int angle=((int16_t)-tr3_angle(p->z-h->z,p->x-h->x)>>4)&4095;winston_ricochet(sparks,&w->control_random,point,angle);count=2;}
         else count=winston_blood(sparks,&w->control_random,point,p->yaw);
         if(w->impact_count+count<=32){memcpy(w->impacts+w->impact_count,sparks,(size_t)count*sizeof *sparks);w->impact_count+=count;}
-        if(p->object==361 && p->sound_count<8)p->sounds[p->sound_count++]=10;
+        if(h->spark_sink)h->spark_sink(h->sound_user,sparks,count);
+        if(p->object==361)world_sound(h,10,p->room,p->x,p->y,p->z,0);
     }
     return 1;
 }

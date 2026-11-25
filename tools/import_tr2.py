@@ -1,6 +1,6 @@
 """Import the reference TR2 PC CD without modifying its media or an existing import.
 
-Usage: python tools/import_tr2.py --cue disc.cue --exe Tomb2.exe --output Source/TR2/PC
+Usage: python tools/import_tr2.py --cue disc.cue --output Source/TR2/PC
 Original RPL movies are retained; playback caches can be prepared separately.
 """
 import argparse
@@ -12,6 +12,7 @@ import tempfile
 import wave
 
 from setup_import import Image, parse_cue_tracks
+from tr2_math_tables import tables as math_tables
 
 AUTHORITY_SHA256 = 'fd9c91d14d54540b3e00c9bedafeef9e4ddb1e9542adc9f29170c7f19b1a657b'
 REQUIRED = {'DATA/TITLE.TR2', 'DATA/TITLE.PCX', 'DATA/TOMBPC.DAT', 'DATA/MAIN.SFX'}
@@ -58,14 +59,17 @@ def verify(root):
     return manifest
 
 
-def import_assets(cue, exe, output):
-    cue, exe, output = Path(cue).resolve(), Path(exe).resolve(), Path(output).resolve()
+def import_assets(cue, exe=None, output=None):
+    if output is None:raise ValueError('An output directory is required')
+    cue, output = Path(cue).resolve(), Path(output).resolve()
+    exe=Path(exe).resolve() if exe is not None else None
     # Never replace a user's existing asset tree, including on partial failure.
     if output.exists():
         raise ValueError('Destination already exists; verify it or choose a new destination.')
-    tables = executable_tables(exe)
+    tables = math_tables()
     tracks = parse_cue_tracks(cue, 61, ('MODE1/2352',))
-    inputs = [cue, exe] + sorted({t['file'] for t in tracks})
+    # The legacy exe argument is accepted for callers, but is never read.
+    inputs = [cue] + sorted({t['file'] for t in tracks})
     sources = [{'name': p.name, 'size': p.stat().st_size, 'sha256': digest(p)} for p in inputs]
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.tr2-import-', dir=output.parent) as temporary:
@@ -118,7 +122,7 @@ def import_assets(cue, exe, output):
         for name, content in tables.items():
             path = stage/name
             path.write_bytes(content)
-            record(path, 'executable-table', authority_sha256=AUTHORITY_SHA256)
+            record(path, 'generated-math-table', authority_sha256=AUTHORITY_SHA256)
         manifest = dict(game='TR2', edition='PC', format=1, converter=1,
                         sources=sources, files=records)
         (stage/'import-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
@@ -138,7 +142,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args()
-    if not args.verify and (not args.cue or not args.exe):
-        parser.error('--cue and --exe are required for importing')
+    if not args.verify and not args.cue:
+        parser.error('--cue is required for importing')
     result = verify(args.output) if args.verify else import_assets(args.cue, args.exe, args.output)
     print(f"Verified {len(result['files'])} TR2 assets in {args.output}")

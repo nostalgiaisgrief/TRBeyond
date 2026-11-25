@@ -33,10 +33,17 @@ void tr2_carried_drop(Tr2World *w,int index){
     }
 }
 
+/* Shared by inventory rings and optional world pickup models. */
+int tr2_inventory_model(int id){
+    if(id>=135 && id<=151)return id+22;
+    if(id>=174 && id<=196)return id+4;
+    if(id>=205)return id+2;
+    return id;
+}
 int tr2_inventory_weapon(int id){static const int ids[]={0,135,137,138,136,140,141,139};for(int i=1;i<8;i++)if(ids[i]==id)return i;return 0;}
 /* UseItem 430d10: all seven guns, flares, and half/full medipacks. */
 int tr2_inventory_use(Tr2World *w,Tr2Actor *a,int id){
-    if(id<0 || id>=265 || w->inventory->count[id]<=0)return 0;
+    if(id<0 || id>=265 || (w->inventory->count[id]<=0 && !(id==151 && (w->level->custom.options&TR2_INFINITE_FLARES))))return 0;
     int weapon=tr2_inventory_weapon(id);
     if(weapon || id==151){w->combat->requested=id==151?8:weapon;return 1;}
     if(id==149 || id==150){

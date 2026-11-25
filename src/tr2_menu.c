@@ -1,3 +1,4 @@
+#include "tr2_transparency.h"
 /* TR2 frontend renderer. Behaviour authority: Tomb2.exe fd9c91d1... .
    The host and Home module own platform and gameplay lifetimes respectively. */
 #define WIN32_LEAN_AND_MEAN
@@ -22,6 +23,7 @@
 #include "tr2_resolution.h"
 #include "render_distance.h"
 #include "tr2_texture.h"
+#include "tr2_reflection_gl.h"
 #define PI 3.14159265358979323846
 static char asset_root[MAX_PATH],config_path[MAX_PATH];
 static const Tr2MenuHost *host;
@@ -34,7 +36,13 @@ static int title_resolution;
 static int title_filtering=1;
 static int title_force43;
 static int title_water_style;
+static int title_inventory_background;
+static int title_gun_flare_style;
+static int title_texture_effects;
+static double inventory_background_ticks;
+static double inventory_health_ticks;
 static int title_draw_distance;
+static int visual_preset;
 static TombRenderSurface title_aspect_surface;
 static TombRenderSurface title_surface;
 static const char *resolution_labels[]={"Full","800 x 600","640 x 480","384 x 240"};
@@ -61,14 +69,14 @@ static int current_level,ring_target,lock_ring,death_passport,passport_shortcut;
 static int ring_items_owned[2][32],owned_count[2];
 static const char *ring_name(int index);
 static int pickup_model(int id){
- if(id>=135 && id<=151)return id+22;if(id>=174 && id<=196)return id+4;if(id>=205)return id+2;return id;
+ return tr2_inventory_model(id);
 }
 static void inventory_refresh(void){
  static const int order[]={121,135,136,137,138,140,141,139,151,150,149,193,194,195,196,177,176,175,174,206,205};
  const Tr2World *w=tr2_level_world();memset(owned_count,0,sizeof owned_count);if(!w->inventory)return;
  for(unsigned i=0;i<sizeof order/sizeof *order;i++){
   int id=order[i],keys=id>=174;
-  if((id==121 || w->inventory->count[id]) && tr2_model(tr2_ring_assets(pickup_model(id),NULL),pickup_model(id)))ring_items_owned[keys][owned_count[keys]++]=id;
+  if((id==121 || w->inventory->count[id] || (id==151 && (w->level->custom.options&TR2_INFINITE_FLARES))) && tr2_model(tr2_ring_assets(pickup_model(id),NULL),pickup_model(id)))ring_items_owned[keys][owned_count[keys]++]=id;
   if(id>=136 && id<=141 && w->inventory->count[id+7] && tr2_model(tr2_ring_assets(pickup_model(id+7),NULL),pickup_model(id+7)))ring_items_owned[0][owned_count[0]++]=id+7;
  }
 }
@@ -82,7 +90,13 @@ static int ring_selection_sound(int id){
     return 111;
 }
 static int ring_closing(void){return ring_switch || ring_exit==1 || (ring_exit>=4 && !return_item);}
-static void asset_path(char path[MAX_PATH],const char *relative){snprintf(path,MAX_PATH,"%s/%s",asset_root,relative);}
+#include "tr2_sources.h"
+static void asset_path(char path[MAX_PATH],const char *relative){
+ const char *root=asset_root;
+ if(!strncmp(relative,"AUDIO/",6))root=source_roots[source_selected[1]];
+ else if(!strncmp(relative,"FMV/",4))root=source_roots[source_selected[2]];
+ snprintf(path,MAX_PATH,"%s/%s",root,relative);
+}
 static FILE *asset_open(const char *relative){char path[MAX_PATH];asset_path(path,relative);return fopen(path,"rb");}
 static void menu_sound(int id);
 static void settings_save(void);
@@ -90,18 +104,24 @@ static int clamp(int n,int low,int high){return n<low?low:n>high?high:n;}
 static void set_texture(uint16_t index){
     const uint8_t *p=level->textures.data+(index&0x7fff)*20;
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,textures[tr2_u16(p+2)&0x7fff]);
-    if(tr2_u16(p)){glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,0.5f);}else glDisable(GL_ALPHA_TEST);
+    if(tr2_texture_cutout(level,p)){glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,0.5f);}else glDisable(GL_ALPHA_TEST);
 }
 static void texcoord(uint16_t index,int vertex){
     const uint8_t *p=level->textures.data+(index&0x7fff)*20+4+vertex*4;
     glTexCoord2f(tr2_texture_coord(p),tr2_texture_coord(p+2));
 }
 static uint32_t menu_shade(int shade){unsigned c=(unsigned)clamp((8191-shade)*255/8192,0,255);return c*0x010101u;}
-static void mesh_faces(const uint8_t **cursor,const uint8_t *vertices,int count_vertices,int n,int coloured,const uint8_t *lights,const uint8_t *normals,int depth){
+static void mesh_faces(uint32_t mesh_index,const uint8_t **cursor,const uint8_t *vertices,int count_vertices,int n,int coloured,const uint8_t *lights,const uint8_t *normals,int depth){
     (void)depth;int count=tr2_u16(*cursor);*cursor+=2;
     for(int i=0;i<count;i++){
         const uint8_t *p=*cursor;*cursor+=(n+1)*2;uint16_t texture=tr2_u16(p+n*2);
+        /* Old normalized PS1 caches store reflection overlays as black
+           coloured faces. Suppress those in both styles; replay from the map. */
+        if(coloured && level->water_tint_authored && tr2_reflective_face(level,mesh_index,0,-1))continue;
         if(coloured){glDisable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);}else set_texture(texture);
+        int semi=title_texture_effects && tr2_transparent_face(level,texture,mesh_index,-1,n,i,coloured);
+        if(semi){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glAlphaFunc(GL_GREATER,.25f);}else glDisable(GL_BLEND);
+        glDepthMask(semi?GL_FALSE:GL_TRUE);
         glBegin(n==4?GL_QUADS:GL_TRIANGLES);
         for(int j=0;j<n;j++){
             int index=tr2_u16(p+j*2);if(index>=count_vertices)continue;
@@ -109,10 +129,23 @@ static void mesh_faces(const uint8_t **cursor,const uint8_t *vertices,int count_
             uint32_t rgb=lights?menu_shade(tr2_i16(lights+index*2)+menu_mesh_shade):0xffffff;
             float red=((rgb>>16)&255)/255.f,green=((rgb>>8)&255)/255.f,blue=(rgb&255)/255.f;
             if(normals)glNormal3f(tr2_i16(normals+index*6)/16384.f,tr2_i16(normals+index*6+2)/16384.f,tr2_i16(normals+index*6+4)/16384.f);
-            if(coloured){const uint8_t *c=level->palette16+(texture>>8)*4;glColor3f(c[0]/255.f*red,c[1]/255.f*green,c[2]/255.f*blue);}
-            else{glColor3f(red,green,blue);texcoord(texture,j);}
+            if(coloured){const uint8_t *c=level->palette16+(texture>>8)*4;glColor4f(c[0]/255.f*red,c[1]/255.f*green,c[2]/255.f*blue,semi?.5f:1.f);}
+            else{glColor4f(red,green,blue,semi?.5f:1.f);texcoord(texture,j);}
             glVertex3s(tr2_i16(v),tr2_i16(v+2),tr2_i16(v+4));
         }glEnd();
+        if(title_texture_effects && !coloured && normals && tr2_reflective_face(level,mesh_index,n,i)){
+            reflection_capture();double matrix[16];glGetDoublev(GL_MODELVIEW_MATRIX,matrix);
+            glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_TEXTURE_BIT|GL_CURRENT_BIT|GL_POLYGON_BIT);
+            glDisable(GL_LIGHTING);glDisable(GL_ALPHA_TEST);glEnable(GL_TEXTURE_2D);
+            glBindTexture(GL_TEXTURE_2D,reflection_screen);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);glColor4f(1,1,1,.5f);
+            glBegin(n==4?GL_QUADS:GL_TRIANGLES);
+            for(int j=0;j<n;j++){
+                int index=tr2_u16(p+j*2);if(index>=count_vertices)continue;
+                float uv[2];reflection_uv(uv,matrix,normals+index*6);const uint8_t *v=vertices+index*6;
+                glTexCoord2fv(uv);glVertex3s(tr2_i16(v),tr2_i16(v+2),tr2_i16(v+4));
+            }glEnd();glPopAttrib();
+        }
     }
 }
 static void mesh_geometry(uint32_t index,int depth){
@@ -122,11 +155,11 @@ static void mesh_geometry(uint32_t index,int depth){
     /* TR2's object polygon path (408ea0/405840) rejects backfaces in
        inventory too. Keycards have coplanar, opposite-facing front/back
        polygons; drawing both makes their two textures fight for depth. */
-    glPushAttrib(GL_ENABLE_BIT|GL_POLYGON_BIT);
+    glPushAttrib(GL_ENABLE_BIT|GL_POLYGON_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT);
     glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CW);
     if(normal_data){glEnable(GL_LIGHTING);glEnable(GL_NORMALIZE);glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);}else glDisable(GL_LIGHTING);
-    mesh_faces(&p,vertices,vertices_count,4,0,lights,normal_data,depth);mesh_faces(&p,vertices,vertices_count,3,0,lights,normal_data,depth);
-    mesh_faces(&p,vertices,vertices_count,4,1,lights,normal_data,depth);mesh_faces(&p,vertices,vertices_count,3,1,lights,normal_data,depth);
+    mesh_faces(index,&p,vertices,vertices_count,4,0,lights,normal_data,depth);mesh_faces(index,&p,vertices,vertices_count,3,0,lights,normal_data,depth);
+    mesh_faces(index,&p,vertices,vertices_count,4,1,lights,normal_data,depth);mesh_faces(index,&p,vertices,vertices_count,3,1,lights,normal_data,depth);
     glPopAttrib();
 }
 static void frame_angles(const uint8_t **cursor,const uint8_t *end,int angles[3]){
@@ -151,15 +184,18 @@ static void ring_joint(const uint8_t **frame,const uint8_t **next,const uint8_t 
 static void model(uint32_t id,double frame_index,double y,double z,double yaw,uint64_t mask,double pitch){
  const uint8_t *m=tr2_model(level,id);if(!m)return;
  unsigned count=tr2_u16(m+4),start=tr2_u16(m+6),anim=tr2_u16(m+16);
- if(!count || count>64 || anim>=level->animations.count)return;
- const uint8_t *a=level->animations.data+anim*32;
- size_t offset=tr2_u32(m+12)+(size_t)frame_index*a[5]*2;
+ if(!count || count>64)return;
+ /* Inventory objects may have a stored pose without an animation entry
+    (MONASTRY prayer wheel, model 178, animation 0xffff in PC and PS1). */
+ unsigned stride=anim<level->animations.count?level->animations.data[anim*32+5]*2u:0;
+ if(!stride){if(!tr2_model_static_frame(level,id))return;frame_index=0;}
+ size_t offset=tr2_u32(m+12)+(size_t)frame_index*stride;
  if(offset+18>level->frames.count*2)return;
  const uint8_t *frame=level->frames.data+offset,*end=level->frames.data+level->frames.count*2;
  glPushMatrix();glTranslated(0,y,z);glRotated(yaw,0,1,0);glRotated(pitch*(360.0/65536),1,0,0);
  double t=frame_index-floor(frame_index);
  const uint8_t *next=frame;
- if(t>0 && (size_t)(end-frame)>=a[5]*2u+18)next+=a[5]*2;
+ if(t>0 && (size_t)(end-frame)>=stride+18)next+=stride;
  double origin[3];
  for(int i=0;i<3;i++){int p=tr2_i16(frame+12+2*i);origin[i]=p+t*(tr2_i16(next+12+2*i)-p);}
  glTranslated(origin[0],origin[1],origin[2]);frame+=18;next+=18;
@@ -187,6 +223,20 @@ static void init_geometry(void){
     }
 }
 static int picture_load(const char *relative,GLuint *texture){
+    if(source_selected[0]==1){
+        char name[160];
+        if(!_stricmp(relative,"DATA/TITLE.PCX"))snprintf(name,sizeof name,"Pictures/PIXUS/TITLEUS.tbi");
+        else if(!_stricmp(relative,"DATA/LEGAL.PCX"))snprintf(name,sizeof name,"Pictures/PIXUS/LEGALUS.tbi");
+        else if(!_strnicmp(relative,"DATA/CREDIT",11))snprintf(name,sizeof name,"Pictures/PIX/%.8s.tbi",relative+5);
+        else{snprintf(name,sizeof name,"Pictures/%s",relative);char *ext=strrchr(name,'.');if(!ext)return 0;strcpy(ext,".tbi");}
+        FILE *f=asset_open(name);if(!f)return 0;unsigned char header[16]={0};int ok=fread(header,1,16,f)==16;
+        unsigned w=tr2_u32(header+8),h=tr2_u32(header+12);
+        if(!ok || memcmp(header,"TRBIMG1\0",8) || !w || !h || w>1024 || h>1024){fclose(f);return 0;}
+        size_t size=(size_t)w*h*3;unsigned char *rgb=malloc(size);if(!rgb){fclose(f);return 0;}
+        ok=fread(rgb,1,size,f)==size && fgetc(f)==EOF;fclose(f);
+        if(ok){glGenTextures(1,texture);glBindTexture(GL_TEXTURE_2D,*texture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812f);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,w,h,0,GL_RGB,GL_UNSIGNED_BYTE,rgb);}
+        free(rgb);return ok;
+    }
     FILE *f=asset_open(relative);if(!f)return 0;fseek(f,0,SEEK_END);long size=ftell(f);rewind(f);
     if(size<897 || size>16000000){fclose(f);return 0;}uint8_t *data=malloc((size_t)size);if(!data){fclose(f);return 0;}
     int ok=fread(data,1,(size_t)size,f)==(size_t)size;fclose(f);
@@ -241,14 +291,17 @@ static void font_text_at(const Tr2Level *font,const GLuint *pages,float origin,f
         glTexCoord2f(u+du,v+dv);glVertex2f(x1,y1);glTexCoord2f(u,v+dv);glVertex2f(x0,y1);glEnd();x+=menu_text_advance(*c)*scale;
     }glPopAttrib();
 }
-void tr2_draw_ammo(const Tr2Level *font,const unsigned *pages,int w,int h,int count){
-    char text[16];snprintf(text,sizeof text,"%5d",count);
-    for(char *p=text;*p;p++)if(*p>='0' && *p<='9')*p=(char)(1+*p-'0');
+void tr2_draw_hud_text(const Tr2Level *font,const unsigned *pages,int w,int h,float x,float y,const char *text,int align){
     glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
     glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,w, h,0,-1,1);
     glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
-    font_text_at(font,pages,(float)w-10,35,text,0,-1);
+    font_text_at(font,pages,x,y,text,0,align);
     glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopAttrib();
+}
+void tr2_draw_ammo(const Tr2Level *font,const unsigned *pages,int w,int h,int count){
+    char text[16];snprintf(text,sizeof text,"%5d",count);
+    for(char *p=text;*p;p++)if(*p>='0' && *p<='9')*p=(char)(1+*p-'0');
+    tr2_draw_hud_text(font,pages,w,h,(float)w-10,35,text,-1);
 }
 static void menu_text_at(float x,float y,const char *text,int selected,int centered){
     font_text_at(title_level,title_textures,x,y,text,selected,centered);
@@ -290,6 +343,17 @@ static void inventory_background(void){
  float u[4]={(t[5]+.5f)/256,(t[13]+.5f)/256,(t[13]+.5f)/256,(t[5]+.5f)/256};
  float v[4]={(t[7]+.5f)/256,(t[7]+.5f)/256,(t[15]+.5f)/256,(t[15]+.5f)/256};
  menu_flat();glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,pages[tile]);glShadeModel(GL_SMOOTH);
+ if(title_inventory_background){
+  Tr2BackgroundVertex grid[13][9];
+  for(int row=0;row<13;row++)for(int col=0;col<9;col++)grid[row][col]=inventory_ps1_present_vertex(row,col,inventory_background_ticks);
+  for(int row=0;row<12;row++)for(int col=0;col<8;col++){
+   Tr2BackgroundVertex corners[]={grid[row][col],grid[row+1][col],grid[row+1][col+1],grid[row][col+1]};
+   /* Match the PS1 quad split: top-left, top-right, bottom-left first. */
+   static const int indices[]={0,1,3,1,2,3};glBegin(GL_TRIANGLES);
+   for(int j=0;j<6;j++){int i=indices[j];Tr2BackgroundVertex q=corners[i];glColor3f((float)q.shade,(float)q.shade,(float)q.shade);glTexCoord2f(u[i],v[i]);glVertex2f((float)q.x,(float)q.y);}glEnd();
+  }
+  return;
+ }
  for(int row=0;row<6;row++)for(int col=0;col<8;col++){
   int x[4]={col*width/8,(col+1)*width/8,(col+1)*width/8,col*width/8};
   int y[4]={row*height/6,row*height/6,(row+1)*height/6,(row+1)*height/6};

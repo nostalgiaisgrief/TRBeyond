@@ -22,7 +22,7 @@ static void world_zipline_control(Tr3Home *h,Tr3HomeItem *p){
         HomeWorld *w=h->level->home_world;const uint8_t *raw=h->level->items.data+24*(p-w->items);
         p->x=tr3_i32(raw+4);p->y=tr3_i32(raw+8);p->z=tr3_i32(raw+12);p->room=tr3_u16(raw+2);
         const uint8_t *m=tr3_model(h->level,127);p->animation=tr3_u16(m+16);p->frame=tr3_u16(h->level->animations.data+32*p->animation+16);
-        p->state=p->goal=1;p->status=p->active=0;world_link_room(w,p);return;
+        p->state=p->goal=1;p->status=0;world_deactivate(h->level->home_world,p);world_link_room(w,p);return;
     }
     int waiting=p->state==1;world_animate(h->level,p);if(waiting)return;
     if(p->fall<100)p->fall+=5;
@@ -37,5 +37,5 @@ static void world_zipline_control(Tr3Home *h,Tr3HomeItem *p){
     if(ahead.floor>y+256 && ahead.ceiling<y-256){world_sound(h,280,p->room,p->x,p->y,p->z,0);return;}
     if(riding){h->goal=3;advance(h);h->gravity=1;h->speed=p->fall;h->fall=p->fall>>2;}
     world_sound(h,281,p->room,p->x,p->y,p->z,0);
-    p->active=p->status=0;p->flags=(uint16_t)(p->flags-0x100);
+    p->status=0;world_deactivate(h->level->home_world,p);p->flags=(uint16_t)(p->flags-0x100);
 }

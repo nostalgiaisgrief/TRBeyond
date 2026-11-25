@@ -16,6 +16,7 @@
 #include "tr3_gamma.h"
 #include "tr3_sound_options.h"
 #include "tr3_sky.h"
+#include "tr3_picture_fade.h"
 
 #define PI 3.14159265358979323846
 static Tr3Level *level;
@@ -37,6 +38,11 @@ static Tr3LightCache visual_cache[1024];
 static unsigned visual_cache_tick[1024];
 static Tr3LightState visual_cached_light[1024];
 static int play_audio,selection_ticks,home_phase,home_half_tick;
+/* Inventory states 7/8/11/10/9/12/2/13 in the owned PC EXE.
+   Home (147) uses the default option handler 4877c3: no auto-confirm. */
+enum {TITLE_IDLE,TITLE_SELECTING,TITLE_SELECTED,TITLE_RETURNING,TITLE_CANCEL,TITLE_CLOSING};
+static int title_action,title_clock,title_confirmed,loading_presented;
+static int loading_clock,loading_clock_reset;
 static GLuint loading_picture;
 static int option_index,inventory_age,inventory_turn,inventory_direction;
 static int16_t inventory_spin[12];
@@ -44,7 +50,7 @@ static int inventory_selected,inventory_select_age,record_scroll;
 static Tr3SoundOptions sound_options={10,10,0};
 static int sound_screen,sound_age,sound_repeat;
 static unsigned sound_held;
-enum {HOME_TITLE,HOME_LOADING,HOME_PLAY,HOME_INVENTORY,HOME_OPTIONS,HOME_PASSPORT,HOME_RECORDS,HOME_KEYS,HOME_FAILED};
+enum {HOME_TITLE,HOME_LOAD_FADE_IN,HOME_LOADING,HOME_LOAD_FADE_OUT,HOME_PLAY,HOME_INVENTORY,HOME_OPTIONS,HOME_PASSPORT,HOME_RECORDS,HOME_KEYS,HOME_FAILED};
 /* Original inventory descriptors 4c5e70, 4c5ec0, 4c6500..4c6730. */
 static const Tr3TitleItem home_inventory_items[]={
  {146,4352,-1536,0,0,-170,320},{185,3200,2848,0,0,38,352},{203,3200,0,0,0,0,296},
@@ -198,7 +204,7 @@ static void pose_tree(const uint8_t *m,const uint8_t *meshes,const uint8_t *fram
             glTranslated(tr3_i32(bone+4),tr3_i32(bone+8),tr3_i32(bone+12));
         }
         rotate_frame(&frame,end);
-        if(m==tr3_model(level,0) && home_phase>=HOME_PLAY && (i==7 || i==14)){
+        if(m==tr3_model(level,0) && home_phase>=HOME_LOAD_FADE_OUT && (i==7 || i==14)){
             glRotatef((i==7?home.torso_yaw:home.head_yaw)*(360.f/65536),0,1,0);
             glRotatef((i==7?home.torso_pitch:home.head_pitch)*(360.f/65536),1,0,0);
         }
@@ -369,6 +375,8 @@ int tr3_title_begin(int play_music){
     }
     init_meshes();
     play_audio=play_music;selection_ticks=0;home_phase=HOME_TITLE;
+    title_action=TITLE_IDLE;title_clock=title_confirmed=loading_presented=0;
+    loading_clock=loading_clock_reset=0;
     sound_screen=sound_age=sound_repeat=0;sound_held=0;
     sound_options=(Tr3SoundOptions){10,10,0};
     if(play_audio){
@@ -376,7 +384,8 @@ int tr3_title_begin(int play_music){
         sound_options.music=m<=10?(int)m:10;sound_options.effects=e<=10?(int)e:10;
     }
     memset(title_spin,0,sizeof title_spin);
-    tr3_title_ring_init(&title_ring,0);if(play_music)start_music();return 1;
+    tr3_title_ring_init(&title_ring,0);if(play_music)start_music();
+    play_home_effect_flags(111,-1,0,0,0,2);return 1;
 }
 void tr3_title_end(void){
     free(texture_map);texture_map=NULL;visual_mesh=0;
@@ -409,8 +418,18 @@ void tr3_title_tick(unsigned buttons){
         if(music && SDL_GetAudioStreamQueued(music)<music_size/2)SDL_PutAudioStreamData(music,music_pcm,music_size);
         return;
     }
-    if(home_phase==HOME_LOADING){
-        if(!home_enter())home_phase=HOME_FAILED;
+    if(home_phase>=HOME_LOAD_FADE_IN && home_phase<=HOME_LOAD_FADE_OUT){
+        if(home_phase==HOME_LOAD_FADE_OUT)return; /* Render-time elapsed clock. */
+        /* Do not consume this phase during multiple catch-up ticks before
+           the loading picture has reached SwapBuffers. */
+        if(!loading_presented)return;
+        loading_presented=0;
+        if(home_phase==HOME_LOAD_FADE_IN){
+            if(++loading_clock==32)home_phase=HOME_LOADING;
+        }else if(home_phase==HOME_LOADING){
+            if(!home_enter())home_phase=HOME_FAILED;
+            else{home_phase=HOME_LOAD_FADE_OUT;loading_clock=0;loading_clock_reset=1;}
+        }
         return;
     }
     if(home_phase>=HOME_PLAY){
@@ -459,19 +478,63 @@ void tr3_title_tick(unsigned buttons){
         }
         return;
     }
-    if(selection_ticks){
-        if(++selection_ticks==33)home_phase=HOME_LOADING;
+    if(music && SDL_GetAudioStreamQueued(music)<music_size/2)
+        SDL_PutAudioStreamData(music,music_pcm,music_size);
+    if(title_action!=TITLE_IDLE){
+        /* 4358ad: align to the descriptor yaw in 1024-unit steps, including
+           its low-bit mask. Do not unwind to the old idle angle on cancel. */
+        if(title_action<=TITLE_CANCEL && title_spin[4]){
+            int delta=-title_spin[4];
+            title_spin[4]=(int16_t)((title_spin[4]+(delta>0 && delta<32768?1024:-1024))&0xfc00);
+        }else if(title_action==TITLE_CLOSING)title_spin[4]=(int16_t)(title_spin[4]+256);
+        switch(title_action){
+        case TITLE_SELECTING:
+            if(++selection_ticks==16)title_action=TITLE_SELECTED;
+            break;
+        case TITLE_SELECTED:
+            if(title_spin[4])break;
+            if(buttons&(TOMB_RING_BACK|TOMB_RING_SELECT)){
+                title_confirmed=!(buttons&TOMB_RING_BACK);
+                title_action=TITLE_RETURNING;
+            }
+            break;
+        case TITLE_RETURNING:
+            if(!--selection_ticks){
+                title_action=title_confirmed?TITLE_CLOSING:TITLE_CANCEL;title_clock=0;
+                if(!title_confirmed)play_home_effect_flags(112,-1,0,0,0,2);
+            }
+            break;
+        case TITLE_CANCEL:
+            if(++title_clock==16)title_action=TITLE_IDLE;
+            break;
+        case TITLE_CLOSING:
+            /* 436548: 32 steps, radius 0, camera Y -1536, yaw -32768. */
+            title_ring.radius-=21;title_ring.camera_y-=40;
+            title_ring.yaw=(int16_t)(title_ring.yaw-1024);
+            if(++title_clock==32){
+                title_ring.radius=0;title_ring.camera_y=-1536;
+                /* Hardware path 48bd7b retains the title picture. The next
+                   picture uses 48afd0 to crossfade, rather than black. */
+                if(music){SDL_DestroyAudioStream(music);music=NULL;}
+                SDL_free(music_pcm);music_pcm=NULL;music_size=0;
+                char path[MAX_PATH];
+                if(asset_path(path,"pix/house.bmp"))loading_picture=load_picture_texture(path);
+                home_phase=loading_picture?HOME_LOAD_FADE_IN:HOME_FAILED;
+                loading_presented=loading_clock=0;
+            }
+            break;
+        }
         return;
     }
     if(title_ring.current==2 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){
         sound_screen=1;sound_age=sound_repeat=0;sound_options.row=0;return;
     }
     if(title_ring.current==4 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){
-        char path[MAX_PATH];if(asset_path(path,"pix/house.bmp"))loading_picture=load_picture_texture(path);
-        selection_ticks=1;return;
+        selection_ticks=0;title_action=TITLE_SELECTING;
+        play_home_effect_flags(109,-1,0,0,0,2);return;
     }
-    if(music && SDL_GetAudioStreamQueued(music)<music_size/2)
-        SDL_PutAudioStreamData(music,music_pcm,music_size);
+    if(!title_ring.opening && !title_ring.remaining && (buttons&(TOMB_RING_LEFT|TOMB_RING_RIGHT)))
+        play_home_effect_flags(108,-1,0,0,0,2);
     if(buttons&TOMB_RING_LEFT)tr3_title_ring_rotate(&title_ring,1);
     else if(buttons&TOMB_RING_RIGHT)tr3_title_ring_rotate(&title_ring,-1);
     tr3_title_ring_tick(&title_ring);
@@ -484,21 +547,40 @@ void tr3_title_tick(unsigned buttons){
 void tr3_title_draw(int w,int h){
     if(home_phase==HOME_FAILED)return;
     if(home_phase>=HOME_PLAY){home_draw(w,h);return;}
+    int overlay=home_phase==HOME_LOAD_FADE_OUT;
+    if(overlay)home_draw(w,h);
     int cw=w,ch=h;
     if(cw*3>ch*4)cw=ch*4/3;else ch=cw*3/4;
     if(!cw||!ch)return;
     glViewport((w-cw)/2,(h-ch)/2,cw,ch);
     glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,1);glDepthMask(GL_TRUE);
-    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    if(!overlay)glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glDisable(GL_ALPHA_TEST);glDisable(GL_CULL_FACE);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
     float fade=(32-title_ring.opening)/32.f;
-    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,home_phase==HOME_LOADING && loading_picture?loading_picture:title_picture);glColor3f(fade,fade,fade);
+    int loading=home_phase>=HOME_LOAD_FADE_IN && home_phase<=HOME_LOAD_FADE_OUT;
+    /* 48c0a0 draws the retained picture over the game scene via 48ada0.
+       4ce40c is 64: alpha falls by four per original timing unit. */
+    if(loading)fade=overlay?tr3_picture_alpha(loading_clock)/255.f:1;
+    if(home_phase==HOME_LOAD_FADE_IN){
+        /* 48afd0 draws old then new, each with its own alpha, over black. */
+        float incoming=loading_clock==32?1:loading_clock*8/255.f;
+        glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,title_picture);
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(1,1,1,1-incoming);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0,1);glVertex2i(0,0);glTexCoord2f(1,1);glVertex2i(640,0);
+        glTexCoord2f(1,0);glVertex2i(640,480);glTexCoord2f(0,0);glVertex2i(0,480);glEnd();
+        fade=incoming;
+    }
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,loading?loading_picture:title_picture);glColor3f(fade,fade,fade);
+    if(overlay || home_phase==HOME_LOAD_FADE_IN){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glColor4f(1,1,1,fade);}
     glBegin(GL_QUADS);
     glTexCoord2f(0,1);glVertex2i(0,0);glTexCoord2f(1,1);glVertex2i(640,0);
     glTexCoord2f(1,0);glVertex2i(640,480);glTexCoord2f(0,0);glVertex2i(0,480);glEnd();
-    if(home_phase==HOME_LOADING)return;
+    glDisable(GL_BLEND);
+    if(loading)return;
     glEnable(GL_DEPTH_TEST);glMatrixMode(GL_PROJECTION);glLoadIdentity();
     double top=16*tan(80*PI/360)*.75;glFrustum(-top*cw/ch,top*cw/ch,-top,top,16,4096);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
@@ -511,12 +593,12 @@ void tr3_title_draw(int w,int h){
         double selected=i==4?fmin(1.,selection_ticks/16.):i==2 && sound_screen?sound_age/16.:0;
         glRotated(selected*tr3_title_items[i].pt_select*360./65536.,1,0,0);
         glTranslated(0,selected*tr3_title_items[i].ytrans,selected*tr3_title_items[i].ztrans);
-        glRotated((1-selected)*title_spin[i]*360./65536.,0,1,0);
+        glRotated((i==4?title_spin[i]:(1-selected)*title_spin[i])*360./65536.,0,1,0);
         glRotated(selected*tr3_title_items[i].x_select*360./65536.,1,0,0);
         glRotated(tr3_title_items[i].x_idle*360./65536.,1,0,0);
         draw_pose(tr3_title_items[i].object,tr3_title_items[i].object,-1,-1,~0u);glPopMatrix();
     }
-    if(!sound_screen && !title_ring.opening && !title_ring.remaining){
+    if(!sound_screen && !title_ring.opening && !title_ring.remaining && title_action<TITLE_RETURNING){
         glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
         glMatrixMode(GL_MODELVIEW);glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
         glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
@@ -527,4 +609,106 @@ void tr3_title_draw(int w,int h){
         glMatrixMode(GL_MODELVIEW);glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
         sound_options_draw();
     }
+}
+void tr3_title_presented(int frame_ticks){
+    if(home_phase==HOME_LOAD_FADE_OUT){
+        loading_clock=tr3_picture_advance(loading_clock,frame_ticks);
+        if(loading_clock>=64){
+            glDeleteTextures(1,&loading_picture);loading_picture=0;home_phase=HOME_PLAY;
+        }
+    }else if(home_phase==HOME_LOAD_FADE_IN || home_phase==HOME_LOADING)loading_presented=1;
+}
+int tr3_title_clock_reset(void){int reset=loading_clock_reset;loading_clock_reset=0;return reset;}
+int tr3_title_home_test(int w,int h){
+    /* Exercise production input/render/load paths with the window hidden.
+       In particular, arbitrarily many update ticks must not auto-confirm
+       Home or consume a loading picture which has never been presented. */
+    /* This test must run with audio enabled: decoding alone did not catch
+       the opening sound accessing an uninitialized Home RNG. */
+    int opening_voice=0;
+    for(unsigned i=0;i<32;i++)if(home_voices[i].stream && home_voices[i].sound==111)opening_voice=1;
+    if(!play_audio || !music || !opening_voice)return 0;
+    for(unsigned id=108;id<=112;id++)if(id!=110 && !load_home_effect(id))return 0;
+    for(int i=0;i<24;i++)tr3_title_tick(i?0:TOMB_RING_RIGHT);
+    if(title_ring.current!=4)return 0;
+    tr3_title_tick(TOMB_RING_SELECT);
+    for(int i=0;i<600;i++)tr3_title_tick(0);
+    if(home_phase!=HOME_TITLE || title_action!=TITLE_SELECTED || selection_ticks!=16)return 0;
+    tr3_title_draw(w,h);
+    tr3_title_tick(TOMB_RING_BACK|TOMB_RING_SELECT);
+    for(int i=0;i<32;i++)tr3_title_tick(0);
+    if(title_action!=TITLE_IDLE || selection_ticks || title_ring.radius!=688)return 0;
+    /* Cancellation restores navigation. */
+    for(int i=0;i<24;i++)tr3_title_tick(i?0:TOMB_RING_LEFT);
+    if(title_ring.current!=0)return 0;
+    for(int i=0;i<24;i++)tr3_title_tick(i?0:TOMB_RING_RIGHT);
+    tr3_title_tick(TOMB_RING_SELECT);
+    /* Early confirmation during movement is discarded. */
+    tr3_title_tick(TOMB_RING_SELECT);
+    for(int i=0;i<30;i++)tr3_title_tick(0);
+    if(title_action!=TITLE_SELECTED)return 0;
+    tr3_title_tick(TOMB_RING_SELECT);
+    for(int i=0;i<16;i++)tr3_title_tick(0);
+    if(title_action!=TITLE_CLOSING || selection_ticks)return 0;
+    int yaw=title_ring.yaw;
+    for(int i=0;i<32;i++){
+        tr3_title_tick(0);tr3_title_draw(w,h);
+        if(i<31 && title_ring.radius!=688-21*(i+1))return 0;
+    }
+    if(home_phase!=HOME_LOAD_FADE_IN || title_ring.radius || title_ring.camera_y!=-1536 || title_ring.yaw!=(int16_t)(yaw-32768))return 0;
+    if(music || music_pcm || music_size)return 0;
+    for(int i=0;i<600;i++)tr3_title_tick(0);
+    if(home_phase!=HOME_LOAD_FADE_IN || loading_clock || !loading_picture)return 0;
+    GLuint picture=loading_picture;
+    unsigned char fade_pixels[3][8*8*3];
+    for(int i=0;i<3;i++){
+        loading_clock=i*16;tr3_title_draw(w,h);glFinish();
+        glReadPixels(w/2-4,h/2-4,8,8,GL_RGB,GL_UNSIGNED_BYTE,fade_pixels[i]);
+    }
+    for(unsigned i=0;i<sizeof fade_pixels[0];i++){
+        double a=128./255,expected=fade_pixels[0][i]*(1-a)*(1-a)+fade_pixels[2][i]*a;
+        if(fabs(fade_pixels[1][i]-expected)>3)return 0;
+    }
+    loading_clock=0;
+    for(int i=0;i<32;i++){
+        if(home_phase!=HOME_LOAD_FADE_IN || loading_clock!=i || home.level)return 0;
+        tr3_title_draw(w,h);glFinish();tr3_title_presented(1);tr3_title_tick(0);
+    }
+    if(home_phase!=HOME_LOADING)return 0;
+    /* Full brightness must be presented before the blocking load. */
+    for(int i=0;i<600;i++)tr3_title_tick(0);
+    if(home_phase!=HOME_LOADING || home.level)return 0;
+    tr3_title_draw(w,h);glFinish();tr3_title_presented(1);tr3_title_tick(0);
+    if(home_phase!=HOME_LOAD_FADE_OUT || home.room!=55 || loading_picture!=picture || !glIsTexture(picture))return 0;
+    if(!tr3_title_clock_reset() || tr3_title_clock_reset())return 0;
+    for(int i=0;i<3;i++){
+        loading_clock=i*32;
+        tr3_title_draw(w,h);glFinish();
+        glReadPixels(w/2-4,h/2-4,8,8,GL_RGB,GL_UNSIGNED_BYTE,fade_pixels[i]);
+    }
+    /* GPU regression: halfway is picture/gameplay compositing, not picture
+       dimming to black. End frame must contain visible Home geometry. */
+    unsigned visible=0;
+    for(unsigned i=0;i<sizeof fade_pixels[0];i++){
+        visible+=fade_pixels[2][i];
+        double a=127./255;
+        if(fabs(fade_pixels[1][i]-fade_pixels[0][i]*a-fade_pixels[2][i]*(1-a))>3)return 0;
+    }
+    if(visible<100)return 0;
+    loading_clock=0;
+    int x=home.x,z=home.z;unsigned tick=visual_tick;
+    /* Normal simulation and movement continue; inventory remains blocked. */
+    for(int i=0;i<16;i++){
+        for(int j=0;j<4;j++){tr3_title_tick(TOMB_RING_BACK);tr3_home_input(TR3_FORWARD);}
+        if(home_phase!=HOME_LOAD_FADE_OUT || loading_clock!=i*4)return 0;
+        tr3_title_draw(w,h);glFinish();tr3_title_presented(4);
+    }
+    if(visual_tick!=tick+32 || (home.x==x && home.z==z))return 0;
+    if(loading_picture || glIsTexture(picture))return 0;
+    if(home_phase!=HOME_PLAY)return 0;
+    tr3_title_tick(TOMB_RING_BACK);if(home_phase!=HOME_INVENTORY)return 0;
+    tr3_title_tick(TOMB_RING_BACK);if(home_phase!=HOME_PLAY)return 0;
+    tr3_title_draw(w,h);
+    fprintf(stderr,"PASS TR3B transition: audio enabled, music stop, title/loading GPU crossfade, visible load, integer-alpha Home overlay, elapsed-time fade, live simulation/movement, inventory blocked only during overlay, texture release\n");
+    return glGetError()==GL_NO_ERROR;
 }

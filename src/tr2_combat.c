@@ -1,4 +1,5 @@
 #include "tr2_world.h"
+#include "gun_power.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,6 +117,7 @@ static void sound(Tr2Actor *a,int id){if(a->event_count<16){int n=a->event_count
 static int aim_point(const Tr2Level *l,const Tr2Actor *a,Tr2Position *p){int b[6];if(!tr2_best_bounds(l,a,b))return 0;tr2_weapon_target(b,a,p);return 1;}
 /* HitTarget (42f733). Store allegiance with the monks in the saved item array. */
 int tr2_player_damage(Tr2World *w,Tr2Object *o,int amount){
+    amount=gun_power_damage((w->level->custom.options&TR2_GUN_POWER_MASK)>>TR2_GUN_POWER_SHIFT,amount,o->pose.control.health);
     if((o->id==53 || o->id==54) && !o->linked[1]){
         Tr2Creature *c=w->creatures+(o-w->objects);
         c->attack+=amount;
@@ -177,7 +179,7 @@ int tr2_object_on_los(const Tr2Level *l,const Tr2World *w,const Tr2Position *s,c
 static int fire_weapon(const Tr2Level *l,Tr2World *w,Tr2Actor *a,const Tr2GunArm *arm,int weapon){
     /* Root 42bf70 writes its moving/stationary adjustments into weapon 6's
        descriptor. Weapon 5 therefore retains spread 728 and damage 3. */
-    Tr2Combat *g=w->combat;int ammo=weapon==9?1:weapon;if(ammo==1)g->ammo[1]=1000;if(g->ammo[ammo]<=0){g->ammo[ammo]=0;return 0;}g->ammo[ammo]--;
+    Tr2Combat *g=w->combat;int ammo=weapon==9?1:weapon;if(ammo==1)g->ammo[1]=1000;if(!(l->custom.options&TR2_INFINITE_AMMO)){if(g->ammo[ammo]<=0){g->ammo[ammo]=0;return 0;}g->ammo[ammo]--;}
     int pitch=tr2_word(arm->aim.pitch+(random15(w)-16384)*(weapon==4?0:weapon==5?728:1456)/65536),yaw=tr2_word(a->yaw+arm->aim.yaw+(random15(w)-16384)*(weapon==4?0:weapon==5?728:1456)/65536);
     Tr2Position origin={a->x,a->y-(weapon==9?400:weapon>=4?500:650),a->z,a->room,0};Tr2Sphere spheres[64];int distance=8192,hit=-1;
     if((uint32_t)g->target<w->count){Tr2Object *o=w->objects+g->target;int count=tr2_spheres_shot(l,&o->pose,o->id,&origin,yaw,pitch,spheres);hit=tr2_weapon_sphere(spheres,count,&distance);}
@@ -220,13 +222,13 @@ int tr2_rifle_state(Tr2Combat *g,Tr2Actor *a,uint32_t input,int frame){
     int alternate=a->control.water_status==1 || (g->weapon==5 && a->speed!=0),fire=0;
     if(r->current==0 || r->current==6){
         g->rifle_sound=0;
-        if(g->harpoon_reload){r->goal=5;g->harpoon_reload=0;}
+        if(g->harpoon_reload&1){r->goal=5;g->harpoon_reload&=~1;}
         else if(r->current==0)r->goal=alternate?6:((action && g->target<0) || locked)?2:4;
         else r->goal=!alternate?0:((action && g->target<0) || locked)?8:7;
     }else if(r->current==2){
         if(!frame){
             r->goal=4;
-            if(!alternate && !g->harpoon_reload){
+            if(!alternate && !(g->harpoon_reload&1)){
                 if(action && (g->target<0 || locked)){fire=g->weapon;r->goal=2;if(g->weapon==5){sound(a,78);g->rifle_sound=1;}}
                 else if(!action && locked)r->goal=0;
             }
@@ -234,7 +236,7 @@ int tr2_rifle_state(Tr2Combat *g,Tr2Actor *a,uint32_t input,int frame){
         }else if(g->rifle_sound)sound(a,78);
         else if(g->weapon==4 && !action && !locked)r->goal=4;
     }else if(r->current==8){
-        if(!frame){r->goal=7;if(alternate && !g->harpoon_reload){
+        if(!frame){r->goal=7;if(alternate && !(g->harpoon_reload&1)){
             if(action && (g->target<0 || locked)){fire=g->weapon==7?7:5;r->goal=8;}
             else if(!action && locked)r->goal=6;
         }}
@@ -254,7 +256,18 @@ static void rifle_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input)
         if(g->arms[0].aim.locked){g->torso_yaw=g->arms[0].aim.yaw;g->torso_pitch=g->arms[0].aim.pitch;}
         int frame=r->control.frame-tr2_i16(assets->animations.data+r->control.animation*32+16);
         int shot=tr2_rifle_state(g,a,input,frame);
-        if(shot==7){tr2_player_harpoon_fire(l,w,a);if(!(g->ammo[7]&3))g->harpoon_reload=1;}
+        if(shot==7){
+            /* Keep the reload phase in the existing saved field: bit 0 is the
+               pending reload, bits 8-9 the cheat's magazine phase, bit 10 valid. */
+            if(l->custom.options&TR2_INFINITE_AMMO){
+                if(!(g->harpoon_reload&1024))g->harpoon_reload|=1024|((g->ammo[7]&3)<<8);
+                if(tr2_player_harpoon_fire(l,w,a)){
+                    int phase=(((g->harpoon_reload>>8)&3)+3)&3;
+                    g->harpoon_reload=(g->harpoon_reload&~768)|(phase<<8);
+                    if(!phase)g->harpoon_reload|=1;
+                }
+            }else{tr2_player_harpoon_fire(l,w,a);if(!(g->ammo[7]&3))g->harpoon_reload=1;}
+        }
         else if(shot==6)tr2_grenade_fire(l,w,a);
         else if(shot==5){if(fire(l,w,a,&g->arms[0]))g->arms[1].flash=3;}
         else if(shot==4){int fired=0;for(int i=0;i<6;i++){Tr2GunArm pellet=g->arms[0];pellet.aim.yaw=tr2_word(pellet.aim.yaw+(random15(w)-16384)*3640/65536);pellet.aim.pitch=tr2_word(pellet.aim.pitch+(random15(w)-16384)*3640/65536);fired|=fire(l,w,a,&pellet);}
@@ -280,13 +293,14 @@ void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t inp
         tr2_look_input(&reset,a,0);
         g->torso_yaw=reset.torso_yaw;g->torso_pitch=reset.torso_pitch;
     }
+    if(!(l->custom.options&TR2_INFINITE_AMMO))g->harpoon_reload&=1;
     for(int i=0;i<2;i++)if(g->arms[i].flash>0)g->arms[i].flash--;
     if(a->extra_animation)return;
     if(a->control.health<=0){a->gun_status=0;if(g->weapon==8)tr2_flare_tick(l,w,a);return;}
     if(!a->gun_status && (input&32) && g->last_weapon>0 && g->requested==g->weapon)g->requested=g->last_weapon;
     if((input&0x80000) && (!a->gun_status || a->gun_status==4)){
         if(g->weapon==8 && !a->gun_status)a->gun_status=3;
-        else if(w->inventory->count[151]>0)g->requested=8;
+        else if((w->inventory->count[151]>0 || (l->custom.options&TR2_INFINITE_FLARES)))g->requested=8;
     }
     if(g->weapon==8 && !a->gun_status && (input&32))g->requested=g->last_weapon;
     /* LaraGun tests the currently selected weapon's height before changing
@@ -304,7 +318,7 @@ void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t inp
         if(!a->gun_status && g->requested!=8){tr2_flare_create(l,w,a,0);g->meshes=0;g->flare_control=0;g->weapon=g->requested;g->rifle_active=0;input|=32;}
         else{tr2_flare_tick(l,w,a);return;}
     }
-    if(!a->gun_status && g->requested==8 && w->inventory->count[151]>0){
+    if(!a->gun_status && g->requested==8 && (w->inventory->count[151]>0 || (l->custom.options&TR2_INFINITE_FLARES))){
         if(g->weapon>0 && g->weapon<8)g->last_weapon=g->weapon;g->weapon=8;a->gun_status=2;g->rifle_active=0;g->arms[0].frame=0;g->flare_timer=0;g->torso_yaw=g->torso_pitch=0;tr2_flare_tick(l,w,a);return;
     }
     if(!a->gun_status && can_draw && g->requested>=1 && g->requested<=7 && ((input&(32|TR2_DRAW_SELECTED)) || g->weapon!=g->requested) && w->inventory->count[g->requested==7?139:g->requested==5?140:g->requested==6?141:g->requested==4?136:g->requested==2?137:g->requested==3?138:135]){a->gun_status=2;g->weapon=g->last_weapon=g->requested;
@@ -319,7 +333,7 @@ void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t inp
         w->camera_active=TR2_CAMERA_COMBAT;
         w->camera_target=-1;
     }
-    if(a->gun_status==4 && (input&TR2_ACTION) && g->weapon>1 && g->ammo[g->weapon]<=0){g->ammo[g->weapon]=0;sound(a,48);g->requested=w->inventory->count[135]?1:0;return;}
+    if(a->gun_status==4 && (input&TR2_ACTION) && g->weapon>1 && !(l->custom.options&TR2_INFINITE_AMMO) && g->ammo[g->weapon]<=0){g->ammo[g->weapon]=0;sound(a,48);g->requested=w->inventory->count[135]?1:0;return;}
     if(g->weapon>=4 && g->weapon<=7){int ready=a->gun_status==4;if(a->gun_status>=2 && a->gun_status<=4)rifle_tick(l,w,a,input);if(ready && (g->weapon==4 || g->weapon==5) && g->arms[1].flash)tr2_dynamic_light(w,a->x+tr2_asr(tr2_sin(a->yaw),4),a->y-512,a->z+tr2_asr(tr2_cos(a->yaw),4),12,11);return;}
     if(a->gun_status==2){
         if(tr2_pistol_draw(g))a->gun_status=4;

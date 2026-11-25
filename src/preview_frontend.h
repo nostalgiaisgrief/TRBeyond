@@ -1,3 +1,4 @@
+#include "new_game_options.h"
 #include "preview_custom.h"
 #include "detail_options.h"
 static void frontend_detail_notice(int row){
@@ -183,11 +184,8 @@ static const FrontendGameplayOption *frontend_gameplay_options(int starting,int 
  if(customise_page==2){*count=4;return customise_fun;}
  *count=starting?(int)(sizeof customise_cheats_title/sizeof *customise_cheats_title):8;return starting?customise_cheats_title:customise_cheats_game;
 }
-static const char *gun_power_names[]={"1x","2x","5x","One Shot Kill"};
 static void frontend_gun_power(uint32_t *options,unsigned input){
- int mode=(*options&TOMB_GUN_POWER_MASK)>>TOMB_GUN_POWER_SHIFT;
- mode=(mode+((input&TOMB_RING_LEFT)?3:1))%4;
- *options=(*options&~(uint32_t)TOMB_GUN_POWER_MASK)|((uint32_t)mode<<TOMB_GUN_POWER_SHIFT);
+ *options=gun_power_cycle(*options,TOMB_GUN_POWER_SHIFT,(input&TOMB_RING_LEFT)!=0);
 }
 enum { PREF_DEFAULTS, PREF_QUALITY_OF_LIFE, PREF_CUSTOMISE, PREF_COUNT };
 static void frontend_finish_preferences(void){
@@ -536,7 +534,6 @@ static void frontend_key_name(unsigned key,char out[40]) {
  LONG scan=(LONG)(MapVirtualKeyA(key,MAPVK_VK_TO_VSC)<<16);if(key>=VK_PRIOR && key<=VK_DOWN)scan|=1L<<24;
  if(!GetKeyNameTextA(scan,out,40))snprintf(out,40,"%u",key);
 }
-#include "new_game_options.h"
 static void frontend_overlay(void){
  TombRing *r=&inventory_ring;TombRingItem *i=r->items+r->current;
  if(r->motion.status!=8 || !r->ready)return;
@@ -554,7 +551,7 @@ static void frontend_overlay(void){
    for(int row=0;row<rows;row++){char text[100];
     entries[row+2]=(TombDialogEntry){0,-270+18*row,TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM,row==new_game_row?360:0,16};
     if(new_game_menu==1)snprintf(text,sizeof text,"%s",new_game_modes[row]);
-    else if(new_game_menu==2)snprintf(text,sizeof text,"%s",row==PREF_QUALITY_OF_LIFE?"Play with Quality of Life Changes":new_game_gameplay[row==PREF_CUSTOMISE]);
+    else if(new_game_menu==2)snprintf(text,sizeof text,"%s",new_game_gameplay[row]);
     if(entries[row+2].panel_width)entries[row+2].panel_width=360;frontend_entry(entries+row+2,text,0);
    }if(menu_error[0])ui_text(0,-40,menu_error,TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM);return;
   }
@@ -665,8 +662,13 @@ static void frontend_overlay(void){
     }
     frontend_entry(&label,name,row==option_row && !binding_wait);frontend_entry(&value,binding_wait && row==option_row?"?":text,row==option_row);
    }
-   TombDialogEntry hint={0,137,TOMB_TEXT_MIDDLE|TOMB_TEXT_CENTRE,0,0};
-   frontend_entry(&hint,binding_wait?"Press a control - Escape cancels":first+11<count?"Down for more options":first?"Up for more options":" ",0);
+   if(binding_wait){
+    TombDialogEntry hint={0,137,TOMB_TEXT_MIDDLE|TOMB_TEXT_CENTRE,0,0};
+    frontend_entry(&hint,"Press a control - Escape cancels",0);
+   }else {
+    if(first>0)ui_text(0,-140,"[",TOMB_TEXT_CENTRE|TOMB_TEXT_MIDDLE);
+    if(first+11<count)ui_text(0,137,"]",TOMB_TEXT_CENTRE|TOMB_TEXT_MIDDLE);
+   }
   }
  }
  if(menu_error[0])ui_text(0,-45,menu_error,TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM);

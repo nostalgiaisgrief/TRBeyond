@@ -1,6 +1,7 @@
 #ifndef TOMB_PLAYTEST_H
 #define TOMB_PLAYTEST_H
 #include "lara_start.h"
+#include "gun_power.h"
 #include "ground.h"
 #include "air.h"
 #include "ledge.h"
@@ -80,7 +81,7 @@ static inline int tomb_start_weapon_choice(uint32_t bits,int slot){
 static inline int tomb_gun_damage(uint32_t options,int weapon,int health){
     int mode=(options&TOMB_GUN_POWER_MASK)>>TOMB_GUN_POWER_SHIFT;
     int base=weapon==4?4:weapon==2?2:1;
-    return mode==3 && health>0?health:base*(mode==1?2:mode==2?5:1);
+    return gun_power_damage((unsigned)mode,base,health);
 }
 int tomb_fps_activate(TombPlaytest *,size_t);
 void tomb_gameplay_start(TombPlaytest *,uint32_t options);

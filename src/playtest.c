@@ -1,4 +1,5 @@
 #include "playtest.h"
+#include "double_tap.h"
 #include <math.h>
 #include "fixed.h"
 #include "object_contact.h"
@@ -671,13 +672,7 @@ void tomb_gameplay_start(TombPlaytest *p,uint32_t options){
 }
 /* Count physical jump edges before shooter controls map forward to swim. */
 static uint32_t swim_toggle(TombPlaytest *p,uint32_t input){
-    int held=(input&16)!=0,edge=held && !p->swim_jump_held;
-    p->swim_jump_held=held;
-    if(!(p->gameplay_options&TOMB_DOUBLE_JUMP_SWIM)){p->swim_tap_ticks=0;return input;}
-    if(p->swim_tap_ticks>0)--p->swim_tap_ticks;
-    if(!edge)return input;
-    if(!p->swim_tap_ticks){p->swim_tap_ticks=10;return input;}
-    p->swim_tap_ticks=0;
+    if(!double_tap((input&16)!=0,(p->gameplay_options&TOMB_DOUBLE_JUMP_SWIM)!=0,&p->swim_jump_held,&p->swim_tap_ticks))return input;
     TombActor *a=&p->lara.actor;
     if(p->lara.health<=0 || a->current==50 || a->current==51 || (p->objects && p->objects->peru->scion_item>=0))return input;
     int swimming=p->lara.water_status!=0;

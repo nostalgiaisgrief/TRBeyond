@@ -1,6 +1,36 @@
 #include "tr2_runtime.h"
 #include "tr2_world.h"
 #include <stdlib.h>
+#include <string.h>
+#include "double_tap.h"
+
+uint32_t tr2_swim_toggle(Tr2Level *l,Tr2Actor *a,Tr2Water *water,Tr2Look *look,uint32_t input){
+    Tr2Customisation *c=&l->custom;Tr2World *w=l->world;
+    int enabled=(c->options&TR2_DOUBLE_JUMP_SWIM)!=0;
+    if(!enabled || (c->swim_override<0 && !(l->rooms[a->room].flags&1)))c->swim_override=0;
+    int state=a->control.current;
+    int interacting=(state>=39 && state<=43) || state==55 || state==67 || state==70 || (w && w->combat && w->combat->weapon==8 && a->gun_status!=0);
+    int allowed=enabled && a->control.health>0 && !a->extra_animation && a->gun_status!=1 && !interacting && (!w || w->vehicle<0);
+    if(!double_tap((input&TR2_JUMP)!=0,allowed,&c->swim_jump_held,&c->swim_tap_ticks))return input;
+    int swimming=a->control.water_status==1 || a->control.water_status==2;
+    c->swim_override=swimming?-1:1;
+    a->control.water_status=swimming?0:1;
+    a->pitch=a->control.roll=a->control.turn_rate=0;
+    a->speed=a->fall_speed=0;a->gun_status=0;
+    if(swimming)a->control.flags|=8;else a->control.flags&=(uint16_t)~8u;
+    tr2_set_animation(l,a,swimming?34:108,0);a->control.current=a->control.goal=swimming?3:13;
+    water->air=1800;water->dive_count=0;if(look)memset(look,0,sizeof *look);
+    if(w && w->combat){Tr2Combat *g=w->combat;
+        if(g->weapon!=8){
+            if(g->weapon>=4 && g->weapon<=7)g->back_weapon=g->weapon;
+            g->meshes=0;g->rifle_active=0;memset(g->arms,0,sizeof g->arms);
+        }
+        g->requested=g->weapon;g->target=-1;g->yaw=g->pitch=g->torso_yaw=g->torso_pitch=0;
+        g->uzi_sound[0]=g->uzi_sound[1]=g->rifle_sound=0;
+    }
+    return input&~(uint32_t)TR2_JUMP;
+}
+
 
 static int damp(int n,int rate){return n< -rate?n+rate:n>rate?n-rate:0;}
 static int clamp(int n,int limit){return n< -limit?-limit:n>limit?limit:n;}
@@ -104,6 +134,7 @@ static void collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input
         else if(c->type==16)a->fall_speed=0;
         else if(c->type==2 || c->type==4)a->yaw=tr2_word(a->yaw+(c->type==2?910:-910));
         if(c->sample[0][0]<0){a->y+=c->sample[0][0];a->pitch=tr2_word(a->pitch+364);}
+        if((l->custom.options&TR2_DOUBLE_JUMP_SWIM) && l->custom.swim_override==1)return;
         int depth=tr2_water_depth(l,a->x,a->y,a->z,a->room);
         if(depth==TR2_NO_HEIGHT){a->x=c->old[0];a->y=c->old[1];a->z=c->old[2];a->fall_speed=0;}
         else if(depth<=512){tr2_set_animation(l,a,192,0);s->current=55;s->goal=2;s->flags&=(uint16_t)~8u;reset_angles(a);a->speed=a->fall_speed=0;s->water_status=4;Tr2Height h;if(tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))a->y=h.floor;}
@@ -126,6 +157,7 @@ void tr2_water_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
 void tr2_water_transition(const Tr2Level *l,Tr2Actor *a,Tr2Water *w){
     Tr2Control *s=&a->control;int depth=tr2_water_depth(l,a->x,a->y,a->z,a->room),wh=tr2_water_height(l,a->x,a->z,a->room,NULL),distance=wh==TR2_NO_HEIGHT?TR2_NO_HEIGHT:a->y-wh,wet=l->rooms[a->room].flags&1;
     a->water_distance=-distance;
+    if((l->custom.options&TR2_DOUBLE_JUMP_SWIM) && (l->custom.swim_override==1 || (l->custom.swim_override<0 && wet)))return;
     if(s->water_status==0 && distance>=384){
         if(depth>474 && wet){w->air=1800;s->water_status=1;s->flags&=(uint16_t)~8u;a->y+=100;room_at(l,a,0);
             if(s->current==52 || s->current==53){a->pitch=s->current==52?-8190:-15470;s->goal=35;tr2_animate(l,a);a->fall_speed=tr2_word(a->fall_speed*2);}
@@ -199,7 +231,7 @@ void tr2_player_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     }
     int old_x=a->x,old_y=a->y,old_z=a->z;
     tr2_water_transition(l,a,w);Tr2Control *s=&a->control;
-    if(s->water_status==1){if(s->health>=0 && --w->air<0){w->air=-1;s->health=tr2_word(s->health-5);}tr2_water_tick(l,a,w,input);}
+    if(s->water_status==1){if((l->custom.options&TR2_DOUBLE_JUMP_SWIM) && l->custom.swim_override==1 && !(l->rooms[a->room].flags&1))w->air=1800;else if(!tr2_invincible(l,a) && s->health>=0 && --w->air<0){w->air=-1;s->health=tr2_word(s->health-5);}tr2_water_tick(l,a,w,input);}
     else if(s->water_status==2){if(s->health>=0){w->air=tr2_word(w->air+10);if(w->air>1800)w->air=1800;}tr2_water_tick(l,a,w,input);}
     else{w->air=1800;tr2_ground_tick(l,a,input);}
     if(world && world->inventory){

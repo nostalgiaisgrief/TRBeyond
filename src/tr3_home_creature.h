@@ -46,7 +46,7 @@ static void creature_move(Tr3Home *h,HomeCreature *c,int turn){
     int ox=p->x,oy=p->y,oz=p->z,oldbox=p->box,room=p->room;
     int oldheight=(unsigned)oldbox<h->level->boxes.count?tr3_i16(h->level->boxes.data+8*oldbox+4):p->y;
     creature_sector(h,&room,p->x,p->y,p->z);p->room=room;
-    world_animate(h->level,p);if(p->status==2){c->enabled=0;p->active=0;return;}
+    world_animate(h->level,p);if(p->status==2){c->enabled=0;world_deactivate(w,p);return;}
     int top=creature_frame_top(h->level,p),sample_y=p->y+top;
     creature_sector(h,&room,ox,sample_y,oz);creature_sector(h,&room,p->x,sample_y,p->z);
     int box=creature_box(h->level,room,p->x,p->z),height=(unsigned)box<h->level->boxes.count?tr3_i16(h->level->boxes.data+8*box+4):oldheight;
@@ -93,10 +93,10 @@ static void creature_move(Tr3Home *h,HomeCreature *c,int turn){
     if(p->y>s.floor)p->y=s.floor;else if(s.floor-p->y>64)p->y+=64;else if(p->y<s.floor)p->y=s.floor;
     p->pitch=0;s=creature_sector(h,&room,p->x,p->y-512,p->z);if((unsigned)room<h->level->room_count && (h->level->rooms[room].flags&1))p->health=0;p->room=room;world_link_room(w,p);
 }
-static void world_creatures(Tr3Home *h){
+static void world_creature_control(Tr3Home *h,int i){
     HomeWorld *w=h->level->home_world;
-    for(int i=0;i<2;i++){
-        HomeCreature *c=w->creatures+i;if(c->index<0)continue;Tr3HomeItem *p=w->items+c->index;if(!p->active)continue;
+    {
+        HomeCreature *c=w->creatures+i;if(c->index<0)return;Tr3HomeItem *p=w->items+c->index;if(!p->active)return;
         if(!c->enabled)creature_enable(h,c);
         p->box=creature_box(h->level,p->room,p->x,p->z);int enemybox=creature_box(h->level,h->room,h->x,h->z);
         Tr3NavActor a={p->x,p->y,p->z,p->yaw,p->box,p->health,p->hit},enemy={h->x,h->y,h->z,h->yaw,enemybox,h->health,0};
@@ -107,7 +107,7 @@ static void world_creatures(Tr3Home *h){
         int move=h->motion_valid?h->motion_angle:h->yaw;
         int dx=h->x-p->x+((14*h->speed*sine(move))>>14),dz=h->z-p->z+((14*h->speed*sine(move+16384))>>14);
         int angle=(int16_t)(tr3_angle(dz,dx)-a.yaw),distance=abs(dx)>32000 || abs(dz)>32000?INT32_MAX:dx*dx+dz*dz;
-        if(i==1 && !p->item_flags[1]){HomeCreature *other=w->creatures;if(other->index>=0 && other->enabled){w->items[other->index].status=3;w->items[other->index].active=0;other->enabled=0;}}
+        if(i==1 && !p->item_flags[1]){HomeCreature *other=w->creatures;if(other->index>=0 && other->enabled){w->items[other->index].status=3;world_deactivate(w,w->items+other->index);other->enabled=0;}}
         const uint8_t *model=tr3_model(h->level,(unsigned)p->object);
         Tr3Winston d={.state=p->state,.goal=p->goal,.required=p->required,.health=p->health,.animation=p->animation,.frame=p->frame,.timer=p->item_flags[0],.max_turn=c->max_turn,.flags=c->flags,.touching=p->touch,.hit=p->hit,.targeted=w->pistols.target==c->index,.distance=distance,.ahead=angle> -16384 && angle<16384,.random=i?w->control_random:w->draw_random};
         tr3_winston_decide(h->level,&d,i,model?tr3_u16(model+16):0);
@@ -120,3 +120,5 @@ static void world_creatures(Tr3Home *h){
 }
 #endif
 
+
+static inline void world_creatures(Tr3Home *h){for(int i=0;i<2;i++)world_creature_control(h,i);}

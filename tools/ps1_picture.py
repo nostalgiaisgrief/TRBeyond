@@ -14,6 +14,12 @@ def unpack(data):
     size,packed,plain_crc,packed_crc=struct.unpack_from('>IIHH',data,4)
     payload=data[18:18+packed]
     if size!=196608 or len(payload)!=packed or crc16(payload)!=packed_crc:raise ValueError('Invalid RNC picture length/checksum')
+    result=unpack_raw(payload,size)
+    if crc16(result)!=plain_crc:raise ValueError('RNC picture verification failed')
+    return result
+
+def unpack_raw(payload,size=196608):
+    """TR2 stores the same RNC2 payload without the RNC file header."""
     at=0;bits=0;remain=0;result=bytearray()
     def byte():
         nonlocal at
@@ -57,7 +63,7 @@ def unpack(data):
             back=distance()
         if back>len(result) or len(result)+length>size:raise ValueError('Invalid RNC back reference')
         for _ in range(length):result.append(result[-back])
-    if len(result)!=size or crc16(result)!=plain_crc:raise ValueError('RNC picture verification failed')
+    if len(result)!=size:raise ValueError('RNC picture verification failed')
     return bytes(result)
 
 def convert(source,destination):

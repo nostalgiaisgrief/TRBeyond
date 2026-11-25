@@ -23,8 +23,17 @@ static void arm(const Tr2Level *l,Tr2Combat *g,int frame){
     g->arms[0].frame=tr2_word(frame);g->rifle.control.animation=tr2_word(tr2_u16(m+16)+(frame<1?0:frame<33?1:frame<72?2:frame<95?3:4));g->rifle.control.frame=tr2_word(frame);
 }
 static void in_hand(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
-    Tr2Combat *g=w->combat;int p[3]={11,32,41};if(tr2_weapon_joint(l,a,g,13,p))g->arms[0].flash=(int16_t)tr2_flare_light(w,p,g->flare_age);
-    if(g->flare_age<1800){g->flare_age++;sound(a,12);if((l->rooms[a->room].flags&1) && random_draw(w)<16384)tr2_bubble(w,p,a->room);}else if(!a->gun_status)a->gun_status=3;
+    Tr2Combat *g=w->combat;int light_age=g->flare_age;
+    /* Freezing a fresh flare's lifetime must not leave its light permanently
+       at ignition brightness. The draw pose supplies that visual warm-up;
+       the saved lifetime (including a picked-up flare's age) stays untouched. */
+    if((l->custom.options&TR2_INFINITE_FLARE_DURATION) && light_age<30){
+        int frame=g->arms[0].frame;
+        light_age=a->gun_status==2 && frame>=71 && frame<93?frame-71:30;
+        if(light_age<g->flare_age)light_age=g->flare_age;
+    }
+    int p[3]={11,32,41};if(tr2_weapon_joint(l,a,g,13,p))g->arms[0].flash=(int16_t)tr2_flare_light(w,p,light_age);
+    if(g->flare_age<1800){if(!(l->custom.options&TR2_INFINITE_FLARE_DURATION))g->flare_age++;sound(a,12);if((l->rooms[a->room].flags&1) && random_draw(w)<16384)tr2_bubble(w,p,a->room);}else if(!a->gun_status)a->gun_status=3;
 }
 void tr2_flare_create(const Tr2Level *l,Tr2World *w,Tr2Actor *a,int thrown){
     const uint8_t *m=tr2_model(l,152);if(!m)return;
@@ -46,7 +55,7 @@ void tr2_flare_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
     if(a->gun_status==2 || a->gun_status==5){
         if(a->control.current==67 || a->control.current==39){in_hand(l,w,a);g->flare_control=0;arm(l,g,93);return;}
         g->flare_control=1;if(++f<33 || f>94)f=33;
-        if(f==46){g->meshes|=1;if(w->inventory->count[151]>0)w->inventory->count[151]--;}
+        if(f==46){g->meshes|=1;if(!(l->custom.options&TR2_INFINITE_FLARES) && w->inventory->count[151]>0)w->inventory->count[151]--;}
         else if(f>=72 && f<=93){if(f==72){sound(a,11);g->flare_age=0;}in_hand(l,w,a);}
         else if(f==94){a->gun_status=0;memset(g->arms,0,sizeof g->arms);g->target=-1;in_hand(l,w,a);f=0;}
         arm(l,g,f);return;

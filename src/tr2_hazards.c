@@ -2,7 +2,15 @@
 #include <string.h>
 #include <stdlib.h>
 static void sound(Tr2Actor *a,int id){if(a->event_count<16){int n=a->event_count++;a->event_kind[n]=5;a->event_value[n]=id;}}
-static void damage(Tr2Actor *a,int n){a->control.health=tr2_word(a->control.health-n);a->control.flags|=16;}
+static void damage(const Tr2Level *l,Tr2Actor *a,int n){if(tr2_invincible(l,a))return;a->control.health=tr2_word(a->control.health-n);a->control.flags|=16;}
+void tr2_extinguish(Tr2World *w){
+    if(!w->hazards)return;
+    for(int i=0;i<TR2_MAX_EFFECTS;i++){
+        Tr2Fragment *f=w->hazards->effects+i;
+        if(f->active && f->object==252 && f->counter<0){f->active=0;f->counter=0;}
+    }
+    w->hazards->burning=0;
+}
 /* Home doorbell 41d1f0 and alarm 41d230: unlike timed triggers these
    controllers test the code bits directly. The bell consumes those bits. */
 void tr2_home_sound_tick(Tr2Object *o){
@@ -38,8 +46,8 @@ void tr2_tibet_trap_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *la
     Tr2Actor *p=&o->pose;
     if(o->id==64){
         p->control.goal=tr2_trigger_active(o->flags,&o->timer)?1:0;
-        if(p->control.goal && p->control.current==1 && tr2_object_overlap(l,p,lara,100) && tr2_touch(l,p,64,lara,0)){
-            damage(lara,400);
+        if(!tr2_invincible(l,lara) && p->control.goal && p->control.current==1 && tr2_object_overlap(l,p,lara,100) && tr2_touch(l,p,64,lara,0)){
+            damage(l,lara,400);
             for(int joint=0;joint<2;joint++)for(int y=-10;y<=10;y+=10){
                 int point[3]={joint?71:-23,y,-1718};
                 if(tr2_joint(l,p,64,joint,point)){Tr2Position pos={point[0],point[1],point[2],p->room,0};tr2_blood(w,&pos,p->speed,p->yaw);}
@@ -66,6 +74,7 @@ void tr2_tibet_trap_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *la
     if(o->id==71 && o->status==2 && o->timer>=210)o->active=0;
 }
 void tr2_snow_explode(const Tr2Level *l,Tr2World *w,Tr2Object *o){
+    if(w->lara && w->vehicle>=0 && w->objects+w->vehicle==o && tr2_invincible(l,w->lara))return;
     Tr2Actor *s=&o->pose;
     effect(w,229,-2,s->x,s->y,s->z,s->room);
     tr2_object_fragments(l,w,o,UINT32_MAX-3u);
@@ -109,7 +118,7 @@ void tr2_ember_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,Tr2Actor *lara)
     if(!tr2_query(l,f->x,f->y,f->z,f->room,&h,&sector) || f->y>=h.floor || f->y<h.ceiling){f->active=0;return;}
     int dx=f->x-lara->x,dy=f->y-lara->y,dz=f->z-lara->z,bounds[6];
     if(abs(dx)<=200 && abs(dz)<=200 && abs(dy)<=3072 && dx*dx+dz*dz<=40000 && tr2_actor_bounds(l,lara,bounds) && dy>=bounds[2] && dy<=bounds[3]+100){
-        damage(lara,10);f->active=0;return;
+        damage(l,lara,10);f->active=0;return;
     }
     f->room=(int16_t)sector.room;
 }
@@ -156,8 +165,8 @@ int tr2_flame_missile_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,Tr2Actor
     f->room=(int16_t)sector.room;
     int dx=f->x-lara->x,dy=f->y-lara->y,dz=f->z-lara->z,bounds[6];
     if(abs(dx)<=350 && abs(dz)<=350 && abs(dy)<=3072 && dx*dx+dz*dz<=122500 && tr2_actor_bounds(l,lara,bounds) && dy>=bounds[2] && dy<=bounds[3]+100){
-        damage(lara,3);
-        if(!w->hazards->burning){Tr2Fragment *burn=effect(w,252,-1,0,0,0,lara->room);if(burn){burn->counter=-1;w->hazards->burning=1;}}
+        damage(l,lara,3);
+        if(!tr2_invincible(l,lara) && !w->hazards->burning){Tr2Fragment *burn=effect(w,252,-1,0,0,0,lara->room);if(burn){burn->counter=-1;w->hazards->burning=1;}}
         return 0;
     }
     int old=f->counter;f->counter=tr2_word(old-1);
@@ -181,7 +190,8 @@ int tr2_harpoon_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,Tr2Actor *lara
     f->room=(int16_t)sector.room;
     int dx=f->x-lara->x,dy=f->y-lara->y,dz=f->z-lara->z,bounds[6];
     if(abs(dx)<=200 && abs(dz)<=200 && abs(dy)<=3072 && dx*dx+dz*dz<=40000 && tr2_actor_bounds(l,lara,bounds) && dy>=bounds[2] && dy<=bounds[3]+100){
-        damage(lara,50);f->object=233;f->yaw=lara->yaw;f->speed=lara->speed;f->counter=f->mesh=0;return 317;
+        if(tr2_invincible(l,lara)){f->active=0;return 0;}
+        damage(l,lara,50);f->object=233;f->yaw=lara->yaw;f->speed=lara->speed;f->counter=f->mesh=0;return 317;
     }
     if(knife)f->roll=tr2_word(f->roll+0x1554);
     else if(l->rooms[f->room].flags&1){int p[3]={f->x,f->y,f->z};tr2_bubble(w,p,f->room);}
@@ -254,8 +264,9 @@ void tr2_mine_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a){
             i=boat->next_room;
         }
         if(found<0)return;
-        if(w->vehicle==found){Tr2Object *lara=w->objects+l->lara;lara->pose=*a;tr2_object_fragments(l,w,lara,UINT64_MAX);lara->flags|=256;a->control.health=0;}
-        Tr2Object *boat=w->objects+found;boat->id=221;tr2_object_fragments(l,w,boat,UINT64_MAX);tr2_world_kill(w,found);boat->id=14;
+        int protected_boat=w->vehicle==found && tr2_invincible(l,a);
+        if(w->vehicle==found && !protected_boat){Tr2Object *lara=w->objects+l->lara;lara->pose=*a;tr2_object_fragments(l,w,lara,UINT64_MAX);lara->flags|=256;a->control.health=0;}
+        if(!protected_boat){Tr2Object *boat=w->objects+found;boat->id=221;tr2_object_fragments(l,w,boat,UINT64_MAX);tr2_world_kill(w,found);boat->id=14;}
         Tr2Height height;if(tr2_query(l,p->x,p->y,p->z,p->room,&height,NULL))tr2_world_trigger(l,w,a,height.trigger,1);
         w->mines_detonated=1;
     }else{
@@ -282,7 +293,7 @@ void tr2_bubble(Tr2World *w,const int p[3],int room){
 /* FireHarpoon 42bff0 and ControlHarpoonBolt 42c180. Player bolts are
    object 249, distinct from the diver's effect 245. */
 int tr2_player_harpoon_fire(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
-    if(!w->hazards || !w->combat || w->combat->ammo[7]<=0)return 0;
+    if(!w->hazards || !w->combat || (w->combat->ammo[7]<=0 && !(l->custom.options&TR2_INFINITE_AMMO)))return 0;
     const Tr2Level *assets=tr2_weapon_assets(l,249);const uint8_t *m=tr2_model(assets,249);if(!m)return 0;
     for(int i=0;i<TR2_MAX_DARTS;i++)if(!w->hazards->darts[i].active){
         int p[3]={-2,373,77};if(!tr2_weapon_joint(l,a,w->combat,10,p))return 0;
@@ -295,7 +306,7 @@ int tr2_player_harpoon_fire(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
             if(tr2_best_bounds(l,target,bounds)){Tr2Position aim;int16_t angles[2];tr2_weapon_target(bounds,target,&aim);tr2_weapon_angles(aim.x-bolt->x,aim.y-bolt->y,aim.z-bolt->z,angles);bolt->yaw=angles[0];bolt->pitch=angles[1];}
         }
         bolt->fall_speed=tr2_word(tr2_asr(-150*tr2_sin(bolt->pitch),14));bolt->speed=tr2_word(tr2_asr(150*tr2_cos(bolt->pitch),14));
-        w->combat->ammo[7]--;w->combat->shots++;return 1;
+        if(!(l->custom.options&TR2_INFINITE_AMMO))w->combat->ammo[7]--;w->combat->shots++;return 1;
     }
     return 0;
 }
@@ -332,14 +343,14 @@ void tr2_player_harpoon_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o){
     if(l->rooms[a->room].flags&1){int p[3]={a->x,a->y,a->z};tr2_bubble(w,p,a->room);}
 }
 int tr2_grenade_fire(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
-    if(!w->hazards || !w->combat || w->combat->ammo[6]<=0)return 0;
+    if(!w->hazards || !w->combat || (w->combat->ammo[6]<=0 && !(l->custom.options&TR2_INFINITE_AMMO)))return 0;
     const Tr2Level *assets=tr2_weapon_assets(l,248);const uint8_t *m=tr2_model(assets,248);if(!m)return 0;
     for(int i=0;i<TR2_MAX_DARTS;i++)if(!w->hazards->darts[i].active){
         int p[3]={-2,373,77};if(!tr2_weapon_joint(l,a,w->combat,10,p))return 0;
         Tr2Object *o=w->hazards->darts+i;memset(o,0,sizeof *o);o->id=248;o->active=o->status=1;
         Tr2Actor *g=&o->pose;g->x=p[0];g->y=p[1];g->z=p[2];g->room=a->room;
         tr2_set_animation(assets,g,tr2_u16(m+16),0);g->pitch=tr2_word(a->pitch+w->combat->arms[0].aim.pitch);g->yaw=tr2_word(a->yaw+w->combat->arms[0].aim.yaw);g->speed=200;
-        w->combat->ammo[6]--;w->combat->shots++;return 1;
+        if(!(l->custom.options&TR2_INFINITE_AMMO))w->combat->ammo[6]--;w->combat->shots++;return 1;
     }
     return 0;
 }
@@ -372,13 +383,15 @@ void tr2_emitter_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,int index){
     tr2_object_animate(l,o);if(fired)sound(a,254);
 }
 void tr2_flame_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,Tr2Actor *a){
+    if(tr2_invincible(l,a) && f->counter<0){f->active=0;f->counter=0;w->hazards->burning=0;return;}
     if(--f->mesh<=-frames(l,252))f->mesh=0;
     if(f->counter<0){int point[3]={0,0,f->counter==-1?-100:0};if(tr2_joint(l,a,0,-1-f->counter,point)){f->x=point[0];f->y=point[1];f->z=point[2];}f->room=a->room;
-        int wh=tr2_water_height(l,f->x,f->z,f->room,NULL);if(wh!=TR2_NO_HEIGHT && f->y>wh){f->active=0;f->counter=0;w->hazards->burning=0;return;}sound(a,150);damage(a,7);return;}
+        int wh=tr2_water_height(l,f->x,f->z,f->room,NULL);if(wh!=TR2_NO_HEIGHT && f->y>wh){f->active=0;f->counter=0;w->hazards->burning=0;return;}sound(a,150);damage(l,a,7);return;}
     if(f->counter){f->counter--;return;}
+    if(tr2_invincible(l,a))return;
     int dx=f->x-a->x,dz=f->z-a->z,dy=f->y-a->y,b[6];
     if(abs(dx)>600 || abs(dz)>600 || abs(dy)>3072 || dx*dx+dz*dz>360000 || !tr2_best_bounds(l,a,b) || dy<b[2] || dy>b[3]+100)return;
-    damage(a,5);if(dx*dx+dz*dz<202500){f->counter=100;if(!w->hazards->burning){Tr2Fragment *burn=effect(w,252,-1,a->x,a->y,a->z,a->room);if(burn){burn->counter=-1;w->hazards->burning=1;}}}
+    damage(l,a,5);if(dx*dx+dz*dz<202500){f->counter=100;if(!tr2_invincible(l,a) && !w->hazards->burning){Tr2Fragment *burn=effect(w,252,-1,a->x,a->y,a->z,a->room);if(burn){burn->counter=-1;w->hazards->burning=1;}}}
 }
 void tr2_dragon_sparks(Tr2World *w,Tr2Object *o){
     Tr2Actor *p=&o->pose;
@@ -427,6 +440,7 @@ static void dragon_wave(const Tr2Level *l,Tr2Object *wave,Tr2Actor *lara){
     if(wave->timer>3840)wave->active=0;
 }
 void tr2_hazards_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
+    if(tr2_invincible(l,a))tr2_extinguish(w);
     memset(w->effect_sounds,0,sizeof w->effect_sounds);
     if(!w->hazards)return;
     for(int i=0;i<TR2_MAX_DARTS;i++){Tr2Object *d=w->hazards->darts+i;d->pose.event_count=0;if(!d->active)continue;Tr2Actor *p=&d->pose;
@@ -444,7 +458,7 @@ void tr2_hazards_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
         if(d->id==248){tr2_grenade_tick(l,w,d);continue;}
         if(d->id==249){tr2_player_harpoon_tick(l,w,d);continue;}
         if(d->id==152){tr2_flare_world(l,w,d);continue;}
-        int hit=tr2_object_overlap(l,p,a,100) && tr2_touch(l,p,61,a,0);if(hit){damage(a,50);Tr2Fragment *blood=effect(w,233,-2,p->x,p->y,p->z,a->room);if(blood){blood->speed=a->speed;blood->yaw=a->yaw;}}
+        int hit=tr2_object_overlap(l,p,a,100) && tr2_touch(l,p,61,a,0);if(hit && !tr2_invincible(l,a)){damage(l,a,50);Tr2Fragment *blood=effect(w,233,-2,p->x,p->y,p->z,a->room);if(blood){blood->speed=a->speed;blood->yaw=a->yaw;}}
         tr2_object_animate(l,d);p->pitch=tr2_word(p->pitch+4096);Tr2Height h;Tr2Sector r;
         if(!tr2_query(l,p->x,p->y,p->z,p->room,&h,&r)){d->active=0;continue;}p->room=(int16_t)r.room;
         if(p->y>=h.floor){d->active=0;Tr2Fragment *f=effect(w,238,-2,p->x,p->y,p->z,p->room);if(f){w->random_state=w->random_state*0x41c64e6du+12345;f->mesh=(int16_t)(-3*(int)((w->random_state>>10)&32767)/32768);f->counter=6;}sound(p,258);}

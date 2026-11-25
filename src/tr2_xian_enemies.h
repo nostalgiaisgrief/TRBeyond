@@ -55,7 +55,7 @@ static void statue_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
         case 8:c->maximum_turn=728;if(!c->lot.fly)a->goal=1;break;
         case 3:case 5:case 10:c->attack=0;a->goal=(s==10?reach:near)?s+1:s==10?2:1;break;
         case 4:case 6:case 11:
-            if(!c->attack && (touch&0xc000)){tibet_damage(lara,300);bite_blood(l,w,o,15,0,37,550);c->attack=1;}break;
+            if(!c->attack && !tr2_invincible(l,lara) && (touch&0xc000)){tibet_damage(w,lara,300);bite_blood(l,w,o,15,0,37,550);c->attack=1;}break;
         }
     }else{
         int close=i->ahead && i->distance<0x100000,medium=i->ahead && i->distance<0x400000;
@@ -76,8 +76,8 @@ static void statue_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
             break;
         case 6:case 8:case 10:case 12:case 14:case 16:{
             int alive=lara->control.health>0,damage=s==16?120:75;
-            if(!(c->attack&1) && (touch&0x40000)){tibet_damage(lara,damage);bite_blood(l,w,o,18,0,0,0);c->attack|=1;}
-            if(!(c->attack&2) && (touch&0x800)){tibet_damage(lara,damage);bite_blood(l,w,o,11,0,0,0);c->attack|=2;}
+            if(!(c->attack&1) && !tr2_invincible(l,lara) && (touch&0x40000)){tibet_damage(w,lara,damage);bite_blood(l,w,o,18,0,0,0);c->attack|=1;}
+            if(!(c->attack&2) && !tr2_invincible(l,lara) && (touch&0x800)){tibet_damage(w,lara,damage);bite_blood(l,w,o,11,0,0,0);c->attack|=2;}
             if(alive && lara->control.health<=0)creature_kill(l,w,&o->pose,lara,41,49,19,2);
             break;
         }}
@@ -86,7 +86,7 @@ static void statue_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
 static void dragon_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creature *c,Tr2Actor *lara,const Tr2EnemyInfo *i,int turn,uint32_t touch){
     Tr2Control *a=&o->pose.control;
     int flame=i->ahead && i->distance>0x900000 && i->distance<0x2400000;
-    if(touch)tibet_damage(lara,10);
+    if(touch)tibet_damage(w,lara,10);
     switch(a->current){
     case 1:c->attack=0;if(flame || (i->ahead && i->distance<0x2400000))a->goal=6;else if(turn< -182)a->goal=2;else if(turn>182)a->goal=3;break;
     case 2:if(turn> -182 || flame)a->goal=1;break;
@@ -95,7 +95,7 @@ static void dragon_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
         else if(i->distance<0x900000 && !c->attack){c->attack=1;a->goal=i->angle<0?9:10;}
         else a->goal=i->angle<0?7:8;break;
     case 7:case 8:c->attack=0;o->pose.yaw=tr2_word(o->pose.yaw-turn+(a->current==7?-182:182));break;
-    case 9:case 10:if(touch&(a->current==9?0x7f000000:0xfe)){tibet_damage(lara,250);c->attack=0;}break;
+    case 9:case 10:if(touch&(a->current==9?0x7f000000:0xfe)){tibet_damage(w,lara,250);c->attack=0;}break;
     case 4:o->pose.yaw=tr2_word(o->pose.yaw-turn);if(flame){c->attack=30;a->goal=5;}else c->attack=0;break;
     case 5:o->pose.yaw=tr2_word(o->pose.yaw-turn);
         if(c->attack){if(i->ahead)xian_missile(l,w,o,lara,12);c->attack--;}else a->goal=6;break;
@@ -129,6 +129,7 @@ static void xian_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *la
             c->head=tr2_creature_head(c->head,0);
             if(state!=11 && !o->effect_counter)xian_animation(l,o,21,11);
             else{tr2_dragon_sparks(w,o);
+                if((l->custom.options&TR2_NO_ENEMIES) && o->effect_counter>=329)o->effect_counter=328;
                 if(++o->effect_counter==330)a->control.goal=6;
                 else if(o->effect_counter>=430){a->control.health=150;o->effect_counter=0;}
             }
@@ -151,7 +152,7 @@ static void xian_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *la
             if(state==1){c->attack=0;if(c->mood)a->control.goal=i.ahead && touch?4:c->mood==3?2:3;}
             else if(state==2 && c->mood){if(i.ahead && touch)a->control.goal=1;else if(c->mood!=3)a->control.goal=3;}
             else if(state==3){c->attack=0;if(i.ahead && touch)a->control.goal=1;else if(!c->mood || c->mood==3)a->control.goal=2;}
-            else if(state==4 && !c->attack && touch){tibet_damage(lara,100);bite_blood(l,w,o,1,0,0,41);c->attack=1;}
+            else if(state==4 && !c->attack && touch && !tr2_invincible(l,lara)){tibet_damage(w,lara,100);bite_blood(l,w,o,1,0,0,41);c->attack=1;}
         }else statue_control(l,w,o,c,lara,&i,touch);
         int angle=i.ahead?i.angle:0,head=0,neck=0;
         if(o->id==22){if(state==4 || state==5)head=-angle;}

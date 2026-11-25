@@ -2,7 +2,6 @@
    sample index selects a RIFF entry in MAIN.SFX. */
 #include "tr3_sound_model.h"
 typedef struct {SDL_AudioSpec format;Uint8 *pcm;Uint32 bytes;float *stereo;unsigned frames;} HomeSample;
-static unsigned foot_seed;
 typedef struct {HomeSample samples[16];unsigned count;int loaded;} HomeEffect;
 typedef struct {SDL_AudioStream *stream;HomeSample *sample;unsigned cursor;
     int active,finished,detail,sound,loop,volume,gain_volume,pending,pitch,pan;float left,right;
@@ -91,14 +90,18 @@ static void home_sound_listener(int listener[3],int *angle){
     listener[1]=home.eye[1];listener[2]=home.eye[2]+((perspective*tr3_visual_sin(*angle+16384))>>14);
 }
 static void play_home_effect_flags(unsigned sound,int room,int x,int y,int z,unsigned caller_flags){
-    if(!play_audio || (unsigned)room>=level->room_count)return;
+    if(!play_audio || (room!=-1 && (unsigned)room>=level->room_count))return;
     unsigned condition=sound&0xc000,id=sound&0x3fff;
-    if(id>=370 || (condition && condition!=((level->rooms[room].flags&1)?0x8000u:0x4000u)))return;
+    if(id>=370 || (condition && (room<0 || condition!=((level->rooms[room].flags&1)?0x8000u:0x4000u))))return;
     int detail=tr3_i16(level->sound_map+2*id);if((unsigned)detail>=level->sound_details.count)return;
     int position[]={x,y,z},listener[3],angle;home_sound_listener(listener,&angle);
     const uint8_t *d=level->sound_details.data+8*detail;Tr3SoundRequest request;
     int underwater=(unsigned)home.camera_room<level->room_count && (level->rooms[home.camera_room].flags&1);
-    if(!tr3_sound_request(d,position,listener,angle,underwater,caller_flags,&foot_seed,&request))return;
+    /* The title can play menu effects before Lara's Home exists. The world
+       RNG accessor requires a loaded Home level; use the local seed until
+       then, without creating or accessing gameplay state from the menu. */
+    uint32_t *random=home.level?tr3_home_sound_random(&home):&home.sound_random;
+    if(!tr3_sound_request(d,room<0?NULL:position,listener,angle,underwater,caller_flags,random,&request))return;
     if(!load_home_effect(id))return;
     for(unsigned i=0;i<32;i++){
         HomeVoice *v=home_voices+i;if(!home_voice_alive(v) || v->detail!=detail)continue;
@@ -128,6 +131,10 @@ static void play_home_effect_flags(unsigned sound,int room,int x,int y,int z,uns
     SDL_UnlockAudioStream(v->stream);SDL_ResumeAudioStreamDevice(v->stream);
 }
 static void play_home_effect(unsigned sound,int room,int x,int y,int z){play_home_effect_flags(sound,room,x,y,z,0);}
+static void home_sound_event(void *user,const Tr3HomeSound *e,uint32_t *random){
+    (void)user;(void)random;
+    play_home_effect_flags((unsigned)e->sound,e->room,e->x,e->y,e->z,e->flags);
+}
 static void home_sound_finish_scene(void){
     for(unsigned i=0;i<32;i++){
         HomeVoice *v=home_voices+i;if(!home_voice_alive(v) || !v->loop)continue;
@@ -136,7 +143,7 @@ static void home_sound_finish_scene(void){
     }
 }
 static int load_movement_effects(void){
-    unsigned char needed[370]={0};int loaded=0;foot_seed=0xd371f947u;
+    unsigned char needed[370]={0};int loaded=0;
     for(unsigned id=0;id<309 && id<level->animations.count;id++){
         const uint8_t *a=level->animations.data+32*id;unsigned pos=tr3_u16(a+30);
         for(unsigned n=0;n<tr3_u16(a+28) && pos<level->commands.count;n++){
@@ -152,14 +159,7 @@ static int load_movement_effects(void){
     return loaded;
 }
 static void home_audio_step(void){
-    const Tr3HomeSound *events;int event_count=tr3_home_world_sounds(&home,&events);
-    for(int i=0;i<event_count;i++){const Tr3HomeSound *e=events+i;play_home_effect_flags((unsigned)e->sound,e->room,e->x,e->y,e->z,e->flags);}
     if(home.switch_track && play_audio)play_wad(home.switch_track);
-    for(int i=0;i<home.sound_count;i++)play_home_effect_flags((unsigned)home.sounds[i],home.room,home.x,home.y,home.z,home.sound_flags[i]);
-    for(unsigned i=0;i<level->items.count;i++){
-        const Tr3HomeItem *p=tr3_home_item(&home,i);
-        if(p && p->active && p->visual_active && (p->object==330 || p->object==331))play_home_effect(150,p->room,p->x,p->y,p->z);
-    }
     const Tr3Room *room=level->rooms+home.room;
     int x=(home.x-room->x)>>10,z=(home.z-room->z)>>10;
     if(!home_cue_seen && (unsigned)x<room->nx && (unsigned)z<room->nz){

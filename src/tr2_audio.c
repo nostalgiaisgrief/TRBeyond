@@ -6,8 +6,12 @@
 #include <string.h>
 #include <math.h>
 #include "tr2_audio.h"
+#include "tr2_audio_pitch.h"
+#include "tr2_audio_distance.h"
 #include "sound_win.h"
 static char asset_root[MAX_PATH];
+static char music_root[MAX_PATH];
+void tr2_audio_music_root(const char *root){snprintf(music_root,sizeof music_root,"%s",root);}
 void tr2_audio_pause(int paused);
 
 enum {VOICE_COUNT=24,BLOCKS=4,FRAMES=1024};
@@ -25,6 +29,9 @@ static HWAVEOUT device;
 static WAVEHDR headers[BLOCKS];static int16_t output[BLOCKS][FRAMES*2];
 static uint8_t *sfx,*music;static Sample *samples;static uint32_t sample_count;
 static Voice voices[VOICE_COUNT];static int age,last_track=-1;static unsigned random_state=0x1234;
+void tr2_audio_stop_effect(int sound){
+    for(int i=0;i<VOICE_COUNT-1;i++)if(voices[i].id==sound)memset(voices+i,0,sizeof voices[i]);
+}
 static unsigned random15(void){random_state=random_state*1103515245+12345;return (random_state>>10)&32767;}
 static uint8_t *read_file(const char *path,size_t *size){FILE *f=fopen(path,"rb");if(!f)return NULL;fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);if(n<=0){fclose(f);return NULL;}uint8_t *p=malloc((size_t)n);if(!p){fclose(f);return NULL;}*size=fread(p,1,(size_t)n,f);fclose(f);if(*size!=(size_t)n){free(p);return NULL;}return p;}
 static Sample wave(const uint8_t *p,size_t size){
@@ -54,15 +61,17 @@ static void play_sample(const Tr2Level *l,int id,const Tr2Actor *source,const Tr
     if(!device || id<0 || id>=370)return;int detail=tr2_i16(l->sound_map+id*2);if(detail<0 || (uint32_t)detail>=l->sound_details.count)return;
     const uint8_t *d=l->sound_details.data+detail*8;int flags=tr2_u16(d+6),volume=tr2_u16(d+2),chance=tr2_u16(d+4),mode=flags&3;
     if(chance && (int)random15()>chance)return;
-    double dx=source->x-listener->x,dy=source->y-listener->y,dz=source->z-listener->z,distance=sqrt(dx*dx+dy*dy+dz*dz);if(distance>8192)return;
-    volume=(int)(volume*(1-distance/8192));if(flags&0x4000)volume-=(int)(random15()&8191);if(volume<=0)return;
+    double dx=(double)source->x-listener->x,dy=(double)source->y-listener->y,dz=(double)source->z-listener->z;
+    int distance=tr2_audio_distance(dx,dy,dz);if(distance<0)return;
+    volume=tr2_audio_distance_volume(volume,distance,(flags&0x4000)?random15():0);if(volume<=0)return;
     unsigned count=(flags>>2)&15,index=tr2_u16(d);if(count>1)index+=(random15()*count)>>15;if(index>=sample_count || !samples[index].data)return;
     int slot=-1;for(int i=0;i<VOICE_COUNT-1;i++)if(voices[i].sample.data && voices[i].id==id){if(mode==1)return;if(mode==2 || mode==3){slot=i;break;}}
     if(slot<0)for(int i=0;i<VOICE_COUNT-1;i++)if(!voices[i].sample.data){slot=i;break;}
     if(slot<0){slot=0;for(int i=1;i<VOICE_COUNT-1;i++)if(voices[i].age<voices[slot].age)slot=i;}
     Voice *v=voices+slot;double pos=mode==3 && v->id==id?v->position:0;memset(v,0,sizeof *v);v->sample=samples[index];v->position=pos;v->step=v->sample.rate/44100.0;
     if(flags&0x2000)pitch+=((int)random15()*6000>>14)-6000;
-    v->step*=pitch/65536.0;
+    if(l->water_tint_authored)v->step=tr2_ps1_sample_step(pitch);
+    else v->step*=pitch/65536.0;
     v->volume=volume;v->id=id;v->age=++age;v->loop=mode==3?2:0;
     if(!(flags&0x1000) && distance>0)v->pan=(int)((dx*tr2_cos(listener->yaw)-dz*tr2_sin(listener->yaw))/16384/distance*12000);
 }
@@ -72,7 +81,7 @@ static int secret_track;
 void tr2_audio_set_secret_track(int track){secret_track=track;}
 static void play_music(int track,int loop,int restart){
     if(track>1 && (restart || track!=last_track)){
-        char path[MAX_PATH];snprintf(path,sizeof path,"%s/AUDIO/track%02d.wav",asset_root,tr2_cd_track(track));size_t size;uint8_t *p=read_file(path,&size);
+        char path[MAX_PATH];snprintf(path,sizeof path,"%s/AUDIO/track%02d.wav",music_root[0]?music_root:asset_root,tr2_cd_track(track));size_t size;uint8_t *p=read_file(path,&size);
         if(p){TombSoundSample sample={0};if(tomb_sound_sample(&sample,p,size)){
             if(!music_output){memset(&music_bank,0,sizeof music_bank);tomb_sound_init(&music_mixer,&music_bank);music_output=tomb_sound_output_open_gain(&music_mixer,0);}
             if(music_output){

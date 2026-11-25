@@ -44,12 +44,9 @@ int tr2_contact_body(const Tr2Level *l,const Tr2Actor *a,Tr2Contact *c,int heigh
         Tr2Sector ref;Tr2Height h;int x=a->x+dx[i],z=a->z+dz[i];
         if(!tr2_query(l,x,query_y,z,room,&h,&ref))return 0;room=ref.room;
         int *s=c->sample[i];s[0]=h.floor==TR2_NO_HEIGHT?TR2_NO_HEIGHT:h.floor-a->y;s[1]=h.ceiling==TR2_NO_HEIGHT?TR2_NO_HEIGHT:h.ceiling-top;s[2]=h.type;
-        if(!i){c->trigger=h.trigger;c->tilt_x=(int8_t)h.tilt_x;c->tilt_z=(int8_t)h.tilt_z;
-            /* GetTiltType suppresses tilt while sufficiently above the surface. */
-            int tx=h.tilt_x,tz=h.tilt_z,base=h.floor;
-            base-=tz<0?-tr2_asr(tz*(z&1023),2):tr2_asr(tz*(1023-(z&1023)),2);
-            base-=tx<0?-tr2_asr(tx*(x&1023),2):tr2_asr(tx*(1023-(x&1023)),2);
-            if(body_y+512<base){c->tilt_x=0;c->tilt_z=0;}
+        if(!i){c->trigger=h.trigger;
+            int tilt=tr2_floor_tilt(l,ref,x,body_y,z);
+            c->tilt_x=(int8_t)tilt;c->tilt_z=(int8_t)(tilt>>8);
         }else if((c->flags&1) && s[2]==2 && s[0]<0)s[0]=-32767;
         else if(((c->flags&2) && s[2]==2 && s[0]>0) || ((c->flags&4) && s[0]>0 && h.trigger && (tr2_u16(l->floors.data+h.trigger*2)&255)==5))s[0]=512;
     }

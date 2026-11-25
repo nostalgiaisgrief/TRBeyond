@@ -5,13 +5,33 @@ import argparse,struct
 from fractions import Fraction
 from pathlib import Path
 
+def ps1_frame_rate(source):
+    """Read MDEC frame cadence from raw XA sectors (150 sectors/second).
+
+    FFmpeg reports 15 fps even for TR2's 30 fps ANCIENT and LOGO streams.
+    Do not infer timing from filenames or change ordinary RPL handling.
+    """
+    frames=[]
+    with source.open('rb') as stream:
+        for sector in range(3000):
+            raw=stream.read(2352)
+            if len(raw)!=2352:break
+            if raw[24:28]==b'\x60\x01\x01\x80' and struct.unpack_from('<H',raw,28)[0]==0:
+                frames.append((sector,struct.unpack_from('<I',raw,32)[0]))
+    if len(frames)<2:return None
+    rate=Fraction(150*(frames[-1][1]-frames[0][1]),frames[-1][0]-frames[0][0])
+    for candidate in (15,30):
+        if abs(float(rate)-candidate)<0.1:return Fraction(candidate)
+    raise ValueError('Unsupported PS1 movie sector cadence')
+
 def convert(source,destination,cancel=None):
     import av
     destination.parent.mkdir(parents=True,exist_ok=True)
     temporary=destination.with_suffix('.tmp')
     try:
         with av.open(str(source)) as container,temporary.open('wb') as output:
-            video=container.streams.video[0];rate=video.average_rate
+            video=container.streams.video[0];rate=ps1_frame_rate(source) if source.suffix.upper()=='.FMV' else None
+            rate=rate or video.average_rate
             # Escape 130 RPL exposes 0/0 average_rate in FFmpeg. The original
             # ARMovie header carries the explicit frame rate on line nine.
             if not rate:

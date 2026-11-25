@@ -80,6 +80,13 @@ int tr2_find_sector(const Tr2Level *l,int x,int y,int z,int room,Tr2Sector *out)
 static const uint8_t *layer(const Tr2Level *l,Tr2Sector ref,int x,int z,int up){
     for(uint32_t i=0;i<=l->room_count;i++){const uint8_t *s=sector(l,ref);if(!s)return NULL;int n=s[up?6:4];if(n==255)return s;if(!at(l,n,x,z,0,&ref))return NULL;}return NULL;
 }
+/* GetTiltType 413580: use the bottom sector's authored base height,
+   independently of bridge/trapdoor/lift floor callbacks. */
+int tr2_floor_tilt(const Tr2Level *l,Tr2Sector ref,int x,int y,int z){
+    const uint8_t *bottom=layer(l,ref,x,z,0);if(!bottom || y+512<sb(bottom[5])*256)return 0;
+    uint32_t p=tr2_u16(bottom);if(!p || (word(l,p)&255)!=2)return 0;
+    int tilt=word(l,p+1);return tilt<0?0:tilt;
+}
 int tr2_heights(const Tr2Level *l,Tr2Sector ref,int x,int y,int z,int chunky,Tr2Height *h){
     const uint8_t *bottom=layer(l,ref,x,z,0),*top=layer(l,ref,x,z,1);if(!bottom || !top)return 0;
     *h=(Tr2Height){sb(bottom[5])*256,sb(top[7])*256,0,0,0,0};int fx=x&1023,fz=z&1023;

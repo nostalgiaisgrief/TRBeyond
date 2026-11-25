@@ -9,7 +9,7 @@
 /* Versioned native snapshots. Process addresses are never written. Geometry
    is included because doors and movable objects alter collision sectors. */
 typedef struct {uint32_t magic,version,size,checksum,level,objects,rooms,boxes,index;} Header;
-enum { SAVE_VERSION=6 };
+enum { SAVE_VERSION=7 };
 typedef struct {Tr2World world;Tr2Actor actor;Tr2Water water;Tr2Inventory inventory;Tr2Hazards hazards;Tr2Combat combat,start_combat;Tr2Inventory start_inventory;} State;
 static uint32_t hash(const void *data,size_t n){const unsigned char *p=data;uint32_t h=2166136261u;while(n--)h=(h^*p++)*16777619u;return h;}
 static uint32_t identity(const Tr2Level *l){return hash(l->items.data,l->items.count*24)^hash(l->frames.data,l->frames.count*2);}
@@ -46,7 +46,7 @@ int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *
 }
 int tr2_load_save(const char *path,Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Water *water,Tr2CampaignTotals *totals){
     FILE *f=fopen(path,"rb");if(!f)return 0;Header h;size_t n=length(l,w);
-    if(fread(&h,sizeof h,1,f)!=1 || h.magic!=0x32534254 || (h.version<1 || h.version>SAVE_VERSION) || h.size!=n+(h.version>=2?sizeof *totals:0)+(h.version>=5?sizeof l->custom:0) || h.level!=identity(l) || h.objects!=w->count || h.rooms!=l->room_count || h.boxes!=l->boxes.count){fclose(f);return 0;}
+    if(fread(&h,sizeof h,1,f)!=1 || h.magic!=0x32534254 || (h.version<1 || h.version>SAVE_VERSION) || h.size!=n+(h.version>=2?sizeof *totals:0)+(h.version>=7?sizeof l->custom:h.version>=5?offsetof(Tr2Customisation,swim_override):0) || h.level!=identity(l) || h.objects!=w->count || h.rooms!=l->room_count || h.boxes!=l->boxes.count){fclose(f);return 0;}
     unsigned char *data=malloc(h.size),*p=data;if(!data){fclose(f);return 0;}
     int ok=fread(data,h.size,1,f)==1 && fgetc(f)==EOF && hash(data,h.size)==h.checksum;fclose(f);if(!ok){free(data);return 0;}
     State s;transfer(&p,&s,sizeof s,1);
@@ -86,7 +86,8 @@ int tr2_load_save(const char *path,Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Water 
         if((target->flags&0x8000) || (target->status==3 && target->pose.control.health<=0))w->combat->target=-1;
     }
     memset(totals,0,sizeof *totals);if(h.version>=2)memcpy(totals,p,sizeof *totals);
-    if(h.version>=5)memcpy(&l->custom,p+sizeof *totals,sizeof l->custom);
+    l->custom.swim_override=l->custom.swim_jump_held=l->custom.swim_tap_ticks=0;
+    if(h.version>=5)memcpy(&l->custom,p+sizeof *totals,h.version>=7?sizeof l->custom:offsetof(Tr2Customisation,swim_override));
     if(h.version<5 || (h.version==5 && !(l->custom.options&TR2_CONSISTENT_WEAPONS))){
         int gun=w->combat->weapon==8?w->combat->last_weapon:w->combat->weapon;
         l->custom.sidearm=w->inventory->count[135]?1:0;

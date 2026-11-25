@@ -65,16 +65,20 @@ static int tr3_water_wade(Tr3Splash *splashes,Tr3Ripple *ripples,Tr3Hair *rng,co
     return 0;
 }
 
-static int tr3_water_effects_tick(Tr3Splash *splashes,Tr3Ripple *ripples,Tr3Hair *rng,const Tr3Home *previous,const Tr3Home *current,unsigned tick,int *cooldown){
-    tr3_splash_tick(splashes);tr3_ripple_tick(ripples);
-    if(*cooldown>0)--*cooldown;
-    int sounds=tr3_water_wade(splashes,ripples,rng,previous,tick,cooldown);
-    Tr3Home home=*current;int surface=tr3_home_water_height(&home);
-    if(previous->water==0 && home.water==1 && surface!=-32512){
-        int speed=previous->fall*(previous->state==52 || previous->state==53?2:3);if(previous->state!=52 && previous->state!=53)speed/=2;
-        struct {int x,y,z;int16_t data[18];} setup={previous->x,surface,previous->z,{32,8,-128,320,(int16_t)(-40*speed),160,7,48,32,-64,480,(int16_t)(-20*speed),96,8,32,128,544,9}};
-        tr3_splash_create(splashes,(const uint8_t *)&setup);
-        sounds|=2;
+static int tr3_water_entry(Tr3Splash *splashes,const Tr3Home *home){
+    int room=tr3_home_visual_room(home,home->x,home->y,home->z);
+    if(room<0 || !(home->level->rooms[room].flags&1))return 0;
+    Tr3Home at=*home;at.room=room;int surface=tr3_home_water_height(&at),speed=home->fall;
+    struct {int x,y,z;int16_t data[18];} setup={home->x,surface,home->z,{32,8,-128,320,(int16_t)(-40*speed),160,7,48,32,-64,480,(int16_t)(-20*speed),96,8,32,128,544,9}};
+    tr3_splash_create(splashes,(const uint8_t *)&setup);return 1;
+}
+static int tr3_water_event(Tr3Splash *splashes,Tr3Ripple *ripples,const Tr3Home *home,int entry,unsigned tick,int *cooldown,uint32_t *random){
+    Tr3Hair rng={0};rng.random=*random;
+    int sound=entry?tr3_water_entry(splashes,home):tr3_water_wade(splashes,ripples,&rng,home,tick,cooldown);
+    *random=rng.random;
+    if(sound && home->sound_sink){
+        Tr3HomeSound event={33,home->room,home->x,tr3_home_water_height(home),home->z,0};
+        home->sound_sink(home->sound_user,&event,random);
     }
-    return sounds;
+    return sound;
 }

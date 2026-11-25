@@ -42,17 +42,18 @@ void tr2_start_shower(const Tr2Level *l,Tr2World *w,Tr2Object *counter,Tr2Actor 
 static void final_attacker(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara){
     /* FinalLevelInitialise/Counter (4343e0/4344b0). Candidates are placed
        shotgun enemies. The PC routine defaults to the first candidate. */
-    int quota=0,first=-1;
+    int quota=0,first=-1,completed=w->inventory->kills;
     for(unsigned i=0;i<w->count;i++){
         int id=w->objects[i].id;
         if(id==15 || id==16 || id==32)quota++;
+        if((id==15 || id==16 || id==32 || id==20) && w->objects[i].no_enemies_removed==1)completed++;
         if(id==20 && first<0)first=i;
     }
-    if(!o->effect_counter && w->inventory->kills==quota && first>=0){
+    if(!o->effect_counter && completed==quota && first>=0){
         Tr2Object *boss=w->objects+first;
         boss->mesh_mask=0xffff1fff;boss->active=boss->status=1;
         tr2_enemy_enable(l,w,first);o->effect_counter=1;
-    }else if(w->inventory->kills>quota && o->effect_counter<150 && ++o->effect_counter==150){
+    }else if(completed>quota && o->effect_counter<150 && ++o->effect_counter==150){
         tr2_start_shower(l,w,o,lara);
     }
 }
@@ -75,8 +76,8 @@ void tr2_final_object(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara)
                 sound(p,204);
             }
         }
-        if(tr2_object_overlap(l,p,lara,100) && tr2_touch(l,p,87,lara,0)){
-            damage(lara,20);Tr2Position hit={lara->x,p->y+768,lara->z,lara->room,0};
+        if(!tr2_invincible(l,lara) && tr2_object_overlap(l,p,lara,100) && tr2_touch(l,p,87,lara,0)){
+            damage(l,lara,20);Tr2Position hit={lara->x,p->y+768,lara->z,lara->room,0};
             for(int i=0;i<3;i++)tr2_blood(w,&hit,1,p->yaw);sound(p,205);
         }
         return;

@@ -2929,10 +2929,11 @@ static int tr1_main(int argc,char **argv) {
 #include "tr3_home.h"
 static int tr3_available(void){return tr3_title_available(install_root);}
 static int tr3_main(int argc,char **argv){
+    int title_home_test=argc>=2 && !strcmp(argv[1],"--tr3-title-home-test");
     int home_test=argc>=2 && !strcmp(argv[1],"--tr3-home-test");
-    int hidden=home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
+    int hidden=title_home_test || home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
     xr_close();
-    if(!tr3_title_begin(!hidden)){
+    if(!tr3_title_begin(!hidden || title_home_test)){
         if(hidden)return 1;
         MessageBoxA(launcher_window.window,"Could not load the Tomb Raider III PC title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
         return 1;
@@ -2941,6 +2942,7 @@ static int tr3_main(int argc,char **argv){
         for(int i=0;i<32;i++)tr3_title_tick(0);
         tr3_title_draw(width,height);
         int ok=!IsWindowVisible(launcher_window.window) && glGetError()==GL_NO_ERROR;
+        if(title_home_test)ok=tr3_title_home_test(width,height) && ok;
         if(home_test)ok=(argc==6?tr3_home_visual_test(atoi(argv[5]),width,height):tr3_home_route_test(width,height)) && ok;
         if((argc==4 || argc==6) && ok)ok=capture(argv[3]);
         tr3_title_end();return ok?0:1;
@@ -2976,13 +2978,23 @@ static int tr3_main(int argc,char **argv){
         }
         if(tr3_draw_pending)held|=32;
         if(tr3_flare_pending)held|=TR3_FLARE;
-        while(accumulator>=1./60){tr3_title_tick(pending);tr3_home_input(held);held&=~(32u|TR3_FLARE);tr3_draw_pending=tr3_flare_pending=0;pending=0;accumulator-=1./60;}
+        int frame_ticks=0;
+        while(accumulator>=1./60){
+            tr3_title_tick(pending);
+            if(tr3_title_clock_reset()){
+                /* Synchronous disk/audio/GL preparation is not gameplay time. */
+                QueryPerformanceCounter(&start);accumulator=0;pending=0;
+                tr3_draw_pending=tr3_flare_pending=0;frame_ticks=0;break;
+            }
+            tr3_home_input(held);held&=~(32u|TR3_FLARE);tr3_draw_pending=tr3_flare_pending=0;pending=0;accumulator-=1./60;frame_ticks++;
+        }
         if(tr3_home_failed()){
             MessageBoxA(launcher_window.window,"Could not load the Tomb Raider III Home or title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
             pad_close();tr3_title_end();return 1;
         }
         RECT client;GetClientRect(launcher_window.window,&client);tr3_title_draw(client.right,client.bottom);
         SwapBuffers(launcher_window.dc);
+        tr3_title_presented(frame_ticks);
         MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     }
     pad_close();tr3_title_end();return 0;
@@ -2996,7 +3008,7 @@ static const TombLauncherGame launcher_games[]={
  {"TR5","Tomb Raider Chronicles",NULL,NULL,NULL,NULL}
 };
 int main(int argc,char **argv){
- if(argc>=2 && (!strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test"))){
+ if(argc>=2 && (!strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test") || !strcmp(argv[1],"--tr3-title-home-test"))){
   if(argc!=2 && !(argc==4 && !strcmp(argv[2],"--capture")) && !(argc==6 && !strcmp(argv[2],"--capture") && !strcmp(argv[4],"--scene")))return 1;
   source_root_init();tr2_menu_root(install_root);
   int selected=launcher_run(launcher_games,5,0,NULL,1);

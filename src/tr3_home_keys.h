@@ -6,7 +6,7 @@ static void world_key_denial(Tr3Home *h){
     HomeWorld *w=h->level->home_world;
     if(w->inventory_denial[0]==h->x && w->inventory_denial[1]==h->y && w->inventory_denial[2]==h->z)return;
     w->inventory_denial[0]=h->x;w->inventory_denial[1]=h->y;w->inventory_denial[2]=h->z;
-    if(h->sound_count<16)h->sounds[h->sound_count++]=2;
+    home_sound_emit(h,2,0);
 }
 static void world_keyholes(Tr3Home *h,unsigned keys){
     HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;

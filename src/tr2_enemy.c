@@ -38,7 +38,7 @@ static void enemy_shoot(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lar
         int npc=w->lara && lara!=w->lara && (o->id==48 || o->id==49 || o->id==50);
         /* ShootAtLara divides damage to other creatures by ten (4362ce). */
         if(npc && hit){lara->control.health-=(o->id==48?8:50)/10;lara->control.flags|=16;}
-        else if(hit){int point[3]={0,0,0};int joint=enemy_random(&w->random_state)*25/32767;
+        else if(hit && !tr2_invincible(l,lara)){int point[3]={0,0,0};int joint=enemy_random(&w->random_state)*25/32767;
             if(tr2_joint(l,lara,0,joint,point)){Tr2Position p={point[0],point[1],point[2],lara->room,0};tr2_blood(w,&p,lara->speed,lara->yaw);}
             lara->control.health=tr2_word(lara->control.health-(o->id==48?8:o->id==30?150:o->id==31?30:o->id==51 && w->vehicle>=0?10:50));lara->control.flags|=16;
             if(lara->event_count<16){int n=lara->event_count++;lara->event_kind[n]=5;lara->event_value[n]=50;}
@@ -453,7 +453,61 @@ void tr2_enemy_finish(Tr2World *w,int index){
     tr2_enemy_disable(w,index);
     tr2_carried_drop(w,index);
 }
+/* No Enemies is an opt-in TR2B exception. Dormant encounters remain triggerable;
+   only activation consumes them and releases their carried items. The saved
+   per-item union is otherwise used only by lifts, so the save layout is stable. */
+int tr2_no_enemies_hidden(const Tr2Level *l,int id){
+    return (l->custom.options&TR2_NO_ENEMIES) && id!=22 && id!=260 &&
+        (tr2_object_intelligent(id) || id==26 || id==27 || id==52);
+}
+int tr2_no_enemies_activate(const Tr2Level *l,Tr2World *w,int index){
+    if((uint32_t)index>=w->count || !(l->custom.options&TR2_NO_ENEMIES))return 0;
+    Tr2Object *o=w->objects+index;
+    if(o->id==22){
+        /* Keep the dragon and its dagger interaction, but begin the original
+           collapse on the first control tick after the transformation. */
+        if(o->pose.control.health>0 || o->effect_counter>=330){
+            o->pose.control.health=0;o->effect_counter=0;
+        }
+        return 0;
+    }
+    if(!tr2_no_enemies_hidden(l,o->id))return 0;
+    if(o->flags&0x8000)return 1;
+    int alive=o->pose.control.health>0;
+    o->no_enemies_removed=alive?1:0;
+    if(o->id==52 && (uint32_t)o->linked[0]<w->count){
+        int child=o->linked[0];Tr2Object *sled=w->objects+child;
+        tr2_enemy_disable(w,child);sled->id=13;sled->active=0;sled->status=2;
+        sled->snow=(Tr2Snowmobile){0};sled->snow.momentum=sled->pose.yaw;sled->snow.drive.armed=1;
+    }
+    tr2_enemy_finish(w,index);
+    /* Removed airborne carriers must not leave inaccessible floating pickups. */
+    for(int n=o->carried,guard=0;(uint32_t)n<w->count && guard++<(int)w->count;n=w->objects[n].carried){
+        Tr2Object *p=w->objects+n;if(p->status==2 || p->status==3 || p->listed_room<0)continue;
+        Tr2Height h;Tr2Sector sector;
+        if(tr2_query(l,p->pose.x,p->pose.y,p->pose.z,p->pose.room,&h,&sector) && h.floor!=TR2_NO_HEIGHT){
+            p->pose.y=h.floor;
+            if(tr2_find_sector(l,p->pose.x,p->pose.y-1,p->pose.z,sector.room,&sector)){
+                p->pose.room=(int16_t)sector.room;tr2_world_room(w,n,sector.room);
+            }
+        }
+    }
+    tr2_world_kill(w,index);
+    if(o->id==46)w->finished=1; /* Also when enabled during the Guardian's death. */
+    return 1;
+}
+void tr2_no_enemies_apply(const Tr2Level *l,Tr2World *w){
+    if(!(l->custom.options&TR2_NO_ENEMIES))return;
+    for(uint32_t i=0;i<w->count;i++){
+        Tr2Object *o=w->objects+i;
+        /* Rider owns the spawned armed sled; converting it is done together. */
+        if(o->id==51)continue;
+        if(o->active || (tr2_no_enemies_hidden(l,o->id) && o->pose.control.health<=0))
+            tr2_no_enemies_activate(l,w,(int)i);
+    }
+}
 int tr2_enemy_enable(const Tr2Level *l,Tr2World *w,int index){
+    if(tr2_no_enemies_activate(l,w,index))return 0;
     if((uint32_t)index>=w->count)return 0;Tr2Object *o=w->objects+index;Tr2Creature *c=w->creatures+index;Tr2Lot *lot=&c->lot;
     /* Recover aquatic creatures saved with a stale room by older TR2B
        movement code. Keep their position; only repair an invalid box when
@@ -600,6 +654,7 @@ static int shark_decide(Tr2Control *a,Tr2EnemyDecision *c,int same_zone,uint32_t
 }
 /* CreatureKill 0x410230 with the shark's animation and extra state. */
 static void creature_kill(const Tr2Level *l,Tr2World *w,Tr2Actor *shark,Tr2Actor *lara,int id,int offset,int state,int extra_state){
+    if(tr2_invincible(l,lara))return;
     const uint8_t *model=tr2_model(l,id),*extra=tr2_model(l,12);
     if(!model || !extra)return;
     tr2_set_animation(l,shark,tr2_u16(model+16)+offset,0);shark->control.current=state;
@@ -627,7 +682,7 @@ static void fish_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
     Tr2EnemyDecision decision={c->mood,info.distance,info.ahead,0,touch,c->required,c->attack,c->maximum_turn};
     int attack_state=shark?3:4;int head=info.ahead && (a->control.current==attack_state || a->control.current==attack_state+1)?info.angle:0;
     int damage=shark?shark_decide(&a->control,&decision,info.zone==info.enemy_zone,&w->random_state):tr2_barracuda_decide(o,&decision);
-    if(damage){
+    if(damage && !tr2_invincible(l,lara)){
         int alive=lara->control.health>0;
         lara->control.health=tr2_word(lara->control.health-damage);lara->control.flags|=16;
         int point[3]={shark?17:2,shark?-22:-60,shark?344:121};
@@ -670,7 +725,7 @@ void tr2_eel_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara,uint32_
             if(extension<distance-(large?2560:512))extension+=102;
             if(!large && angle<eel->yaw-91)eel->yaw=tr2_word(eel->yaw-91);
             else if(!large && angle>eel->yaw+91)eel->yaw=tr2_word(eel->yaw+91);
-            if(!*required && (touch&0x180)){
+            if(!*required && (touch&0x180) && !tr2_invincible(l,lara)){
                 lara->control.health=tr2_word(lara->control.health-(large?500:50));lara->control.flags|=16;
                 int point[3]={7,157,333};
                 if(tr2_joint(l,eel,o->id,7,point)){
@@ -712,7 +767,8 @@ static void bite_blood(const Tr2Level *l,Tr2World *w,Tr2Object *o,int joint,int 
         Tr2Position pos={p[0],p[1],p[2],o->pose.room,0};tr2_blood(w,&pos,o->pose.speed,o->pose.yaw);
     }
 }
-static void tibet_damage(Tr2Actor *target,int amount){
+static void tibet_damage(Tr2World *w,Tr2Actor *target,int amount){
+    if(target==w->lara && tr2_invincible(w->level,target))return;
     target->control.health=tr2_word(target->control.health-amount);target->control.flags|=16;
 }
 /* MonkControl (41dfe0). Low twelve attack bits count damage from Lara. */
@@ -748,7 +804,7 @@ static void monk_control(Tr2World *w,Tr2Object *o,Tr2Creature *c,const Tr2EnemyI
         if(!target || (c->attack&0xf000))break;
         if(target==lara ? (touch&0x4000)!=0 :
            abs(target->x-o->pose.x)<512 && abs(target->y-o->pose.y)<512 && abs(target->z-o->pose.z)<512){
-            tibet_damage(target,target==lara?150:5);c->attack|=4096;
+            if(target!=lara || !tr2_invincible(w->level,lara))tibet_damage(w,target,target==lara?150:5);c->attack|=4096;
             if(o->pose.event_count<16){int e=o->pose.event_count++;o->pose.event_kind[e]=5;o->pose.event_value[e]=245;}
         }
         break;
@@ -793,10 +849,10 @@ static void yeti_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creature 
         break;
     case 4:case 5:case 6:
         if(a->current==5)c->maximum_turn=728;
-        if(!c->attack && (touch&(a->current==4?0x700:0x3f00))){
+        if(!c->attack && !tr2_invincible(l,lara) && (touch&(a->current==4?0x700:0x3f00))){
             if(touch&0x700)bite_blood(l,w,o,10,12,101,19);
             if(a->current!=4 && (touch&0x3800))bite_blood(l,w,o,13,12,101,19);
-            tibet_damage(lara,50*a->current-100);c->attack=1;
+            tibet_damage(w,lara,50*a->current-100);c->attack=1;
         }
         break;
     }
@@ -812,8 +868,8 @@ static void guardian_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creat
     case 5:c->attack=0;a->goal=reach?6:2;break;
     case 10:c->attack=0;a->goal=close?11:1;break;
     case 4:case 6:case 7:case 11:
-        if(!(c->attack&1) && (touch&0x600000)){bite_blood(l,w,o,22,0,224,0);tibet_damage(lara,200);c->attack|=1;}
-        if(!(c->attack&2) && (touch&0xc0000)){bite_blood(l,w,o,19,0,224,0);tibet_damage(lara,200);c->attack|=2;}
+        if(!(c->attack&1) && !tr2_invincible(l,lara) && (touch&0x600000)){bite_blood(l,w,o,22,0,224,0);tibet_damage(w,lara,200);c->attack|=1;}
+        if(!(c->attack&2) && !tr2_invincible(l,lara) && (touch&0xc0000)){bite_blood(l,w,o,19,0,224,0);tibet_damage(w,lara,200);c->attack|=2;}
         break;
     }
 }
@@ -1001,6 +1057,7 @@ static void rider_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
 #include "tr2_xian_enemies.h"
 
 void tr2_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
+    if((uint32_t)index<w->count && w->objects[index].active && tr2_no_enemies_activate(l,w,index))return;
     if((uint32_t)index>=w->count)return;Tr2Object *o=w->objects+index;Tr2Actor *a=&o->pose;
     if(o->id==51)return;
     if(o->id==52){if(o->active)rider_tick(l,w,index,lara);return;}
@@ -1062,14 +1119,14 @@ void tr2_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
             head=(state==3 || state==4 || state==6 || state==7 || state==8 || state==9) && info.ahead?info.angle:0;
             tilt_target=state==10?turn/2:0;damage=tr2_stick_decide(o,&decision,info.bite);
         }else if(o->id==214){
-            if(touch)lara->control.health=tr2_word(lara->control.health-(a->control.current==3?10:1));
-            if(tr2_trex_decide(o,&decision,info.bite,info.enemy_facing)){
+            if(touch && !tr2_invincible(l,lara))lara->control.health=tr2_word(lara->control.health-(a->control.current==3?10:1));
+            if(tr2_trex_decide(o,&decision,info.bite && !tr2_invincible(l,lara),info.enemy_facing) && !tr2_invincible(l,lara)){
                 const uint8_t *m=tr2_model(l,214),*kill=tr2_model(l,12);
                 if(m && kill){tr2_set_animation(l,a,tr2_u16(m+16)+11,0);a->control.current=8;tr2_set_animation(l,lara,tr2_u16(kill+16),0);lara->control.current=0;lara->control.goal=6;lara->x=a->x;lara->y=a->y;lara->z=a->z;lara->room=a->room;lara->yaw=a->yaw;lara->pitch=a->pitch;lara->control.roll=a->control.roll;lara->speed=lara->fall_speed=0;lara->control.flags=(uint16_t)((lara->control.flags&~8u)|16);tr2_animate(l,lara);lara->control.current=lara->control.goal=6;lara->control.health=tr2_word(lara->control.health-10000);lara->gun_status=1;lara->extra_animation=1;w->combat->weapon=w->combat->requested=0;w->combat->meshes=0;}return;
             }
         }else damage=o->id==21?tr2_rat_decide(o,&decision):o->id==15?tr2_dog_decide(o,&decision):o->id==36?tr2_spider_decide(o,&decision):o->id==39?tr2_tiger_decide(o,&decision,lara->speed):tr2_crow_decide(o,&decision,floor);
         c->required=decision.required;c->attack=decision.attack;c->maximum_turn=decision.maximum_turn;
-        if(damage){if((o->id==32 || o->id==33) && a->event_count<16){int n=a->event_count++;a->event_kind[n]=5;a->event_value[n]=state==9?72:71;}lara->control.health=tr2_word(lara->control.health-damage);lara->control.flags|=16;
+        if(damage && !tr2_invincible(l,lara)){if((o->id==32 || o->id==33) && a->event_count<16){int n=a->event_count++;a->event_kind[n]=5;a->event_value[n]=state==9?72:71;}lara->control.health=tr2_word(lara->control.health-damage);lara->control.flags|=16;
             int point[3]={(o->id==32 || o->id==33)?247:o->id==39?19:o->id==47?15:o->id==38?2:0,(o->id==32 || o->id==33)?10:o->id==15?30:o->id==39?-13:o->id==47?46:o->id==38?10:0,(o->id==32 || o->id==33)?11:o->id==21?57:o->id==15?141:o->id==39?3:o->id==47?21:o->id==38?60:41};
             if(tr2_joint(l,a,o->id,(o->id==32 || o->id==33)?10:o->id==21?2:o->id==15?20:o->id==39?26:o->id==47?6:o->id==38?14:1,point)){Tr2Position p={point[0],point[1],point[2],a->room,0};tr2_blood(w,&p,a->speed,a->yaw);}}
     }else{

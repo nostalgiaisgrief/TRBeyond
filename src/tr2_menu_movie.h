@@ -138,12 +138,12 @@ static int settings_roundtrip_test(void){
  for(int n=0;n<2;n++){title_force43=n;settings_save();title_force43=-1;settings_load();ok=ok && title_force43==n;}
  WritePrivateProfileStringA("Display","Force43",NULL,config_path);settings_load();ok=ok && title_force43==0;
  WritePrivateProfileStringA("Display","Force43","9",config_path);settings_load();ok=ok && title_force43==0;
- for(int n=0;n<2;n++){title_water_style=n;settings_save();title_water_style=-1;settings_load();ok=ok && title_water_style==n;}
- WritePrivateProfileStringA("Display","WaterStyle",NULL,config_path);settings_load();ok=ok && title_water_style==0;
+ for(int n=0;n<3;n++){title_water_style=n;settings_save();title_water_style=-1;settings_load();ok=ok && title_water_style==n;}
+ WritePrivateProfileStringA("Display","WaterStyle",NULL,config_path);settings_load();ok=ok && title_water_style==2;
  WritePrivateProfileStringA("Display","WaterStyle","9",config_path);settings_load();ok=ok && title_water_style==0;
  for(int n=0;n<DRAW_DISTANCE_COUNT;n++){title_draw_distance=n;settings_save();title_draw_distance=-1;settings_load();ok=ok && title_draw_distance==n;}
- WritePrivateProfileStringA("Display","DrawDistance",NULL,config_path);settings_load();ok=ok && title_draw_distance==0;
- WritePrivateProfileStringA("Display","DrawDistance","9",config_path);settings_load();ok=ok && title_draw_distance==0;
+ WritePrivateProfileStringA("Display","DrawDistance",NULL,config_path);settings_load();ok=ok && title_draw_distance==DRAW_SMOOTH_FOG;
+ WritePrivateProfileStringA("Display","DrawDistance","9",config_path);settings_load();ok=ok && title_draw_distance==DRAW_SMOOTH_FOG;
  DeleteFileA(temporary);memcpy(config_path,saved_path,sizeof config_path);memcpy(control_keys,saved_keys,sizeof saved_keys);title_music=music;title_effects=effects;control_layout=layout;title_framerate=framerate;title_resolution=resolution;tr2_home_resolution(resolution);title_filtering=filtering;filtering_apply();title_force43=force43;tr2_home_force43(force43);title_water_style=water_style;tr2_home_water_style(water_style);title_draw_distance=distance;tr2_home_draw_distance(distance);return ok;
 }
 static int filtering_check(void){
@@ -181,7 +181,10 @@ static void campaign_events(void){
     if(tr2_level_take_autosave())write_autosave();
     if(!pending_transition && tr2_level_finished()){
      if(campaign_screen==CUTSCENE)pending_transition=6;
-     else if(!current_level && tr2_home_campaign_exit()){home_playing=0;menu_reset();title_choice=0;campaign_screen=HOME_RESULTS;tr2_audio_inventory(1);}
+     else if(!current_level && tr2_home_campaign_exit()){
+      home_playing=0;menu_reset();title_choice=0;campaign_screen=HOME_RESULTS;tr2_audio_inventory(1);
+      if(launch_options&TR2_SKIP_STATS){launch_level=1;pending_transition=1;}
+     }
      else pending_transition=5;
     }else if(tr2_home_return_title()){
      if(current_level){home_playing=0;menu_reset();game_ring=OPTION_RING;death_passport=lock_ring=1;scan_slots();tr2_audio_inventory(1);memset(home_keys,0,sizeof home_keys);}
@@ -198,7 +201,7 @@ static int skip_from_inventory_test(void){
  if(title_page!=CHEATS_PAGE || tr2_level_finished())return 0;
  title_key(VK_ESCAPE);test_settle();
  if(title_page || tr2_level_finished())return 0;
- title_key(VK_RETURN);test_settle();title_key(VK_RETURN);
+ title_key(VK_RETURN);test_settle();title_key(VK_RIGHT);title_key(VK_DOWN);title_key(VK_RETURN);
  if(tr2_level_finished())return 0;
  test_settle();
  if(ring_open!=0 || !home_transition())return 0;
@@ -219,6 +222,10 @@ static int weapon_cheats_test(void){
   for(int tick=0;tick<240;tick++)tr2_home_update(1.0/30,0);
   title_key(VK_ESCAPE);test_settle();title_key(VK_DOWN);test_settle();title_key(VK_RIGHT);test_settle();
   title_key(VK_RETURN);test_settle();
+  /* Customisation now opens on the Enhancements heading. */
+  title_key(VK_RIGHT);
+  if(index)title_key(VK_DOWN); /* Skip Level precedes Invincibility and Give. */
+  for(int cheat=0;cheat<CHEAT_COUNT;cheat++)title_key(VK_DOWN); /* Leave toggles off. */
   for(int row=0;row<7;row++){
    title_key(VK_DOWN);title_key(VK_RETURN);title_key(VK_RETURN);
    int id=tr2_weapon_items[row];
@@ -326,14 +333,17 @@ static int menu_self_test(void){
   for(int page=CAMPAIGN;page<STARTING_LEVEL;page++){
    if(page==GAMEPLAY){
     enhancement_row=-1;selected_options=0;
+    title_key(VK_DOWN);title_key(VK_RETURN);if(new_game_page!=STARTING_LEVEL || gameplay_row!=GAMEPLAY_QUALITY_OF_LIFE)return 0;
+    title_key(VK_ESCAPE);if(new_game_page!=GAMEPLAY)return 0;
     title_key(VK_DOWN);title_key(VK_RETURN);if(new_game_page!=ENHANCEMENTS)return 0;
-    title_key(VK_RIGHT);title_key(VK_DOWN);title_key(VK_LEFT);
+    title_key(VK_RIGHT);for(int cheat=0;cheat<=CHEAT_COUNT;cheat++)title_key(VK_DOWN);title_key(VK_LEFT);
     if(!start_cheats || starting_weapons[0]!=2)return 0;
-    title_key(VK_RIGHT);title_key(VK_UP);title_key(VK_LEFT);title_key(VK_DOWN);
+    title_key(VK_RIGHT);for(int cheat=0;cheat<=CHEAT_COUNT;cheat++)title_key(VK_UP);title_key(VK_LEFT);title_key(VK_DOWN);
     title_key(VK_RIGHT);title_key(VK_DOWN);title_key(VK_RETURN);
     if(selected_options!=(TR2_AUTOSAVE|TR2_CONSISTENT_WEAPONS))return 0;
-    title_key(VK_DOWN);title_key(VK_RETURN);if(new_game_page!=STARTING_LEVEL)return 0;
-    title_key(VK_ESCAPE);title_key(VK_ESCAPE);title_key(VK_UP);
+    while(enhancement_row<ENHANCEMENT_COUNT)title_key(VK_DOWN);
+    title_key(VK_RETURN);if(new_game_page!=STARTING_LEVEL)return 0;
+    title_key(VK_ESCAPE);title_key(VK_ESCAPE);title_key(VK_UP);title_key(VK_UP);
    }else title_key(VK_DOWN);
    title_key(VK_RETURN);if((int)new_game_page!=page+1)return 0;
    title_key(VK_ESCAPE);if((int)new_game_page!=page)return 0;title_key(VK_RETURN);
@@ -518,28 +528,96 @@ static int menu_self_test(void){
  int music=title_music;title_key(VK_LEFT);if(title_music!=clamp(music-1,0,10))return 0;title_music=music;
  title_key(VK_ESCAPE);test_settle();title_key(VK_RIGHT);test_settle();if(title_ids[title_selection]!=153)return 0;
  title_key(VK_RETURN);test_settle();if(title_page!=7 || !page_ready())return 0;
+ title_key(VK_DOWN);title_key(VK_DOWN);
  {int cap=title_framerate;title_key(VK_DOWN);title_key(VK_DOWN);for(int n=1;n<=3;n++){title_key(VK_RIGHT);if(title_framerate!=(cap+n)%3)return 0;}
   for(int n=1;n<=3;n++){title_key(VK_LEFT);if(title_framerate!=(cap+6-n)%3)return 0;}
-  title_key(VK_UP);title_key(VK_UP);title_key(VK_RETURN);if(title_page!=7 || title_choice!=0 || title_framerate!=cap)return 0;}
+  title_key(VK_UP);title_key(VK_UP);title_key(VK_RETURN);if(title_page!=7 || title_choice!=2 || title_framerate!=cap)return 0;}
  {int resolution=title_resolution;for(int n=1;n<=4;n++){title_key(VK_RIGHT);if(title_resolution!=(resolution+n)%4)return 0;}for(int n=1;n<=4;n++){title_key(VK_LEFT);if(title_resolution!=(resolution+8-n)%4)return 0;}}
  {int resolution=title_resolution;for(int n=0;n<4;n++){char path[96];title_resolution=n;title_render();snprintf(path,sizeof path,"build/tr2-resolution-title-%d.ppm",n);if(!capture_image(path) || glGetError()!=GL_NO_ERROR)return 0;}title_resolution=resolution;}
- {int style=title_water_style;title_key(VK_UP);if(title_choice!=5)return 0;title_key(VK_RIGHT);if(title_water_style==style)return 0;title_key(VK_LEFT);if(title_water_style!=style)return 0;title_key(VK_DOWN);if(title_choice!=0)return 0;}
- {int distance=title_draw_distance;title_key(VK_UP);title_key(VK_UP);if(title_choice!=4)return 0;for(int n=1;n<=DRAW_DISTANCE_COUNT;n++){title_key(VK_RIGHT);if(title_draw_distance!=(distance+n)%DRAW_DISTANCE_COUNT)return 0;}for(int n=1;n<=DRAW_DISTANCE_COUNT;n++){title_key(VK_LEFT);if(title_draw_distance!=(distance+DRAW_DISTANCE_COUNT-n)%DRAW_DISTANCE_COUNT)return 0;}title_key(VK_DOWN);title_key(VK_DOWN);if(title_choice!=0)return 0;}
- {int filtering=title_filtering;title_key(VK_UP);title_key(VK_UP);title_key(VK_UP);if(title_choice!=3)return 0;
+ {int style=title_water_style;for(int n=0;n<9;n++)title_key(VK_UP);if(title_choice!=7)return 0;title_key(VK_RIGHT);if(title_water_style==style)return 0;title_key(VK_LEFT);if(title_water_style!=style)return 0;for(int n=0;n<9;n++)title_key(VK_DOWN);if(title_choice!=2)return 0;}
+ {int distance=title_draw_distance;for(int n=0;n<10;n++)title_key(VK_UP);if(title_choice!=6)return 0;for(int n=1;n<=DRAW_DISTANCE_COUNT;n++){title_key(VK_RIGHT);if(title_draw_distance!=(distance+n)%DRAW_DISTANCE_COUNT)return 0;}for(int n=1;n<=DRAW_DISTANCE_COUNT;n++){title_key(VK_LEFT);if(title_draw_distance!=(distance+DRAW_DISTANCE_COUNT-n)%DRAW_DISTANCE_COUNT)return 0;}for(int n=0;n<10;n++)title_key(VK_DOWN);if(title_choice!=2)return 0;}
+ {int filtering=title_filtering;title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_DOWN);if(title_choice!=5)return 0;
   title_key(VK_RIGHT);if(title_filtering==filtering)return 0;title_key(VK_LEFT);if(title_filtering!=filtering)return 0;
   for(int n=0;n<2;n++){title_filtering=n;filtering_apply();title_render();char path[96];snprintf(path,sizeof path,"build/tr2-filter-title-%d.ppm",n);if(!capture_image(path) || !filtering_check())return 0;}
-  title_filtering=filtering;filtering_apply();title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_DOWN);if(title_choice!=0)return 0;}
- {int force43=title_force43;title_key(VK_DOWN);if(title_choice!=1)return 0;title_key(VK_RIGHT);if(title_force43==force43)return 0;title_key(VK_LEFT);if(title_force43!=force43)return 0;title_key(VK_UP);}
+  title_filtering=filtering;filtering_apply();title_key(VK_UP);title_key(VK_UP);title_key(VK_UP);if(title_choice!=2)return 0;}
+ {int force43=title_force43;title_key(VK_DOWN);if(title_choice!=3)return 0;title_key(VK_RIGHT);if(title_force43==force43)return 0;title_key(VK_LEFT);if(title_force43!=force43)return 0;title_key(VK_UP);}
  title_render();if(!capture_image("build/tr2-details-title.ppm"))return 0;
  title_key(VK_ESCAPE);test_settle();if(title_page)return 0;
  title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();if(title_page!=4)return 0;
  title_key(VK_ESCAPE);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();if(running)return 0;
  menu_reset();test_settle();return 1;
 }
+static int presets_test(void){
+ char saved[MAX_PATH];memcpy(saved,config_path,sizeof saved);
+ GetFullPathNameA("build/tr2-presets-test.ini",MAX_PATH,config_path,NULL);DeleteFileA(config_path);
+ int ok=1;
+#define PRESET_CHECK(x) do{if(!(x)){fprintf(stderr,"Preset check failed at %d: %s\n",__LINE__,#x);ok=0;goto done;}}while(0)
+ WritePrivateProfileStringA("Display","TransparencyStyle","0",config_path);
+ settings_load();PRESET_CHECK(title_texture_effects==0);
+ WritePrivateProfileStringA("Display","TextureEffects","1",config_path);
+ settings_load();PRESET_CHECK(title_texture_effects==1);
+ DeleteFileA(config_path);
+ settings_load();PRESET_CHECK(visual_preset==0 && visual_preset_matches(0) && source_preset==0 && source_preset_matches(0));
+ menu_reset();test_settle();title_selection=2;title_angle=2*2*PI/TITLE_ITEMS;title_key(VK_RETURN);test_settle();PRESET_CHECK(title_page==7 && page_ready());
+ for(int p=1;p<=3;p++){
+  title_key(VK_RIGHT);PRESET_CHECK(source_preset==p%3 && source_preset_matches(p%3) && visual_preset==0);
+ }
+ title_key(VK_DOWN);
+ for(int p=1;p<=3;p++){
+  title_key(VK_RIGHT);PRESET_CHECK(visual_preset==p%3 && visual_preset_matches(p%3) && source_preset==0 && source_preset_matches(0));
+  settings_load();PRESET_CHECK(visual_preset==p%3 && visual_preset_matches(p%3));
+  PRESET_CHECK(filtering_check());
+  PRESET_CHECK(title_inventory_background==(p%3!=1) && title_gun_flare_style==(p%3!=1) && title_texture_effects==(p%3!=1));
+ }
+ title_render();PRESET_CHECK(capture_image("build/tr2-presets-title.ppm"));
+ title_key(VK_DOWN);title_key(VK_RIGHT);PRESET_CHECK(visual_preset==-1 && source_preset==0);
+ title_choice=7;
+ for(int s=1;s<=3;s++){title_key(VK_RIGHT);PRESET_CHECK(title_water_style==(s+2)%3);settings_load();PRESET_CHECK(title_water_style==(s+2)%3 && visual_preset==-1);}
+ title_render();PRESET_CHECK(capture_image("build/tr2-water-hybrid-menu.ppm"));
+ settings_load();PRESET_CHECK(visual_preset==-1);
+ title_choice=8;PRESET_CHECK(title_inventory_background==1);title_key(VK_RIGHT);PRESET_CHECK(title_inventory_background==0);settings_load();PRESET_CHECK(title_inventory_background==0);title_render();PRESET_CHECK(capture_image("build/tr2-inventory-background-menu.ppm"));
+ title_choice=9;PRESET_CHECK(title_gun_flare_style==1);title_key(VK_RIGHT);PRESET_CHECK(title_gun_flare_style==0);settings_load();PRESET_CHECK(title_gun_flare_style==0);title_key(VK_LEFT);PRESET_CHECK(title_gun_flare_style==1);
+ title_choice=10;title_key(VK_RIGHT);PRESET_CHECK(title_texture_effects==0);settings_load();PRESET_CHECK(title_texture_effects==0);title_key(VK_LEFT);PRESET_CHECK(title_texture_effects==1);
+ title_choice=11;if(source_mask[0]==3){title_key(VK_RIGHT);PRESET_CHECK(source_preset==-1 && visual_preset==-1);settings_load();PRESET_CHECK(source_preset==-1);}
+ /* In-game navigation starts on Visual Preset and never exposes sources. */
+ home_session=1;game_ring=OPTION_RING;title_choice=0;int sources[3];memcpy(sources,source_selected,sizeof sources);
+ title_key(VK_RIGHT);PRESET_CHECK(visual_preset==0 && visual_preset_matches(0) && !memcmp(sources,source_selected,sizeof sources));
+ title_key(VK_UP);PRESET_CHECK(title_choice==9);title_key(VK_RIGHT);PRESET_CHECK(title_texture_effects==0);title_key(VK_LEFT);PRESET_CHECK(title_texture_effects==1);title_key(VK_UP);PRESET_CHECK(title_choice==8);title_key(VK_RIGHT);PRESET_CHECK(title_gun_flare_style==0 && visual_preset==-1);settings_load();PRESET_CHECK(title_gun_flare_style==0 && visual_preset==-1);title_key(VK_LEFT);PRESET_CHECK(title_gun_flare_style==1);title_key(VK_UP);PRESET_CHECK(title_choice==7);title_key(VK_LEFT);PRESET_CHECK(title_inventory_background==0 && visual_preset==-1);settings_load();PRESET_CHECK(title_inventory_background==0 && visual_preset==-1);title_key(VK_UP);PRESET_CHECK(title_choice==6);
+ for(int s=1;s<=3;s++){title_key(VK_RIGHT);PRESET_CHECK(title_water_style==(s+2)%3);}
+ title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_DOWN);PRESET_CHECK(title_choice==0);
+ home_session=0;
+ for(int s=0;s<2;s++)for(int category=0;category<3;category++){
+  source_mask[category]=1<<s;
+  source_selected[category]=s;title_choice=11+category;
+  title_key(VK_RIGHT);PRESET_CHECK(source_selected[category]==s);
+  title_key(VK_LEFT);PRESET_CHECK(source_selected[category]==s);
+  PRESET_CHECK(!source_change(category,1-s) && source_selected[category]==s);
+  for(int p=0;p<3;p++)PRESET_CHECK(source_preset_value(p,category)==s);
+ }
+ for(int category=0;category<3;category++){
+  source_mask[category]=0;source_selected[category]=0;title_choice=11+category;
+  title_key(VK_RIGHT);PRESET_CHECK(source_selected[category]==0);
+  PRESET_CHECK(!source_change(category,1) && source_selected[category]==0);
+  for(int p=0;p<3;p++)PRESET_CHECK(source_preset_value(p,category)==0);
+ }
+done:
+ home_session=0;DeleteFileA(config_path);memcpy(config_path,saved,sizeof saved);
+#undef PRESET_CHECK
+ fprintf(stderr,"TR2 presets, defaults, independence, persistence, fallback and menu navigation: %s\n",ok?"PASS":"FAIL");return ok;
+}
 int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
- host=platform;int test=0,home_test=0,direct_home=0,skip=0,page=0;const char *shot=NULL;
- for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--tr2-test"))test=1;else if(!strcmp(argv[i],"--tr2-home-test")){home_test=1;skip=1;}else if(!strcmp(argv[i],"--tr2-home")){direct_home=1;skip=1;}else if(!strcmp(argv[i],"--tr2-no-intro"))skip=1;else if(!strcmp(argv[i],"--capture") && i+1<argc)shot=argv[++i];else if(!strcmp(argv[i],"--tr2-page") && i+1<argc)page=atoi(argv[++i]);}
- if(!title_init() || !flow_read()){title_close();return 1;}settings_load();menu_reset();home_session=home_playing=pending_transition=0;
+ host=platform;int test=0,home_test=0,direct_home=0,skip=0,page=0,source_smoke=0,preset_test=0,water_style_test=0,glow_test=0,background_test=0,watch_test=0;const char *shot=NULL;
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-reflection-test")){watch_test=2;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-blade-turn-test")){watch_test=6;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-inventory-health-test")){watch_test=5;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-static-inventory-test")){watch_test=4;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-mesh-source-test")){watch_test=3;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-watch-test")){watch_test=1;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-background-test")){background_test=1;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-glow-test")){glow_test=1;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-water-style-test")){water_style_test=1;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--tr2-source-test") && i+1<argc)source_test_override=atoi(argv[++i]);else if(!strcmp(argv[i],"--tr2-source-smoke")){source_smoke=1;skip=1;}else if(!strcmp(argv[i],"--tr2-presets-test")){preset_test=1;skip=1;}else if(!strcmp(argv[i],"--tr2-test"))test=1;else if(!strcmp(argv[i],"--tr2-home-test")){home_test=1;skip=1;}else if(!strcmp(argv[i],"--tr2-home")){direct_home=1;skip=1;}else if(!strcmp(argv[i],"--tr2-no-intro"))skip=1;else if(!strcmp(argv[i],"--capture") && i+1<argc)shot=argv[++i];else if(!strcmp(argv[i],"--tr2-page") && i+1<argc)page=atoi(argv[++i]);}
+ sources_load();if(!title_init() || !flow_read()){title_close();return 1;}settings_load();menu_reset();home_session=home_playing=pending_transition=0;
  movie_test=test || home_test;if(test){char path[MAX_PATH];slot_path(path,0);DeleteFileA(path);remembered_slot=0;}campaign_screen=PLAY;current_level=0;scan_slots();launch_level=launch_campaign_home=0;launch_options=0;
  for(int index=0;index<(int)level_count;index++){
   level_available[index]=1;int movie=level_movie[index];const char *files[]={level_files[index],"sine.bin","atan.bin",movie>=0?flow_movies[movie]:NULL};
@@ -547,7 +625,7 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  }
  home_available=level_available[0];
  /* Tests never write to the user's configuration. */
- char saved_config[MAX_PATH];memcpy(saved_config,config_path,sizeof saved_config);if(test || home_test)config_path[0]=0;tr2_home_score_path(config_path);
+ char saved_config[MAX_PATH];memcpy(saved_config,config_path,sizeof saved_config);if(test || home_test || preset_test || source_test_override>=0)config_path[0]=0;tr2_home_score_path(config_path);
  LONG_PTR previous=SetWindowLongPtrA(host->window,GWLP_WNDPROC,(LONG_PTR)title_window);RECT rect;GetClientRect(host->window,&rect);width=rect.right;height=rect.bottom;
  int ok=1;
  /* Off removes only the application cap; desktop presentation stays synced,
@@ -559,11 +637,100 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  if((!skip && !shot) || (shot && page==6))ok=legal_present(test,shot);
  if(ok && !skip && !shot)for(unsigned i=0;i<intro_count && running;i++)if(!movie_play(flow_movies[intro_movies[i]],test)){ok=0;break;}
  if(ok && running){ok=audio_open() && audio_title((int)title_track);}
+ if(ok && preset_test){ok=presets_test();running=0;}
  if(ok && test){ok=menu_self_test();fprintf(stderr,"TR2 menu state, disabled options, passport exit, audio and %u intro movies: %s\n",intro_count,ok?"PASS":"FAIL");}
  if(ok && (home_test || direct_home)){
   test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();
   ok=title_page==5 && page_ready();if(ok){title_key(VK_RETURN);test_settle();ok=pending_transition==1 && home_transition() && home_playing && tr2_home_check(0);}
-  if(ok && home_test){
+  if(ok && watch_test==6){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/MONASTRY.TR2",12,entry_flags[12],entry_item[12],entry_extra[12],0,0,0,weapons);
+   if(ok)ok=tr2_home_blade_turn_test();
+   fprintf(stderr,"TR2 rolling blade: discrete reversal and smooth following tick: %s\n",ok?"PASS":"FAIL");running=0;
+  }else if(ok && watch_test==5){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/WALL.TR2",1,entry_flags[1],entry_item[1],entry_extra[1],0,0,0,weapons);
+   if(ok){
+    tr2_level_give(149);tr2_level_give(150);open_inventory_ring(MAIN_RING);test_settle();
+    Tr2Actor *a=(Tr2Actor *)tr2_level_world()->lara;a->control.health=500;
+    for(int id=171;id<=172 && ok;id++){
+     for(int i=0;i<ring_count();i++)if(ring_id(i)==id)title_selection=i;
+     title_angle=previous_angle=title_selection*2*PI/ring_count();inventory_health_ticks=0;
+     ok=inventory_health_visible();title_render();
+     unsigned char pixel[3];glReadPixels((int)(20.0*height/480),height-1-(int)(10.0*height/480),1,1,GL_RGB,GL_UNSIGNED_BYTE,pixel);
+     ok=ok && pixel[0]>150 && pixel[1]<100 && pixel[2]<100;
+     title_page=9;ok=ok && inventory_health_visible();title_page=0;
+     turning=1;ok=ok && !inventory_health_visible();turning=0;
+     ring_exit=4;ok=ok && !inventory_health_visible();ring_exit=0;
+    }
+    if(ok)ok=capture_image("build/tr2-inventory-health.ppm") && glGetError()==GL_NO_ERROR;
+    title_selection=0;ok=ok && !inventory_health_visible();
+    fprintf(stderr,"TR2 inventory health: both medipacks, visible bar, selection and transition gating: %s\n",ok?"PASS":"FAIL");
+   }running=0;
+  }else if(ok && watch_test==4){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/MONASTRY.TR2",12,entry_flags[12],entry_item[12],entry_extra[12],0,0,0,weapons);
+   if(ok){
+    for(int id=174;id<=206;id++)tr2_level_world()->inventory->count[id]=0;
+    tr2_level_world()->inventory->count[174]=1;open_inventory_ring(KEY_RING);test_settle();
+    ok=ring_count()==1 && ring_id(0)==178;
+    ring_items[178].yaw=0;previous_items[178]=ring_items[178];title_render();
+    char path[100];snprintf(path,sizeof path,"build/tr2-static-inventory-source-%d.ppm",source_selected[0]);
+    int captured=capture_image(path);ok=ok && captured && glGetError()==GL_NO_ERROR;
+    fprintf(stderr,"TR2 static inventory source %d: %s\n",source_selected[0],ok?"PASS":"FAIL");
+   }running=0;
+  }else if(ok && watch_test==3){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/VENICE.TR2",2,entry_flags[2],entry_item[2],entry_extra[2],0,0,0,weapons);
+   if(ok)ok=tr2_home_mesh_source_test();running=0;
+  }else if(ok && watch_test==2){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/VENICE.TR2",2,entry_flags[2],entry_item[2],entry_extra[2],0,0,0,weapons);
+   if(ok){
+    tr2_level_world()->inventory->count[193]=1;open_inventory_ring(KEY_RING);test_settle();
+    unsigned char before[64*64*3],after[sizeof before];
+    for(int style=0;style<2 && ok;style++){
+     title_texture_effects=style;tr2_home_texture_effects(style);ring_items[197].yaw=0;previous_items[197]=ring_items[197];
+     title_render();glPixelStorei(GL_PACK_ALIGNMENT,1);
+     glReadPixels(width/2-32,(int)(height*.38)-32,64,64,GL_RGB,GL_UNSIGNED_BYTE,style?after:before);
+     char path[100];snprintf(path,sizeof path,"build/tr2-reflection-source-%d-style-%d.ppm",source_selected[0],style);
+     ok=capture_image(path) && glGetError()==GL_NO_ERROR;
+     tr2_home_render(width,height);ok=ok && glGetError()==GL_NO_ERROR;
+    }
+    unsigned changed=0;for(unsigned i=0;i<sizeof before;i++)if(abs(before[i]-after[i])>8)changed++;
+    ok=ok && changed>30;
+    fprintf(stderr,"TR2 reflection source %d: %u changed channels, %s\n",source_selected[0],changed,ok?"PASS":"FAIL");
+   }running=0;
+  }else if(ok && watch_test){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/WALL.TR2",1,entry_flags[1],entry_item[1],entry_extra[1],0,0,0,weapons);
+   tr2_level_give(135);open_inventory_ring(MAIN_RING);test_settle();
+   for(int style=0;style<2 && ok;style++){
+    title_texture_effects=style;ring_items[121].yaw=0;previous_items[121]=ring_items[121];
+    title_render();
+    /* The dial centre must remain visible through the transparent cover,
+       including PS1 WALL's attribute-zero cover and both blend settings. */
+    unsigned char pixels[20*20*3];glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(width/2-10,(int)(height*.38)-10,20,20,GL_RGB,GL_UNSIGNED_BYTE,pixels);
+    unsigned bright=0;for(unsigned i=0;i<sizeof pixels;i+=3)if(pixels[i]>48 && abs(pixels[i]-pixels[i+1])<8 && abs(pixels[i]-pixels[i+2])<8)bright++;
+    char path[100];snprintf(path,sizeof path,"build/tr2-watch-%d-style-%d.ppm",source_selected[0],style);
+    ok=bright>100 && capture_image(path) && glGetError()==GL_NO_ERROR;
+    fprintf(stderr,"TR2 source %d stopwatch dial, transparency %d: %u visible pixels, %s\n",source_selected[0],style,bright,ok?"PASS":"FAIL");
+   }
+   running=0;
+  }else if(ok && background_test){
+   int saved=title_inventory_background;
+   for(int frame=0;frame<3 && ok;frame++){
+    char image[96];title_inventory_background=frame!=0;inventory_background_ticks=frame==2?30:0;
+    glViewport(0,0,width,height);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);inventory_background();
+    snprintf(image,sizeof image,"build/tr2-inventory-background-%d.ppm",frame);ok=capture_image(image) && glGetError()==GL_NO_ERROR;
+   }
+   title_inventory_background=saved;fprintf(stderr,"TR2 PC/PS1 inventory background render: %s\n",ok?"PASS":"FAIL");running=0;
+  }else if(ok && glow_test){
+   ok=tr2_home_glow_test();fprintf(stderr,"TR2 PS1 gun/flare glow: %s\n",ok?"PASS":"FAIL");running=0;
+  }else if(ok && water_style_test){
+   ok=tr2_home_water_test();
+   for(int style=0;style<3 && ok;style++){
+    char image[96];tr2_home_water_style(style);tr2_home_render(width,height);
+    snprintf(image,sizeof image,"build/tr2-water-style-%d.ppm",style);
+    ok=capture_image(image) && glGetError()==GL_NO_ERROR;
+   }
+   fprintf(stderr,"TR2 three water styles render: %s\n",ok?"PASS":"FAIL");running=0;
+  }else if(ok && home_test){
    ok=look_state_test() && tr2_home_depth_check(width,height);ok=ok && tr2_home_distance_test();
    if(ok && shot){for(int mode=0;mode<DRAW_DISTANCE_COUNT && ok;mode++){char path[96];tr2_home_draw_distance(mode);tr2_home_render(width,height);snprintf(path,sizeof path,"build/tr2-distance-%d.ppm",mode);ok=capture_image(path);}tr2_home_draw_distance(title_draw_distance);}
    SendMessageA(host->window,WM_KEYDOWN,(WPARAM)control_keys[0],1);
@@ -619,7 +786,7 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
    ok=ok && tr2_home_scores()->times[0]==151 && tr2_home_scores()->finishes[0]==1 && tr2_home_score_test();
    if(ok && shot){title_key(VK_ESCAPE);test_settle();title_key(VK_RETURN);test_settle();title_render();ok=page_ready() && capture_image("build/tr2-stopwatch-times.ppm");title_key(VK_ESCAPE);test_settle();title_key(VK_ESCAPE);test_settle();ok=ok && home_transition();}
    if(ok && shot){tr2_home_render(width,height);ok=capture_image(shot);}
-   ok=ok && tr2_home_water_test();if(ok && shot){for(int style=0;style<2 && ok;style++){char image[96];tr2_home_water_style(style);tr2_home_render(width,height);snprintf(image,sizeof image,"build/tr2-water-style-%d.ppm",style);ok=capture_image(image) && glGetError()==GL_NO_ERROR;}tr2_home_water_style(title_water_style);tr2_home_render(width,height);ok=capture_image("build/tr2-water-entry.ppm");for(int n=1;n<4 && ok;n++){char path[96];tr2_home_resolution(n);tr2_home_render(width,height);snprintf(path,sizeof path,"build/tr2-resolution-water-%d.ppm",n);ok=capture_image(path) && glGetError()==GL_NO_ERROR;}tr2_home_resolution(title_resolution);}
+   ok=ok && tr2_home_water_test();if(ok && shot){for(int style=0;style<3 && ok;style++){char image[96];tr2_home_water_style(style);tr2_home_render(width,height);snprintf(image,sizeof image,"build/tr2-water-style-%d.ppm",style);ok=capture_image(image) && glGetError()==GL_NO_ERROR;}tr2_home_water_style(title_water_style);tr2_home_render(width,height);ok=capture_image("build/tr2-water-entry.ppm");for(int n=1;n<4 && ok;n++){char path[96];tr2_home_resolution(n);tr2_home_render(width,height);snprintf(path,sizeof path,"build/tr2-resolution-water-%d.ppm",n);ok=capture_image(path) && glGetError()==GL_NO_ERROR;}tr2_home_resolution(title_resolution);}
    ok=ok && tr2_home_flare_pickup_test();
    SendMessageA(host->window,WM_KEYDOWN,(WPARAM)control_keys[10],1);ok=ok && (home_input()&0x80000);
    SendMessageA(host->window,WM_KEYUP,(WPARAM)control_keys[10],1);ok=ok && !(home_input()&0x80000);
@@ -665,9 +832,19 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
    fprintf(stderr,"TR2 Home entry, movement, pause/resume, title return and fresh re-entry: %s\n",ok?"PASS":"FAIL");
   }else if(ok && shot){tr2_home_render(width,height);ok=capture_image(shot);}
  }
- if(ok && shot && page!=6 && !home_test && !direct_home){test_settle();if(page){title_selection=page==3?3:page==4?1:page==5?4:page==7?2:0;title_angle=title_selection*2*PI/TITLE_ITEMS;if(page!=7){title_key(VK_RETURN);test_settle();if(page==2){title_key(VK_RIGHT);test_settle();}}}title_render();ok=capture_image(shot);}
+ if(ok && source_smoke && shot && source_test_override>=0){
+  char report_path[96];snprintf(report_path,sizeof report_path,"build/tr2-source-smoke-%d.log",source_test_override);FILE *report=fopen(report_path,"w");
+  for(int index=0;index<(int)level_count && ok;index++){
+   audio_close();ok=loading_begin(index);
+   if(ok){ok=tr2_level_start(asset_root,level_files[index],index,entry_flags[index],entry_item[index],entry_extra[index],0,0,0,NULL);loading_end();}
+   if(ok){begin_level_flow(index);for(int tick=0;tick<30;tick++)tr2_home_update(1.0/30,0);tr2_home_render(width,height);char capture[MAX_PATH];snprintf(capture,sizeof capture,"%s-%02d.ppm",shot,index);ok=capture_image(capture) && glGetError()==GL_NO_ERROR;}
+   if(report){fprintf(report,"%d %s: %s",index,level_names[index],ok?"PASS":"FAIL");if(ok){const Tr2Actor *a=tr2_level_world()->lara;fprintf(report," xyz=%d,%d,%d room=%d anim=%d frame=%d hp=%d",a->x,a->y,a->z,a->room,a->control.animation,a->control.frame,a->control.health);}fputc(10,report);fflush(report);}
+  }
+  if(report)fclose(report);
+ }
+ if(ok && shot && page!=6 && !home_test && !direct_home && !source_smoke){test_settle();if(page){title_selection=page==3?3:page==4?1:page==5?4:page==7?2:0;title_angle=title_selection*2*PI/TITLE_ITEMS;if(page!=7){title_key(VK_RETURN);test_settle();if(page==2){title_key(VK_RIGHT);test_settle();}}}title_render();ok=capture_image(shot);}
  LARGE_INTEGER frequency,previous_time,now,last_present={0};QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&previous_time);int active=1,timer_resolution=0;
- while(ok && running && !shot && !test && !home_test){
+ while(ok && running && !shot && !test && !home_test && !preset_test){
   int focused=pump();QueryPerformanceCounter(&now);double dt=(double)(now.QuadPart-previous_time.QuadPart)/frequency.QuadPart;previous_time=now;
   if(focused!=active && home_session)tr2_home_interpolation_reset();
   if(focused!=active && audio_device){if(focused)waveOutRestart(audio_device);else waveOutPause(audio_device);}active=focused;
@@ -678,6 +855,7 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
   else if((!focused || !title_framerate) && timer_resolution){timeEndPeriod(1);timer_resolution=0;}
   if(focused){
    if(home_playing){
+    if(campaign_screen==PLAY)tr2_home_level_name_tick(dt);
     tr2_home_update(fmin(dt,.1),home_input());
     campaign_events();
     ok=home_transition();if(home_playing)tr2_home_render(width,height);else title_render();
@@ -689,6 +867,8 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
   if(!focused){last_present.QuadPart=0;MsgWaitForMultipleObjectsEx(0,NULL,50,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
  }
  if(timer_resolution)timeEndPeriod(1);
- if(test || home_test)memcpy(config_path,saved_config,sizeof config_path);
+ if(test || home_test || preset_test || source_test_override>=0)memcpy(config_path,saved_config,sizeof config_path);source_test_override=-1;
  fprintf(stderr,"TR2 GL status: %u\n",(unsigned)glGetError());tr2_home_close();home_session=home_playing=0;audio_close();title_close();SetWindowLongPtrA(host->window,GWLP_WNDPROC,previous);host=NULL;return ok?0:1;
 }
+
+

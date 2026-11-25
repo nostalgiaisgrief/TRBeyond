@@ -3,18 +3,39 @@
 static int intro_active,intro_skip;
 static unsigned pad_previous;
 #include "new_game_options.h"
+#include "gun_power.h"
 static int movie_play(const char *relative,int test);
+static void media_picture(GLuint texture,int source_w,int source_h);
 enum NewGamePage { PASSPORT, CAMPAIGN, MODE, GAMEPLAY, STARTING_LEVEL, ENHANCEMENTS };
 static enum NewGamePage new_game_page;
 enum { CHEATS_PAGE=10, CLOSE_FOR_SKIP=8 };
 static int gameplay_row,enhancement_row;
+enum { GAMEPLAY_DEFAULTS, GAMEPLAY_QUALITY_OF_LIFE, GAMEPLAY_CUSTOMISE, GAMEPLAY_COUNT };
 static unsigned char starting_weapons[7],launch_weapons[7];
-static int start_cheats;
+/* Category indices: Enhancements, Cheats, Fun Stuff. */
+static int start_cheats,ingame_cheats;
+static const char *const fun_names[]={"No Enemies","Double-Tap Jump to Swim","Climb Anything"};
+static const unsigned fun_bits[]={TR2_NO_ENEMIES,TR2_DOUBLE_JUMP_SWIM,TR2_CLIMB_ANYTHING};
+enum { FUN_COUNT=3 };
+static const char *const custom_headings[]={"< Enhancements >","< Cheats >","< Fun Stuff >"};
+static const char *const enhancement_names[]={"Autosave","Consistent Weapons","3D Pickups","Show Level Name","Skip Stats Screen"};
+static const unsigned enhancement_bits[]={TR2_AUTOSAVE,TR2_CONSISTENT_WEAPONS,TR2_3D_PICKUPS,TR2_SHOW_LEVEL_NAME,TR2_SKIP_STATS};
+enum { ENHANCEMENT_COUNT=sizeof enhancement_bits/sizeof *enhancement_bits };
+static const char *const cheat_names[]={"Invincibility","Infinite Ammo","Infinite Flares","Infinite Flare Duration (while held)","Gun Power"};
+static const unsigned cheat_bits[]={TR2_INVINCIBLE,TR2_INFINITE_AMMO,TR2_INFINITE_FLARES,TR2_INFINITE_FLARE_DURATION,TR2_GUN_POWER_MASK};
+enum { CHEAT_COUNT=sizeof cheat_bits/sizeof *cheat_bits };
+static void cheat_change(unsigned *options,int row,int backwards){
+ if(cheat_bits[row]==TR2_GUN_POWER_MASK)*options=gun_power_cycle(*options,TR2_GUN_POWER_SHIFT,backwards);
+ else *options^=cheat_bits[row];
+}
+static const char *cheat_value(unsigned options,int row){
+ return cheat_bits[row]==TR2_GUN_POWER_MASK?gun_power_names[(options&TR2_GUN_POWER_MASK)>>TR2_GUN_POWER_SHIFT]:options&cheat_bits[row]?"On":"Off";
+}
 static const char *const gun_names[]={"Pistols","Shotgun","Automatic Pistols","Uzis","M16","Grenade Launcher","Harpoon Gun"};
 static unsigned selected_options,launch_options;
 static unsigned level_count;
 static char level_names[256][128],level_files[256][128];
-static char item_labels[256][10][96],cut_files[32][128],game_strings[96][128],pc_strings[41][128];
+static char item_labels[256][10][96],cut_files[32][128],game_strings[96][128],pc_strings[80][128],loading_pictures[256][128];
 enum FlowCommand { FLOW_MOVIE=3, FLOW_CUT=5, FLOW_RESULTS=6, FLOW_END=9, FLOW_TRACK=10, FLOW_FINALE=15, FLOW_ANGLE=16 };
 /* Script byte offsets are 16-bit. Keep the validated continuation after each START_LEVEL. */
 static uint16_t flow_words[32768],flow_after_level[256];
@@ -193,20 +214,43 @@ static void filtering_apply(void){
  if(title_level)for(uint32_t i=0;i<title_level->tile_count;i++)tr2_texture_filter(title_textures[i],title_filtering);
  tr2_home_texture_filtering(title_filtering);
 }
+/* Resolution, aspect lock, frame cap, filtering, distance, water, background, gun/flare, transparency. */
+static const int visual_presets[3][9]={
+ {0,0,0,1,DRAW_SMOOTH_FOG,2,1,1,1},
+ {2,1,2,1,DRAW_ORIGINAL,0,0,0,0},
+ {3,1,2,0,DRAW_ORIGINAL,1,1,1,1}
+};
+static int visual_preset_matches(int preset){
+ const int *p=visual_presets[preset];
+ return title_resolution==p[0] && title_force43==p[1] && title_framerate==p[2] && title_filtering==p[3] && title_draw_distance==p[4] && title_water_style==p[5] && title_inventory_background==p[6] && title_gun_flare_style==p[7] && title_texture_effects==p[8];
+}
+static void visual_preset_apply(int preset){
+ const int *p=visual_presets[preset];visual_preset=preset;
+ title_resolution=p[0];title_force43=p[1];title_framerate=p[2];title_filtering=p[3];title_draw_distance=p[4];title_water_style=p[5];title_inventory_background=p[6];title_gun_flare_style=p[7];title_texture_effects=p[8];
+ tr2_home_texture_effects(title_texture_effects);
+ tr2_home_gun_flare_style(title_gun_flare_style);
+ tr2_home_resolution(title_resolution);tr2_home_force43(title_force43);filtering_apply();tr2_home_draw_distance(title_draw_distance);tr2_home_water_style(title_water_style);
+}
 static void settings_save(void){
  if(!config_path[0])return;
- char value[32],name[32];snprintf(value,sizeof value,"%d",title_music);WritePrivateProfileStringA("Sound","Music",value,config_path);
+ sources_save();
+ char value[32],name[32];snprintf(value,sizeof value,"%d",visual_preset);WritePrivateProfileStringA("Display","VisualPreset",value,config_path);
+ snprintf(value,sizeof value,"%d",title_music);WritePrivateProfileStringA("Sound","Music",value,config_path);
  snprintf(value,sizeof value,"%d",title_effects);WritePrivateProfileStringA("Sound","Effects",value,config_path);
  snprintf(value,sizeof value,"%d",title_framerate);WritePrivateProfileStringA("Display","FramerateLimit",value,config_path);
  snprintf(value,sizeof value,"%d",title_resolution);WritePrivateProfileStringA("Display","Resolution",value,config_path);
  snprintf(value,sizeof value,"%d",title_force43);WritePrivateProfileStringA("Display","Force43",value,config_path);
  snprintf(value,sizeof value,"%d",title_draw_distance);WritePrivateProfileStringA("Display","DrawDistance",value,config_path);
  snprintf(value,sizeof value,"%d",title_water_style);WritePrivateProfileStringA("Display","WaterStyle",value,config_path);
+ snprintf(value,sizeof value,"%d",title_texture_effects);WritePrivateProfileStringA("Display","TextureEffects",value,config_path);
+ snprintf(value,sizeof value,"%d",title_gun_flare_style);WritePrivateProfileStringA("Display","GunFlareStyle",value,config_path);
+ snprintf(value,sizeof value,"%d",title_inventory_background);WritePrivateProfileStringA("Display","InventoryBackground",value,config_path);
  snprintf(value,sizeof value,"%d",title_filtering);WritePrivateProfileStringA("Display","TextureFiltering",value,config_path);
  snprintf(value,sizeof value,"%d",control_layout);WritePrivateProfileStringA("Controls","Layout",value,config_path);
  for(int i=0;i<14;i++){snprintf(name,sizeof name,"Key%d",i);snprintf(value,sizeof value,"%d",control_keys[i]);WritePrivateProfileStringA("Controls",name,value,config_path);}
 }
 static void settings_load(void){
+ sources_load();
  title_music=clamp(GetPrivateProfileIntA("Sound","Music",10,config_path),0,10);
  title_effects=clamp(GetPrivateProfileIntA("Sound","Effects",10,config_path),0,10);
  title_framerate=GetPrivateProfileIntA("Display","FramerateLimit",0,config_path);if(title_framerate<0 || title_framerate>2)title_framerate=0;
@@ -216,10 +260,18 @@ static void settings_load(void){
  tr2_home_force43(title_force43);
  title_filtering=GetPrivateProfileIntA("Display","TextureFiltering",1,config_path);if(title_filtering<0 || title_filtering>1)title_filtering=1;
  filtering_apply();
- title_water_style=GetPrivateProfileIntA("Display","WaterStyle",0,config_path);if(title_water_style<0 || title_water_style>1)title_water_style=0;
+ title_water_style=GetPrivateProfileIntA("Display","WaterStyle",2,config_path);if(title_water_style<0 || title_water_style>2)title_water_style=0;
  tr2_home_water_style(title_water_style);
- title_draw_distance=GetPrivateProfileIntA("Display","DrawDistance",0,config_path);if(title_draw_distance<0 || title_draw_distance>=DRAW_DISTANCE_COUNT)title_draw_distance=0;
+ title_texture_effects=GetPrivateProfileIntA("Display","TextureEffects",GetPrivateProfileIntA("Display","TransparencyStyle",title_water_style!=0,config_path),config_path)==1;
+ tr2_home_texture_effects(title_texture_effects);
+ title_gun_flare_style=GetPrivateProfileIntA("Display","GunFlareStyle",1,config_path)==1;
+ tr2_home_gun_flare_style(title_gun_flare_style);
+ title_inventory_background=GetPrivateProfileIntA("Display","InventoryBackground",1,config_path);
+ if(title_inventory_background<0 || title_inventory_background>1)title_inventory_background=0;
+ title_draw_distance=GetPrivateProfileIntA("Display","DrawDistance",DRAW_SMOOTH_FOG,config_path);if(title_draw_distance<0 || title_draw_distance>=DRAW_DISTANCE_COUNT)title_draw_distance=DRAW_SMOOTH_FOG;
  tr2_home_draw_distance(title_draw_distance);
+ visual_preset=GetPrivateProfileIntA("Display","VisualPreset",0,config_path);
+ if(visual_preset<0 || visual_preset>2 || !visual_preset_matches(visual_preset))visual_preset=-1;
  control_layout=clamp(GetPrivateProfileIntA("Controls","Layout",0,config_path),0,1);
  int valid=1;for(int i=0;i<14;i++){char name[32];snprintf(name,sizeof name,"Key%d",i);control_keys[i]=GetPrivateProfileIntA("Controls",name,control_alternate[i],config_path);if(!control_valid(control_keys[i]))valid=0;for(int j=0;j<i;j++)if(control_keys[j]==control_keys[i])valid=0;}
  if(!valid)memcpy(control_keys,control_alternate,sizeof control_keys);
@@ -233,7 +285,8 @@ static int read_labels(const unsigned char *p,size_t size,size_t *pos,unsigned c
  }*pos+=bytes;return 1;
 }
 static int flow_read(void){
- size_t size;unsigned char *p=asset_read("DATA/TOMBPC.DAT",&size);if(!p)return 0;
+ int ps1=source_selected[0]==1;
+ size_t size;unsigned char *p=asset_read(ps1?"DATA/TOMBPSX.DAT":"DATA/TOMBPC.DAT",&size);if(!p)return 0;
  int ok=0;intro_count=0;memset(flow_movies,0,sizeof flow_movies);
  if(size<390 || tr2_u32(p)!=3 || tr2_u16(p+260)!=128)goto done;
  const unsigned char *h=p+262;unsigned levels=tr2_u16(h+64),movies=tr2_u16(h+70);size_t pos=390;
@@ -242,12 +295,13 @@ static int flow_read(void){
  level_count=levels-demos;title_track=tr2_u16(h+76);tr2_audio_set_secret_track(h[122]);
  unsigned counts[]={levels,tr2_u16(h+66),tr2_u16(h+68),movies,levels,tr2_u16(h+72)};
  for(int table=0;table<6;table++){
-  unsigned n=counts[table];if(n>1024 || pos+n*2+2>size)goto done;const unsigned char *offsets=p+pos;pos+=n*2;unsigned bytes=tr2_u16(p+pos);pos+=2;if(bytes>size-pos)goto done;
+  unsigned n=counts[table];if(n>1024 || (ps1 && table==1 && n>256) || pos+n*2+2>size)goto done;const unsigned char *offsets=p+pos;pos+=n*2;unsigned bytes=tr2_u16(p+pos);pos+=2;if(bytes>size-pos)goto done;
   for(unsigned i=0;i<n;i++){unsigned off=tr2_u16(offsets+i*2);if(off>=bytes)goto done;
-   if(table==0 || table==3 || table==4 || table==5){
-    char *dest=table==0?level_names[i]:table==3?flow_movies[i]:table==5?cut_files[i]:level_files[i];unsigned j=0;
+   if(table==0 || table==3 || table==4 || table==5 || (ps1 && table==1)){
+    char *dest=table==0?level_names[i]:table==1?loading_pictures[i]:table==3?flow_movies[i]:table==5?cut_files[i]:level_files[i];unsigned j=0;
     for(;j<127 && off+j<bytes;j++){unsigned char c=p[pos+off+j]^h[120];if(!c)break;dest[j]=c=='\\'?'/':(char)c;}
     if(j==127 || off+j==bytes)goto done;dest[j]=0;
+    if(ps1 && table!=0){if(dest[0]=='/')memmove(dest,dest+1,strlen(dest));for(char *q=dest;*q;q++)if(*q>='a' && *q<='z')*q-=32;char *ext=strrchr(dest,'.');if(ext && (table==4 || table==5))strcpy(ext,".TR2");}
     if(table!=0 && (strstr(dest,"..") || strchr(dest,':') || dest[0]=='/'))goto done;
     if(table==3){char *ext=strrchr(dest,'.');if(strncmp(dest,"FMV/",4) || !ext || strlen(ext)!=4)goto done;strcpy(ext,".bmv");}
    }
@@ -277,7 +331,7 @@ static int flow_read(void){
    else if(op==18 && value<27)rewards[level_id][value]++;
    else if(op==18 && value>=1019 && value<=1026)entry_item[level_id]=value<1023?174+(int)value-1019:193+(int)value-1023;
    else if(op==19)entry_extra[level_id]=value;
-   else if(op!=17 && op!=20)goto done;
+   else if(op!=17 && op!=20 && !(ps1 && op==12))goto done;
   }
   if(!found)goto done;
   flow_after_level[level_id]=(uint16_t)(at/2);
@@ -297,8 +351,8 @@ static int flow_read(void){
  /* Original frontend sequence: opcode 3 plays an FMV; opcode 9 ends. */
  for(unsigned i=start;i<stop;i+=2){unsigned op=tr2_u16(p+pos+i);if(op==9){ok=1;break;}if(op!=3 || i+4>stop || intro_count==32)goto done;i+=2;unsigned movie=tr2_u16(p+pos+i);if(movie>=movies)goto done;intro_movies[intro_count++]=movie;}
  if(ok){
-  pos+=bytes+demos*2;if(pos+2>size)goto done_bad;unsigned strings=tr2_u16(p+pos);pos+=2;
-  if(strings<77 || strings>96 || !read_labels(p,size,&pos,strings,h[120],game_strings[0],128,128) || !read_labels(p,size,&pos,41,h[120],pc_strings[0],128,128))goto done_bad;
+  pos+=bytes+demos*2+(ps1?movies*8:0);if(pos+2>size)goto done_bad;unsigned strings=tr2_u16(p+pos);pos+=2;
+  if(strings<77 || strings>96 || !read_labels(p,size,&pos,strings,h[120],game_strings[0],128,128) || !read_labels(p,size,&pos,ps1?80:41,h[120],pc_strings[0],128,128))goto done_bad;
   for(int slot=0;slot<10;slot++)if(!read_labels(p,size,&pos,levels,h[120],item_labels[0][slot],sizeof item_labels[0],96))goto done_bad;
  }
 done:free(p);return ok;
@@ -311,6 +365,7 @@ static int title_init(void){
  if(!title_picture())return 0;return 1;
 }
 static void title_close(void){
+ reflection_close();
  tomb_render_surface_free(&title_surface);
  tomb_render_surface_free(&title_aspect_surface);
  if(title_level){glDeleteTextures((GLsizei)title_level->tile_count,title_textures);tr2_free(title_level);}
@@ -329,29 +384,35 @@ static int default_level(void){
 static void new_game_input(int back,int up,int down,int sideways,int confirm){
  if(back){
   if(new_game_page==ENHANCEMENTS)new_game_page=GAMEPLAY;
-  else if(new_game_page==STARTING_LEVEL && gameplay_row)new_game_page=ENHANCEMENTS;
+  else if(new_game_page==STARTING_LEVEL && gameplay_row==GAMEPLAY_CUSTOMISE)new_game_page=ENHANCEMENTS;
   else new_game_page--;menu_sound(112);return;}
  if(new_game_page==GAMEPLAY){
-  if(up || down)gameplay_row=clamp(gameplay_row+down-up,0,1);
-  if(confirm){new_game_page=gameplay_row?ENHANCEMENTS:STARTING_LEVEL;menu_sound(111);}
+  if(up || down)gameplay_row=clamp(gameplay_row+down-up,0,GAMEPLAY_COUNT-1);
+  if(confirm){new_game_page=gameplay_row==GAMEPLAY_CUSTOMISE?ENHANCEMENTS:STARTING_LEVEL;menu_sound(111);}
  }else if(new_game_page==ENHANCEMENTS){
-  int last=start_cheats?7:2;
+  int last=start_cheats==2?FUN_COUNT:start_cheats==1?CHEAT_COUNT+7:ENHANCEMENT_COUNT;
   enhancement_row=clamp(enhancement_row+down-up,-1,last);
-  if(enhancement_row<0){if(sideways || confirm){start_cheats=!start_cheats;menu_sound(108);}return;}
-  if(start_cheats && enhancement_row<last && (sideways || confirm)){
-   unsigned char *choice=starting_weapons+enhancement_row;
+  if(enhancement_row<0){if(sideways || confirm){start_cheats=(start_cheats+(sideways<0?2:1))%3;menu_sound(108);}return;}
+  if(start_cheats==2 && enhancement_row<last && (sideways || confirm)){
+   selected_options^=fun_bits[enhancement_row];menu_sound(108);return;
+  }
+  if(start_cheats==1 && enhancement_row<last && (sideways || confirm)){
+   if(enhancement_row<CHEAT_COUNT){cheat_change(&selected_options,enhancement_row,sideways<0);menu_sound(108);return;}
+   unsigned char *choice=starting_weapons+enhancement_row-CHEAT_COUNT;
    *choice=(unsigned char)((*choice+(sideways<0?2:1))%3);menu_sound(108);return;
   }
   if(enhancement_row==last && confirm){new_game_page=STARTING_LEVEL;menu_sound(111);}
-  else if(!start_cheats && enhancement_row<2 && (sideways || confirm)){selected_options^=enhancement_row?TR2_CONSISTENT_WEAPONS:TR2_AUTOSAVE;menu_sound(108);}
+  else if(!start_cheats && enhancement_row<ENHANCEMENT_COUNT && (sideways || confirm)){selected_options^=enhancement_bits[enhancement_row];menu_sound(108);}
  }else if(new_game_page==STARTING_LEVEL){
   int step=down-up;
   if(step)for(int i=selected_level+step;i>=0 && i<(int)level_count;i+=step){
    if(level_enabled(i)){selected_level=i;menu_sound(108);break;}
   }
   if(confirm && level_enabled(selected_level)){
-   if(gameplay_row)memcpy(launch_weapons,starting_weapons,sizeof launch_weapons);else memset(launch_weapons,0,sizeof launch_weapons);
-   launch_options=gameplay_row?selected_options:0;launch_level=selected_level;launch_campaign_home=selected_level==0;new_game_page=PASSPORT;title_page=0;return_frame=0;
+   if(gameplay_row==GAMEPLAY_CUSTOMISE)memcpy(launch_weapons,starting_weapons,sizeof launch_weapons);else memset(launch_weapons,0,sizeof launch_weapons);
+   launch_options=gameplay_row==GAMEPLAY_CUSTOMISE?selected_options:gameplay_row==GAMEPLAY_QUALITY_OF_LIFE?
+       TR2_AUTOSAVE|TR2_CONSISTENT_WEAPONS|TR2_SHOW_LEVEL_NAME:0;
+   launch_level=selected_level;launch_campaign_home=selected_level==0;new_game_page=PASSPORT;title_page=0;return_frame=0;
    return_item=1;ring_exit=3;ring_held_key=0;menu_sound(111);
   }
  }else if(confirm){new_game_page++;menu_sound(111);}
@@ -359,13 +420,14 @@ static void new_game_input(int back,int up,int down,int sideways,int confirm){
 static void new_game_draw(void){
  static const char *const campaigns[]={"Tomb Raider II","Golden Mask","Combined","Custom"};
  static const char *const headings[]={"","Select Campaign","Select Mode","Select Gameplay","Choose Starting Level","Enhancements"};
- int rows=new_game_page==ENHANCEMENTS?(start_cheats?8:3):new_game_page==STARTING_LEVEL?(int)level_count:new_game_page==GAMEPLAY?2:4;
+ int rows=new_game_page==ENHANCEMENTS?(start_cheats==2?FUN_COUNT+1:start_cheats==1?CHEAT_COUNT+8:ENHANCEMENT_COUNT+1):new_game_page==STARTING_LEVEL?(int)level_count:new_game_page==GAMEPLAY?GAMEPLAY_COUNT:4;
  int role=new_game_page==CAMPAIGN,visible=rows>20?20:rows;
+ int wide=new_game_page==ENHANCEMENTS && start_cheats==1;
  int top=(480-40-18*(visible+role))/2;
- menu_frame(level,textures,130,top,380,40+18*(visible+role),1);
- menu_frame(level,textures,132,top+2,376,20,1);if(new_game_page==ENHANCEMENTS){
-  if(enhancement_row<0)menu_frame(level,textures,140,top+4,360,16,1);
-  title_text(top+18,start_cheats?"< Cheats >":"< Enhancements >",0);
+ menu_frame(level,textures,wide?30:130,top,wide?580:380,40+18*(visible+role),1);
+ menu_frame(level,textures,wide?32:132,top+2,wide?576:376,20,1);if(new_game_page==ENHANCEMENTS){
+  if(enhancement_row<0)menu_frame(level,textures,wide?40:140,top+4,wide?560:360,16,1);
+  title_text(top+18,custom_headings[start_cheats],0);
  }else title_text(top+18,headings[new_game_page],0);
  if(role)title_text(top+38,"Singleplayer",0);
  for(int row=0;row<visible;row++){
@@ -373,13 +435,15 @@ static void new_game_draw(void){
   int enabled=new_game_page==STARTING_LEVEL?level_enabled(row):new_game_page==GAMEPLAY || new_game_page==ENHANCEMENTS || row==0;
   int selected=new_game_page==STARTING_LEVEL?selected_level:new_game_page==GAMEPLAY?gameplay_row:new_game_page==ENHANCEMENTS?enhancement_row:0;
   const char *name=new_game_page==CAMPAIGN?campaigns[row]:new_game_page==MODE?new_game_modes[row]:new_game_page==GAMEPLAY?new_game_gameplay[row]:level_names[row];
-  char option[48];
+  char option[80];
   if(new_game_page==ENHANCEMENTS){
-   if(row==(start_cheats?7:2))name="Start Game";
-   else if(start_cheats){static const char *const modes[]={"Default","On","Off"};snprintf(option,sizeof option,"Start with %s: %s",gun_names[row],modes[starting_weapons[row]]);name=option;}
-   else{snprintf(option,sizeof option,"%s: %s",row?"Consistent Weapons":"Autosave",selected_options&(row?TR2_CONSISTENT_WEAPONS:TR2_AUTOSAVE)?"On":"Off");name=option;}
+   if(row==(start_cheats==2?FUN_COUNT:start_cheats==1?CHEAT_COUNT+7:ENHANCEMENT_COUNT))name="Start Game";
+   else if(start_cheats==2){snprintf(option,sizeof option,"%s: %s",fun_names[row],selected_options&fun_bits[row]?"On":"Off");name=option;}
+   else if(start_cheats==1 && row<CHEAT_COUNT){snprintf(option,sizeof option,"%s: %s",cheat_names[row],cheat_value(selected_options,row));name=option;}
+   else if(start_cheats==1){static const char *const modes[]={"Default","On","Off"};snprintf(option,sizeof option,"Start with %s: %s",gun_names[row-CHEAT_COUNT],modes[starting_weapons[row-CHEAT_COUNT]]);name=option;}
+   else{snprintf(option,sizeof option,"%s: %s",enhancement_names[row],selected_options&enhancement_bits[row]?"On":"Off");name=option;}
   }
-  if(row==selected && enabled)menu_frame(level,textures,140,y-14,360,16,1);
+  if(row==selected && enabled)menu_frame(level,textures,wide?40:140,y-14,wide?560:360,16,1);
   title_text(y,name,enabled?0:-1);
  }
 }
@@ -393,6 +457,22 @@ static void open_key_ring(int request){
  open_inventory_ring(KEY_RING);lock_ring=request;
 }
 static const int quick_weapon_items[]={135,136,137,138,140,141,139};
+static int source_change(int category,int selected){
+ if(category<0 || category>=3 || selected<0 || selected>1 || !(source_mask[category]&(1<<selected)))return 0;
+ if(source_selected[category]==selected)return 1;
+ int previous=source_selected[category];source_selected[category]=selected;
+ if(category==0){
+  audio_close();title_close();snprintf(asset_root,sizeof asset_root,"%s",source_roots[selected]);
+  if(!title_init() || !flow_read()){
+   title_close();source_selected[0]=previous;source_preset=-1;snprintf(asset_root,sizeof asset_root,"%s",source_roots[previous]);
+   if(!title_init() || !flow_read()){running=0;return 0;}
+  }
+  for(int i=0;i<(int)level_count;i++){FILE *f=asset_open(level_files[i]);level_available[i]=f!=NULL;if(f)fclose(f);}home_available=level_available[0];scan_slots();
+  audio_open();audio_title((int)title_track);
+ }
+ if(category==1){tr2_audio_music_root(source_roots[selected]);audio_close();audio_open();audio_title((int)title_track);}
+ return source_selected[category]==selected;
+}
 static void title_key(int key){
  if(intro_active){if(key==VK_ESCAPE || key==VK_RETURN || key==VK_SPACE)intro_skip=1;if(intro_active==2)for(int i=0;i<14;i++)if(control_matches(i,key))intro_skip=1;return;}
  if(campaign_input(key))return;
@@ -426,7 +506,7 @@ static void title_key(int key){
    if(next!=game_ring && (next!=KEY_RING || owned_count[1])){ring_memory[game_ring]=title_selection;ring_target=next;ring_switch=1;switch_pitch=up?1:-1;ring_held_key=0;menu_sound(112);return;}
   }
   if(left || right){if(ring_count()<2)return;title_selection=(title_selection+(right?ring_count()-1:1))%ring_count();turn_ticks=24;turning=1;ring_held_key=key;menu_sound(108);}
-  else if(confirm && !title_disabled(ring_id(title_selection))){title_choice=0;title_page=ring_id(title_selection)==153?7:ring_id(title_selection)==121?8:home_session && game_ring!=OPTION_RING?9:title_selection==0?1:title_selection==1?4:title_selection==4?(home_session?CHEATS_PAGE:5):3;if(title_page==CHEATS_PAGE && !current_level && !tr2_home_campaign_exit())title_choice=1;menu_sound(ring_selection_sound(ring_id(title_selection)));}
+  else if(confirm && !title_disabled(ring_id(title_selection))){title_choice=0;title_page=ring_id(title_selection)==153?7:ring_id(title_selection)==121?8:home_session && game_ring!=OPTION_RING?9:title_selection==0?1:title_selection==1?4:title_selection==4?(home_session?CHEATS_PAGE:5):3;if(title_page==CHEATS_PAGE){ingame_cheats=0;title_choice=-1;}menu_sound(ring_selection_sound(ring_id(title_selection)));}
  }else if(title_page==1){
   if((left || up) && title_choice>0){title_choice--;menu_sound(115);}else if((right || down) && title_choice<2){title_choice++;menu_sound(115);}
   else if(confirm && title_choice==0)open_slots(0);
@@ -438,21 +518,61 @@ static void title_key(int key){
   else {const Tr2AssaultScores *scores=tr2_home_scores();int count=0;while(count<10 && scores->times[count])count++;if(up && title_choice>0)title_choice--;if(down && title_choice+7<count)title_choice++;}
  }else if(title_page==CHEATS_PAGE){
   int can_skip=current_level || tr2_home_campaign_exit();
-  title_choice=clamp(title_choice+down-up,can_skip?0:1,7);
-  if(confirm && title_choice){tr2_level_give(tr2_weapon_items[title_choice-1]);inventory_refresh();menu_sound(114);}
+  if(up || down){
+   title_choice=clamp(title_choice+down-up,-1,ingame_cheats==2?FUN_COUNT-1:ingame_cheats==1?CHEAT_COUNT+7:ENHANCEMENT_COUNT-1);
+   if(ingame_cheats==1 && !can_skip && title_choice==0)title_choice=down?1:-1;
+  }
+  if(title_choice<0){if(left || right || confirm){ingame_cheats=(ingame_cheats+(left?2:1))%3;menu_sound(108);}return;}
+  if(ingame_cheats==2){
+   if(left || right || confirm){
+    const Tr2World *w=tr2_level_world();w->level->custom.options^=fun_bits[title_choice];
+    tr2_no_enemies_apply(w->level,w->level->world);
+    launch_options=w->level->custom.options;menu_sound(108);
+   }
+  }else if(!ingame_cheats){
+   if(left || right || confirm){
+    const Tr2World *w=tr2_level_world();unsigned bit=enhancement_bits[title_choice];
+    w->level->custom.options^=bit;
+    if(bit==TR2_CONSISTENT_WEAPONS && (w->level->custom.options&bit)){
+     int gun=w->combat->last_weapon;w->level->custom.last_drawn=gun>=1 && gun<=7?gun:0;
+    }
+    launch_options=w->level->custom.options;menu_sound(108);
+   }
+  }else if(title_choice>=1 && title_choice<=CHEAT_COUNT){
+   if(left || right || confirm){
+    const Tr2World *w=tr2_level_world();cheat_change(&w->level->custom.options,title_choice-1,left);
+    if(cheat_bits[title_choice-1]==TR2_INFINITE_AMMO)w->combat->harpoon_reload&=1;
+    inventory_refresh();
+    if(tr2_invincible(w->level,w->lara))tr2_extinguish(w->level->world);
+    launch_options=w->level->custom.options;menu_sound(108);
+   }
+  }else if(confirm && title_choice>CHEAT_COUNT){tr2_level_give(tr2_weapon_items[title_choice-CHEAT_COUNT-1]);inventory_refresh();menu_sound(114);}
   else if(confirm && can_skip){title_page=0;return_item=1;ring_exit=CLOSE_FOR_SKIP;ring_held_key=0;menu_sound(111);}
  }else if(title_page==5){
   if(confirm){memset(launch_weapons,0,sizeof launch_weapons);launch_options=0;launch_level=0;launch_campaign_home=0;title_page=0;return_item=1;ring_exit=3;ring_held_key=0;menu_sound(111);}
  }else if(title_page==7){
-  /* Unavailable rows never participate in navigation. */
-  if(up || down){title_choice=(title_choice+(down?1:5))%6;menu_sound(108);}
+  int count=home_session?10:14;
+  if(up || down){title_choice=(title_choice+(down?1:count-1))%count;menu_sound(108);}
   if(left || right){
-   if(title_choice==5){title_water_style=!title_water_style;tr2_home_water_style(title_water_style);}
-   else if(title_choice==4){title_draw_distance=(title_draw_distance+(right?1:DRAW_DISTANCE_COUNT-1))%DRAW_DISTANCE_COUNT;tr2_home_draw_distance(title_draw_distance);}
-   else if(title_choice==3){title_filtering=!title_filtering;filtering_apply();}
-   else if(title_choice==2)title_framerate=(title_framerate+(right?1:2))%3;
-   else if(title_choice==1){title_force43=!title_force43;tr2_home_force43(title_force43);}
-   else{title_resolution=(title_resolution+(right?1:3))%4;tr2_home_resolution(title_resolution);}
+   int choice=title_choice+(home_session?1:0);
+   if(choice==0){
+    int preset=source_preset<0?0:(source_preset+(right?1:2))%3;
+    source_preset=preset;
+    for(int i=0;i<3;i++)if(!source_change(i,source_preset_value(preset,i))){source_preset=-1;break;}
+   }else if(choice==1)visual_preset_apply(visual_preset<0?0:(visual_preset+(right?1:2))%3);
+   else if(choice>=11){int category=choice-11;if(source_mask[category]==3){source_preset=-1;source_change(category,source_selected[category]^1);}}
+   else if(choice==8){visual_preset=-1;title_inventory_background=!title_inventory_background;}
+   else if(choice==10){visual_preset=-1;title_texture_effects=!title_texture_effects;tr2_home_texture_effects(title_texture_effects);}
+   else if(choice==9){visual_preset=-1;title_gun_flare_style=!title_gun_flare_style;tr2_home_gun_flare_style(title_gun_flare_style);}
+   else{
+    visual_preset=-1;
+    if(choice==7){title_water_style=(title_water_style+(right?1:2))%3;tr2_home_water_style(title_water_style);}
+    else if(choice==6){title_draw_distance=(title_draw_distance+(right?1:DRAW_DISTANCE_COUNT-1))%DRAW_DISTANCE_COUNT;tr2_home_draw_distance(title_draw_distance);}
+    else if(choice==5){title_filtering=!title_filtering;filtering_apply();}
+    else if(choice==4)title_framerate=(title_framerate+(right?1:2))%3;
+    else if(choice==3){title_force43=!title_force43;tr2_home_force43(title_force43);}
+    else{title_resolution=(title_resolution+(right?1:3))%4;tr2_home_resolution(title_resolution);}
+   }
    settings_save();menu_sound(108);
   }
  }else if(title_page==3){
@@ -465,7 +585,16 @@ static void title_key(int key){
  }
 }
 static double inventory_time_fraction;
+static int inventory_health_visible(void){
+ if(!home_session || game_ring!=MAIN_RING || campaign_screen!=PLAY || new_game_page ||
+    ring_open!=1 || turning || ring_switch || ring_exit || ring_held_key ||
+    (title_page && title_page!=9))return 0;
+ int id=ring_id(title_selection);return id==171 || id==172;
+}
 static void menu_tick(double dt){
+ if(inventory_health_visible())inventory_health_ticks=fmod(inventory_health_ticks+dt*30,12.0);
+ if(home_session && !home_playing && title_inventory_background)
+  inventory_background_ticks=fmod(inventory_background_ticks+dt*30,65536.0);
  /* DisplayInventory (422611) counts elapsed time on campaign levels,
     including time spent on passport pages. Level zero is Lara's Home. */
  if(home_session && !home_playing && current_level>0 && !pending_transition &&
@@ -527,6 +656,7 @@ static void menu_tick(double dt){
  }
 }
 static void title_scene(int full_w,int full_h){
+ reflection_ready=0;
  glViewport(0,0,width,height);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
  if(home_session)inventory_background();
  int vw=full_w,vh=full_w*3/4;if(vh>full_h){vh=full_h;vw=full_h*4/3;}
@@ -535,6 +665,11 @@ static void title_scene(int full_w,int full_h){
  glBegin(GL_QUADS);glTexCoord2f(0,0);glVertex2i(0,0);glTexCoord2f(1,0);glVertex2i(640,0);glTexCoord2f(1,1);glVertex2i(640,480);glTexCoord2f(0,1);glVertex2i(0,480);glEnd();}
  if(new_game_page || (campaign_screen!=PLAY && campaign_screen!=LOAD_SLOTS && campaign_screen!=SAVE_SLOTS))return;
  menu_projection();
+ if(title_texture_effects)for(int i=0;i<ring_count() && !reflection_ready;i++){
+  int id=ring_id(i);const Tr2Level *assets=home_session && game_ring!=OPTION_RING?tr2_ring_assets(id,NULL):level;
+  const uint8_t *m=tr2_model(assets,id);
+  if(m)for(unsigned j=0;j<tr2_u16(m+4);j++)if(tr2_reflective_face(assets,tr2_u16(m+6)+j,0,-1)){reflection_capture();break;}
+ }
  for(int i=0;i<ring_count();i++){
   int id=ring_id(i);
   if(home_session && game_ring!=OPTION_RING)level=tr2_ring_assets(id,textures);
@@ -559,13 +694,20 @@ static void title_ui(void){
  if(!title_page){if(ring_open==1 && !turning && !return_item && !ring_exit)title_text(464,ring_name(title_selection),title_disabled(ring_id(title_selection))?-1:0);}
  else if(title_page==1)title_text(464,title_choice==0?"Load Game":title_choice==1?(home_session?"Save Game":"New Game"):(home_session?"Exit to Title":"Exit Game"),(title_choice==0 && !slots_available) || (title_choice==1 && (home_session?!current_level:(default_level()<0)))?-1:0);
  else if(title_page==CHEATS_PAGE){
-  int top=148,can_skip=current_level || tr2_home_campaign_exit();
-  menu_frame(level,textures,130,top,380,186,1);title_text(top+18,"Cheats",0);
-  for(int row=0;row<8;row++){
-   char label[48];int y=top+39+18*row;
-   if(row)snprintf(label,sizeof label,"Give %s",gun_names[row-1]);
-   if(row==title_choice && (row || can_skip))menu_frame(level,textures,140,y-14,360,16,1);
-   title_text(y,row?label:"Skip Level",row || can_skip?0:-1);
+  int rows=ingame_cheats==2?FUN_COUNT:ingame_cheats==1?CHEAT_COUNT+8:ENHANCEMENT_COUNT,top=(480-42-18*rows)/2,can_skip=current_level || tr2_home_campaign_exit();
+  menu_frame(level,textures,ingame_cheats==1?30:130,top,ingame_cheats==1?580:380,42+18*rows,1);
+  if(title_choice<0)menu_frame(level,textures,ingame_cheats==1?40:140,top+4,ingame_cheats==1?560:360,16,1);
+  title_text(top+18,custom_headings[ingame_cheats],0);
+  for(int row=0;row<rows;row++){
+   char label[64];int y=top+39+18*row,enabled=ingame_cheats!=1 || row || can_skip;
+   if(ingame_cheats==2)snprintf(label,sizeof label,"%s: %s",fun_names[row],tr2_level_world()->level->custom.options&fun_bits[row]?"On":"Off");
+   else if(!ingame_cheats)snprintf(label,sizeof label,"%s: %s",enhancement_names[row],
+       tr2_level_world()->level->custom.options&enhancement_bits[row]?"On":"Off");
+   else if(row>=1 && row<=CHEAT_COUNT)snprintf(label,sizeof label,"%s: %s",cheat_names[row-1],cheat_value(tr2_level_world()->level->custom.options,row-1));
+   else if(row>CHEAT_COUNT)snprintf(label,sizeof label,"Give %s",gun_names[row-CHEAT_COUNT-1]);
+   else snprintf(label,sizeof label,"Skip Level");
+   if(row==title_choice && enabled)menu_frame(level,textures,ingame_cheats==1?40:140,y-14,ingame_cheats==1?560:360,16,1);
+   title_text(y,label,enabled?0:-1);
   }
  }
  else if(title_page==8 && current_level){show_statistics();}
@@ -575,17 +717,23 @@ static void title_ui(void){
   char text[32];menu_frame(level,textures,248,194,144,85,1);menu_frame(level,textures,250,196,140,16,1);title_text(210,"Sound",0);
   menu_frame(level,textures,254,226+25*title_choice,132,16,1);snprintf(text,sizeof text,"| %2d",title_music);title_text(240,text,0);snprintf(text,sizeof text,"} %2d",title_effects);title_text(265,text,0);
  }else if(title_page==7){
-  /* Other rows remain disabled placeholders, without values. */
   /* TR2B has no Colour Depth option; keep TR1B's shared label indices. */
-  static const int settings[]={0,1,2,3,4,6,7,8,9,10,11};
-  int rows=home_session?7:11,first=home_session?1:0,top=home_session?100:42;
+  static const int settings[]={0,1,2,3,4,6,7,8,12,13,14,9,10,11};
+  int rows=home_session?10:14,first=home_session?1:0,top=home_session?61:3;
   menu_frame(level,textures,90,(float)top,460,(float)(42+26*rows),1);
   menu_frame(level,textures,92,(float)(top+2),456,22,1);
   title_text((float)(top+18),"Detail Levels",0);
   for(int row=0;row<rows;row++){
    int setting=settings[first+row];float y=(float)(top+46+26*row);
-   if(setting==2 || setting==3 || setting==4 || setting==6 || setting==7 || setting==8){static const int available[]={2,3,4,6,7,8};char line[96];if(setting==available[title_choice])menu_frame(level,textures,96,y-14,448,20,1);const char *value=setting==7?draw_distance_names[title_draw_distance]:setting==8?(title_water_style?"PS1":"PC"):setting==2?resolution_labels[title_resolution]:setting==3?(title_force43?"On":"Off"):setting==6?(title_filtering?"On":"Off"):title_framerate==0?"Off":title_framerate==1?"60":"30";snprintf(line,sizeof line,"%s: %s",detail_option_labels[setting],value);menu_text_at(110,y,line,0,0);}
-   else menu_text_at(110,y,detail_option_labels[setting],-1,0);
+   char line[128];const char *value;
+   if(title_choice==row)menu_frame(level,textures,96,y-14,448,20,1);
+   if(setting<2){int preset=setting?visual_preset:source_preset;value=preset<0?"Custom":tr2_preset_names[preset];}
+   else if(setting==14)value=title_texture_effects?"PS1":"PC";
+   else if(setting==13)value=title_gun_flare_style?"PS1":"PC";
+   else if(setting==12)value=title_inventory_background?"PS1":"PC";
+   else if(setting>=9)value=source_names[source_selected[setting-9]];
+   else value=setting==7?draw_distance_names[title_draw_distance]:setting==8?(title_water_style==2?"PC+PS1":title_water_style==1?"PS1":"PC"):setting==2?resolution_labels[title_resolution]:setting==3?(title_force43?"On":"Off"):setting==6?(title_filtering?"On":"Off"):title_framerate==0?"Off":title_framerate==1?"60":"30";
+   snprintf(line,sizeof line,"%s: %s",setting==14?"Texture Effects":setting==13?"Gun / Flare Style":setting==12?"Inventory Background":detail_option_labels[setting],value);menu_text_at(110,y,line,0,0);
   }
  }else if(title_page==4){
   title_text(190,control_layout?"User Keys":"Default Keys",0);
@@ -603,6 +751,9 @@ static void title_render(void){
  title_scene(full_w,full_h);
  if(width!=full_w || height!=full_h)tomb_render_enlarge(&title_surface,width,height,full_w,full_h);
  width=full_w;height=full_h;title_ui();glViewport(0,0,width,height);
+ /* Original 422495/4240ff: medipack highlight/selection displays health,
+    but ring rotation and opening/closing do not. Use the gameplay HUD scale. */
+ if(inventory_health_visible())tr2_home_inventory_health(width,height,inventory_health_ticks<6);
  tomb_render_center(&title_aspect_surface,width,height,window_w,window_h);
  width=window_w;height=window_h;
 }
@@ -613,8 +764,11 @@ static void selector_draw(int current,unsigned available,int w,int h){
  menu_frame(level,textures,110,175,420,142,1);title_text(194,"Select Game",0);
  for(int i=0;i<5;i++)title_text((float)(219+i*18),names[i],available&(1u<<i)?i==current:-1);
 }
-void tr2_menu_root(const char *root){snprintf(asset_root,sizeof asset_root,"%s/Source/TR2/PC",root);snprintf(config_path,sizeof config_path,"%s/Config/TR2/settings.ini",root);}
+void tr2_menu_root(const char *root){snprintf(asset_root,sizeof asset_root,"%s/Source/TR2/PC",root);snprintf(config_path,sizeof config_path,"%s/Config/TR2/settings.ini",root);for(int s=0;s<2;s++)snprintf(source_roots[s],MAX_PATH,"%s/Source/TR2/%s",root,source_names[s]);}
 int tr2_menu_available(void){
+ sources_load();
+ if(!source_mask[0] || !source_mask[1] || !source_mask[2])return 0;
+ if(source_selected[0]==1)return 1;
  const char *files[]={"DATA/TITLE.TR2","DATA/TITLE.PCX","DATA/LEGAL.PCX","DATA/TOMBPC.DAT","DATA/MAIN.SFX","AUDIO/track60.wav","FMV/LOGO.bmv","FMV/ANCIENT.bmv"};
  for(unsigned i=0;i<sizeof files/sizeof *files;i++){FILE *f=asset_open(files[i]);if(!f)return 0;fclose(f);}return 1;
 }
@@ -661,11 +815,32 @@ static uint32_t home_input(void){
  return input;
 }
 static void begin_level_flow(int index){
+ tr2_home_level_name(level_names[index],5.0);
  inventory_time_fraction=0;
  tr2_level_sunset(entry_sunset[index]);
  death_passport=0;current_level=index;flow_cursor=flow_after_level[index];flow_track=level_music[index];flow_angle=0x4000;flow_advance=0;
  campaign_screen=PLAY;home_session=home_playing=1;ring_exit=0;
  tr2_audio_volume(title_music,title_effects);tr2_audio_level_music(level_music[index]);
+}
+static GLuint loading_picture;
+static LARGE_INTEGER loading_started;
+static int loading_begin(int index){
+ if(source_selected[0]!=1)return 1;
+ if(index<0 || index>=(int)level_count || !picture_load(loading_pictures[index],&loading_picture))return 0;
+ intro_active=2;intro_skip=0;QueryPerformanceCounter(&loading_started);
+ media_picture(loading_picture,4,3);SwapBuffers(host->dc);return 1;
+}
+static void loading_end(void){
+ if(!loading_picture)return;
+ LARGE_INTEGER now,frequency;QueryPerformanceFrequency(&frequency);
+ while(running){
+  pump();QueryPerformanceCounter(&now);
+  if((double)(now.QuadPart-loading_started.QuadPart)/frequency.QuadPart>=3.0)break;
+  media_picture(loading_picture,4,3);SwapBuffers(host->dc);
+  MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+ }
+ glDeleteTextures(1,&loading_picture);loading_picture=0;intro_active=intro_skip=0;
+ memset(home_keys,0,sizeof home_keys);pad_previous=~0u;
 }
 static int start_campaign_level(int index,int carry,int campaign_home){
  int movie=level_movie[index];
@@ -675,7 +850,8 @@ static int start_campaign_level(int index,int carry,int campaign_home){
   if(!running)return 1;
  }
  memset(home_keys,0,sizeof home_keys);
- if(!tr2_level_start(asset_root,level_files[index],index,entry_flags[index],entry_item[index],entry_extra[index],campaign_home,carry,launch_options,launch_weapons))return 0;
+ if(!loading_begin(index))return 0;
+ int loaded=tr2_level_start(asset_root,level_files[index],index,entry_flags[index],entry_item[index],entry_extra[index],campaign_home,carry,launch_options,launch_weapons);loading_end();if(!loaded)return 0;
  memset(launch_weapons,0,sizeof launch_weapons);
  tr2_level_rewards(rewards[index]);begin_level_flow(index);if(launch_options&TR2_AUTOSAVE)write_autosave();return 1;
 }
@@ -699,10 +875,14 @@ static int resume_level_flow(void){
     if(!tr2_level_open(asset_root,cut_files[cut],-1))return 0;
     campaign_screen=CUTSCENE;home_playing=1;tr2_audio_volume(title_music,title_effects);tr2_audio_cut_music(flow_track);return 1;
    }
-   case FLOW_RESULTS:flow_advance=1;open_level_results();return 1;
+   case FLOW_RESULTS:
+    flow_advance=1;
+    if(launch_options&TR2_SKIP_STATS)break;
+    open_level_results();return 1;
    case FLOW_FINALE:
     flow_advance=0;tr2_audio_cut_music(52);
     if(!credits_present())return 0;
+    if(launch_options&TR2_SKIP_STATS)break;
     if(running){home_playing=0;campaign_screen=FINAL_RESULTS;menu_reset();}return 1;
    case FLOW_END:
     if(flow_advance && current_level+1<(int)level_count)return start_campaign_level(current_level+1,1,0);
@@ -723,14 +903,16 @@ static int home_transition(void){
  memset(home_keys,0,sizeof home_keys);pad_previous=0;ring_held_key=0;
  if(transition==4){
   int index=slot_levels[slot_cursor];char path[MAX_PATH];slot_path(path,slot_cursor);
-  if(index<0 || index>=(int)level_count || !tr2_level_restore(asset_root,level_files[index],index,path)){slot_error=1;
+  int loaded=0;if(index>=0 && index<(int)level_count && loading_begin(index)){loaded=tr2_level_restore(asset_root,level_files[index],index,path);loading_end();}
+  if(!loaded){slot_error=1;
    ring_exit=0;ring_open=1;title_page=1;title_choice=0;campaign_screen=LOAD_SLOTS;
    RingItem *passport=ring_items+133;
    passport->lift=16;passport->frame=14;passport->display_frame=14;
    passport->yaw=menu_descriptor(133)->yaw;passport->closed=passport->lowering=0;
    ring_history=0;
    return 1;}
-  launch_options=tr2_level_world()->level->custom.options;audio_close();begin_level_flow(index);return 1;
+  launch_options=tr2_level_world()->level->custom.options;audio_close();begin_level_flow(index);
+  tr2_home_level_name(level_names[index],0);return 1;
  }
  if(transition==5){tr2_level_remember();return resume_level_flow();}
  if(transition==6)return resume_level_flow();

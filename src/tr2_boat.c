@@ -28,6 +28,7 @@ int tr2_player_object_contacts(const Tr2Level *l,Tr2Actor *a,uint32_t input,Tr2C
     for(uint32_t i=0;i<w->count;i++){
         /* LaraBaddieCollision (4136db) skips creatures once CreatureDie
            has cleared contact at the end of their death animation. */
+        if(tr2_no_enemies_hidden(l,w->objects[i].id))continue;
         if(tr2_object_intelligent(w->objects[i].id) && !(w->objects[i].pose.control.flags&32))continue;
         if(w->objects[i].id==13)tr2_snow_contact(l,w,(int)i,a,input,contact);
         else if(w->objects[i].id==14)tr2_boat_contact(l,w,(int)i,a,input,contact);
@@ -41,7 +42,7 @@ int tr2_player_object_contacts(const Tr2Level *l,Tr2Actor *a,uint32_t input,Tr2C
             Tr2Actor *sled=&w->objects[i].pose;
             if(tr2_object_overlap(l,sled,a,contact->radius) && tr2_touch(l,sled,51,a,0)){
                 if(contact->flags&8)tr2_object_push_bounds(l,sled,a,contact,sled->speed>0 && (contact->flags&16),0);
-                if(w->vehicle<0 && sled->speed>0){a->control.flags|=16;a->control.health-=100;}
+                if(w->vehicle<0 && sled->speed>0 && !tr2_invincible(l,a)){a->control.flags|=16;a->control.health-=100;}
             }
         }
         else if((w->objects[i].id==226 || w->objects[i].id==227))tr2_detonator_contact(l,w,w->objects+i,a,input,contact);
@@ -201,7 +202,7 @@ int tr2_boat_dynamics(const Tr2Level *l,Tr2Actor *a,Tr2Boat *b,Tr2Actor *rider,v
     if(slip || hit){
         int speed=tr2_asr(tr2_long((int64_t)(a->x-origin[0])*s+(int64_t)(a->z-origin[2])*c),14);
         if(rider && a->speed>95 && speed<a->speed-10){
-            rider->control.health=tr2_word(rider->control.health-tr2_asr(a->speed-speed,1));rider->control.flags|=16;
+            if(!tr2_invincible(l,rider)){rider->control.health=tr2_word(rider->control.health-tr2_asr(a->speed-speed,1));rider->control.flags|=16;}
             if(rider->event_count<16){int n=rider->event_count++;rider->event_kind[n]=5;rider->event_value[n]=31;}
         }
         if(slip){if(a->speed<=100)a->speed=tr2_word(speed);}

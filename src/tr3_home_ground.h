@@ -68,7 +68,7 @@ static int ground_collision(Tr3Home *h,unsigned keys,int angle,int old_x,int old
         ground_shift(h,&c);h->y+=c.mid.floor;return 1;
     }
     if((state==0 || state==1 || state==65 || state==73) && (keys&TR3_ACTION) && c.type==1 && !c.hit_static &&
-       (ground_vault(h,h->x,h->z) || ladder_mount(h,h->x,h->z))){if(h->animation==26)h->speed=animation_speed(h);return 1;}
+       (ground_vault_contact(h,h->x,h->z,&c) || ladder_mount(h,h->x,h->z))){if(h->animation==26)h->speed=animation_speed(h);return 1;}
     if(state==6 || state==7){
         if(ground_fall(h,c.mid.floor,100,0) || ground_slide(h,&c))return 1;
     }else if(state==2 || state==14 || state==20){
