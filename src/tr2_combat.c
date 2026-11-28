@@ -189,7 +189,7 @@ static int fire_weapon(const Tr2Level *l,Tr2World *w,Tr2Actor *a,const Tr2GunArm
     int clear=1;if(hit<0)clear=tr2_shot_los(l,&origin,&p,0,shot_rooms,&shot_room_count);
     int object=tr2_object_on_los(l,w,&origin,&p,shot_rooms,shot_room_count);
     if(object>=0 && w->objects[object].id==72)tr2_smash_window(l,w,w->objects+object);
-    if(object>=0 && w->objects[object].id==88)w->objects[object].active=w->objects[object].status=1;
+    if(object>=0 && w->objects[object].id==88){tr2_world_activate(w,object);w->objects[object].status=1;}
     if(hit>=0){Tr2Object *o=w->objects+g->target;g->hits++;w->inventory->kills+=tr2_player_damage(w,o,(weapon==4 || weapon==5 || weapon==9)?3:weapon==2?2:1);p.room=o->pose.room;tr2_blood(w,&p,o->pose.speed,o->pose.yaw);}
     else if(object<0 && !clear)tr2_ricochet(w,&p);
     return 1;

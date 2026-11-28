@@ -35,7 +35,7 @@ int tomb_effect_spawn(TombObjects *w,int id,const TombActor *a,int speed,int yaw
     for(int i=0;i<256;i++)if(!w->hazards->effects[i].active) {
         TombHazardEffect e={a->x,a->y,a->z,a->room,(int16_t)id,0,0,(int16_t)speed,(int16_t)yaw,1};
         if(id==164){w->hazards->random=w->hazards->random*1103515245u+12345u;e.frame=(int)((w->hazards->random>>10)&32767)*3/32768;e.counter=6;}
-        w->hazards->effects[i]=e;return i;
+        w->hazards->effects[i]=e;tomb_world_effect_created(w,i);return i;
     }
     return -1;
 }
@@ -50,7 +50,7 @@ int tomb_missile_spawn(TombObjects *w,int id,const TombActor *source,const TombA
     int16_t bounds[6];if(!tomb_visual_bounds(w->visual,lara,bounds))return -1;
     for(int j=0;j<256;j++)if(!w->hazards->effects[j].active){
         w->hazards->effects[j]=(TombHazardEffect){source->x,source->y,source->z,source->room,(int16_t)id,0,0,(int16_t)(id==172?250:220),0,1};
-        tomb_missile_aim(w->hazards->effects+j,lara,bounds,&w->enemies->random);
+        tomb_missile_aim(w->hazards->effects+j,lara,bounds,&w->enemies->random);tomb_world_effect_created(w,j);
         return j;
     }
     return -1;
@@ -131,7 +131,7 @@ int tomb_explode_meshes(TombObjects *w,const TombObject *o,const TombCreature *c
         int slot=-1;for(int j=0;j<TOMB_DART_CAPACITY;j++)if(!w->hazards->darts[j].item.active){slot=j;break;}if(slot<0)continue;
         int32_t pos[3]={0,0,0};if(!tomb_object_joint_joints(w->visual,o->object,&o->actor,c?c->pitch:0,c?c->roll:0,c?c->head:0,c?c->neck:0,(int)joint,pos,sine))return 0;
         TombDart *part=w->hazards->darts+slot;memset(part,0,sizeof *part);
-        part->item.object=168;part->item.active=1;part->item.timer=(int16_t)damage;TombActor *a=&part->item.actor;
+        part->item.object=168;part->item.active=1;tomb_world_dart_created(w,slot);part->item.timer=(int16_t)damage;TombActor *a=&part->item.actor;
         a->x=pos[0];a->y=pos[1];a->z=pos[2];a->room=o->actor.room;a->animation=(int16_t)(model.mesh_start+joint);
         a->yaw=tomb_word(((int)tomb_control_random(&w->enemies->random)-16384)*2);
         int shift=o->object==34?7:8;a->speed=(int16_t)(tomb_control_random(&w->enemies->random)>>shift);a->fall_speed=(int16_t)tomb_asr(-(int)tomb_control_random(&w->enemies->random),shift);
@@ -171,7 +171,7 @@ static int ember_tick(TombObjects *w,TombHazardEffect *e,TombAnimContext *ctx,To
 }
 int tomb_hazards_tick(TombObjects *w,TombAnimContext *c,TombActor *lara,int16_t *health) {
     if(!w->hazards)return 1;
-    for(int i=0;i<256;i++){TombHazardEffect *e=w->hazards->effects+i;int frames;
+    for(int i=0;i<256;i++){if(!tomb_world_selected(w->dispatch_effect,(size_t)i))continue;TombHazardEffect *e=w->hazards->effects+i;int frames;
         if(e->active && e->id==176){if(!ember_tick(w,e,c,lara,health))return 0;}
         else if(e->active && (e->id==172 || e->id==173)){if(!missile_tick(w,e,c,lara,health))return 0;}
         else if(e->active && e->id==166){if(!--e->counter)e->active=0;else e->speed=(int16_t)tomb_control_random(&w->enemies->random);}
@@ -179,14 +179,14 @@ int tomb_hazards_tick(TombObjects *w,TombAnimContext *c,TombActor *lara,int16_t 
     }
     /* New darts enter the active list at its head, and first move next tick. */
     for(int i=TOMB_DART_CAPACITY-1;i>=0;i--) {
-        TombDart *d=w->hazards->darts+i;if(!d->item.active)continue;
+        TombDart *d=w->hazards->darts+i;if(!d->item.active || !tomb_world_selected(w->dispatch_dart,(size_t)i))continue;
         if(d->item.object==168){if(!body_tick(w,d,c,lara,health))return 0;continue;}
         if(d->touching && !w->invincible){*health=tomb_word(*health-50);lara->flags|=16;w->hazards->hits++;tomb_effect_spawn(w,158,&d->item.actor,lara->speed,lara->yaw);}d->touching=0;
         if(!tomb_object_animate(&d->item,c))return 0;
         int32_t floor;if(!floor_at(w,&d->item.actor,&floor))return 0;
         if(d->item.actor.y>=floor){d->item.active=0;w->hazards->impacts++;tomb_effect_spawn(w,164,&d->item.actor,0,0);}
     }
-    for(size_t i=0;i<w->count;i++) {
+    for(size_t i=tomb_world_first(w->dispatch_item);i<tomb_world_end(w->dispatch_item,w->count);i++){
         TombObject *o=w->items+i;if(!o->active)continue;
         if(o->object==177){
             int fx=tomb_effect_spawn(w,176,&o->actor,0,0);if(fx>=0){TombHazardEffect *e=w->hazards->effects+fx;
@@ -217,7 +217,7 @@ int tomb_hazards_tick(TombObjects *w,TombAnimContext *c,TombActor *lara,int16_t 
             if(tomb_dart_emit(o,c,&a))for(int j=0;j<TOMB_DART_CAPACITY;j++)if(!w->hazards->darts[j].item.active) {
                 TombModel model;if(!tomb_visual_model(w->visual,39,&model))return 0;
                 a.animation=(int16_t)model.animation;a.frame=c->animations[a.animation].first_frame;a.current=a.goal=c->animations[a.animation].state;a.flags=35;
-                TombDart *d=w->hazards->darts+j;memset(d,0,sizeof *d);d->item=(TombObject){a,0,0,39,1};w->hazards->spawned++;
+                TombDart *d=w->hazards->darts+j;memset(d,0,sizeof *d);d->item=(TombObject){a,0,0,39,1};w->hazards->spawned++;tomb_world_dart_created(w,j);
                 tomb_effect_spawn(w,160,&a,0,0);if(c->event)c->event(c->user,5,151,&a);break;
             }
             if(!tomb_object_animate(o,c))return 0;

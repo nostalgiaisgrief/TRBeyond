@@ -70,6 +70,7 @@ typedef struct {
     int camera_previous_target;
     Tr2AssaultScores assault_scores;
 } Tr2World;
+void tr2_camera_control(const Tr2Level *l,const Tr2Actor *a);
 void tr2_blade78_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uint32_t touch);
 void tr2_finish_guarded(Tr2World *w,const Tr2Object *o,const Tr2Actor *a);
 int tr2_arrival_start(const Tr2Level *l,Tr2World *w,Tr2Actor *a,int extra);
@@ -226,12 +227,20 @@ uint64_t tr2_object_mesh_mask(const Tr2Object *object);
 int tr2_object_on_los(const Tr2Level *l,const Tr2World *w,const Tr2Position *s,const Tr2Position *t,const int *rooms,int count);
 void tr2_ricochet(Tr2World *w,const Tr2Position *p);
 void tr2_dragon_sparks(Tr2World *world,Tr2Object *object);
+void tr2_guard_spark(Tr2World *world,Tr2Object *object);
 void tr2_enemy_finish(Tr2World *w,int index);
 void tr2_target_info(const Tr2Level *l,Tr2World *w,const Tr2Actor *a);
 void tr2_new_target(const Tr2Level *l,Tr2World *w,const Tr2Actor *a);
 void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,const Tr2Look *look);
 void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2Look *look);
 void tr2_world_kill(Tr2World *w,int index);
+void tr2_world_activate(Tr2World *w,int index);
+void tr2_grenade_activate(Tr2World *w,int dart);
+void tr2_object_activate(const Tr2Level *l,Tr2Object *o);
+void tr2_world_deactivate(Tr2World *w,int index);
+int tr2_world_schedule_reset(Tr2World *w);
+void tr2_world_begin_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2Look *look);
+void tr2_winston_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara);
 void tr2_helicopter_tick(const Tr2Level *l,Tr2World *w,int index,const Tr2Actor *lara);
 #endif
 

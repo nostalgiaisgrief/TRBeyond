@@ -313,7 +313,7 @@ int tr2_detonator_use(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uin
     if(gong)a->yaw=tr2_word(a->yaw+32768);
     Tr2Object pose={0};pose.pose=*a;tr2_object_animate(l,&pose);*a=pose.pose;
     a->extra_animation=1;a->gun_status=1;
-    if(!gong)o->active=o->status=1;
+    if(!gong){tr2_object_activate(l,o);o->status=1;}
     else for(int i=0;i<TR2_MAX_DARTS;i++){
         Tr2Object *d=w->hazards->darts+i;const uint8_t *striker=tr2_model(l,225);
         if(d->active || !striker)continue;

@@ -58,7 +58,7 @@ void tomb_mummy_control(TombObject *o,TombCreature *c,const TombActor *lara){
 }
 /* Larson 0x327fc; Targetable 0x324e0 supplied by the runtime LOS service. */
 TombCreatureDecision tomb_larson_control(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int16_t turn,uint32_t *random,const TombAnimContext *ctx,int base,int targetable){
-    TombActor *a=&o->actor;TombCreatureDecision d={0,turn,0,0};int head=c->health>0 && i->ahead?i->angle:0;
+    TombActor *a=&o->actor;TombCreatureDecision d={.turn=turn};int head=c->health>0 && i->ahead?i->angle:0;
     if(c->health<=0){d.turn=0;if(a->current!=5){a->animation=(int16_t)(base+15);a->frame=ctx->animations[a->animation].first_frame;a->current=5;}}
     else switch(a->current){
     case 1:if(c->required)a->goal=c->required;else if(!c->mood)a->goal=tomb_control_random(random)<96?6:2;else a->goal=c->mood==2?3:2;break;
@@ -74,7 +74,7 @@ TombCreatureDecision tomb_larson_control(TombObject *o,TombCreature *c,const Tom
         else if(i->ahead && i->distance<0x900000){c->required=2;a->goal=1;}break;
     case 4:if(c->required)a->goal=c->required;else if(targetable)a->goal=7;else a->goal=1;break;
     case 7:if(!c->required){
-        if(i->distance<=0x3100000 && (int)tomb_control_random(random)<(0x3100000-i->distance)/0x620-0x2000)d.damage=50;
+        tomb_creature_shot(&d,random,i->distance,50,0);
         d.blood=1;c->required=4;
         }if(c->mood==2)c->required=1;break;
     default:break;
@@ -88,7 +88,7 @@ static int floor_at(TombObjects *w,TombActor *a,TombHeights *h){
     a->room=(int16_t)r.room;return 1;
 }
 int tomb_peru_hazards(TombObjects *w,TombAnimContext *ctx,TombActor *lara,int16_t *health){
-    for(size_t i=0;i<w->count;i++){
+    for(size_t i=tomb_world_first(w->dispatch_item);i<tomb_world_end(w->dispatch_item,w->count);i++){
         TombObject *o=w->items+i;TombActor *a=&o->actor;TombCreature *c=w->enemies->items+i;if(!o->active)continue;
         if(o->object==53){
             if(a->current==0){a->goal=1;a->flags|=8;}

@@ -445,11 +445,12 @@ void tr2_enemy_disable(Tr2World *w,int index){
     if((uint32_t)index>=w->count)return;
     for(int i=0;i<5;i++)if(w->creature_slots[i]==index)w->creature_slots[i]=-1;
     free(w->creatures[index].lot.nodes);memset(w->creatures+index,0,sizeof *w->creatures);
+    if(w->level && w->level->ai)w->level->ai->data[w->count+index]=-1;
 }
 /* CreatureDie 0x40f440: a finished corpse must never be triggered again. */
 void tr2_enemy_finish(Tr2World *w,int index){
     if((uint32_t)index>=w->count)return;Tr2Object *o=w->objects+index;
-    o->active=0;o->flags|=256;o->pose.control.health=-16384;o->pose.control.flags&=(uint16_t)~32u;
+    tr2_world_deactivate(w,index);o->flags|=256;o->pose.control.health=-16384;o->pose.control.flags&=(uint16_t)~32u;
     tr2_enemy_disable(w,index);
     tr2_carried_drop(w,index);
 }
@@ -520,7 +521,7 @@ int tr2_enemy_enable(const Tr2Level *l,Tr2World *w,int index){
         }
     }
     if(lot->nodes)return 1;
-    if((o->id<15 || o->id>18) && o->id!=20 && o->id!=21 && o->id!=25 && o->id!=28 && o->id!=29 && o->id!=30 && o->id!=31 && o->id!=34 && o->id!=32 && o->id!=33 && o->id!=36 && o->id!=38 && !tr2_xian_enemy(o->id) && !tr2_tibetan_enemy(o->id) && o->id!=47 && o->id!=49 && o->id!=50 && o->id!=51 && o->id!=39 && o->id!=214)return 0;
+    if((o->id<15 || o->id>18) && o->id!=20 && o->id!=21 && o->id!=25 && o->id!=28 && o->id!=29 && o->id!=30 && o->id!=31 && o->id!=34 && o->id!=32 && o->id!=33 && o->id!=36 && o->id!=38 && !tr2_xian_enemy(o->id) && !tr2_tibetan_enemy(o->id) && o->id!=47 && o->id!=49 && o->id!=50 && o->id!=51 && o->id!=39 && o->id!=214 && o->id!=260)return 0;
     int box=box_at(l,&o->pose);if(box<0)return 0;
     int slot=tr2_creature_slot(w,index,o->status==0 || o->id==51);if(slot<0)return 0;
     lot->nodes=calloc(l->boxes.count,sizeof *lot->nodes);if(!lot->nodes)return 0;
@@ -758,7 +759,18 @@ static Tr2Actor *monastery_target(Tr2World *w,Tr2Object *o,Tr2Actor *lara){
         int d=target_distance(&t->pose,&o->pose);
         if(d<distance){distance=d;best=&t->pose;}
     }
-    if((!monk || o->linked[1]) && target_distance(lara,&o->pose)<distance)best=lara;
+    if((!monk || o->linked[1]) && target_distance(lara,&o->pose)<distance){best=lara;distance=target_distance(lara,&o->pose);}
+    /* GetBaddieTarget 41050b. Preserve the executable's unusual >= branch. */
+    Tr2AiState *state=w->level?w->level->ai:NULL;
+    if(state && state->count==w->count){
+        int *previous=state->data+w->count+(o-w->objects),old=*previous;
+        if((uint32_t)old<w->count){
+            Tr2Actor *target=old==w->level->lara?lara:&w->objects[old].pose;
+            if(w->objects[old].status==1 && target_distance(target,&o->pose)>=tr2_long((int64_t)distance+0x400000))return target;
+        }
+        *previous=best==lara?w->level->lara:-1;
+        if(best && best!=lara)for(uint32_t i=0;i<w->count;i++)if(best==&w->objects[i].pose){*previous=(int)i;break;}
+    }
     return best;
 }
 static void bite_blood(const Tr2Level *l,Tr2World *w,Tr2Object *o,int joint,int x,int y,int z){
@@ -799,7 +811,7 @@ static void monk_control(Tr2World *w,Tr2Object *o,Tr2Creature *c,const Tr2EnemyI
         else if(c->mood!=2 && near)a->goal=enemy_random(&w->random_state)<16384?1:11;
         else if(c->mood!=2 && i->ahead && i->distance<0x900000)a->goal=10;
         break;
-    case 8:a->goal=near?6:11;break;
+    case 8:a->goal=i->ahead && i->distance<=0x40000?6:11;break;
     case 4:case 5:case 6:case 7:case 10:
         if(!target || (c->attack&0xf000))break;
         if(target==lara ? (touch&0x4000)!=0 :
@@ -891,6 +903,9 @@ static void tibetan_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor 
         Tr2Actor *view=target?target:lara;
         int enemy_box;Tr2EnemyInfo info;
         if(!tr2_enemy_info(l,&c->lot,a,view,o->id==45?100:0,&info,&box,&enemy_box))return;
+        /* AIInfo 40e3df keeps Lara's geometry but reports no attack distance
+           when GetBaddieTarget has no eligible enemy. */
+        if(!target)info.distance=INT32_MAX;
         if(target)tr2_enemy_target(l,c,a,view,box,enemy_box,o->id!=48,info.distance,&w->random_state);
         else{
             Tr2Actor idle=*view;idle.control.health=0;

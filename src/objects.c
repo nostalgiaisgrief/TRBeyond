@@ -2,6 +2,7 @@
    Switch/door control lives here; bridges use height callbacks and the Caves
    falling-floor/dart controllers live in hazards.c. */
 #include "objects.h"
+#include "playtest.h"
 #include "fixed.h"
 #include "hazards.h"
 #include "enemies.h"
@@ -251,6 +252,11 @@ int tomb_objects_init_session(TombObjects *w,TombLevel *l,const TombVisual *v,in
     w->current=calloc(1,sizeof *w->current);if(!w->current)goto fail;
     w->current->nodes=calloc(l->box_count+1,sizeof *w->current->nodes);if(!w->current->nodes)goto fail;
     tomb_current_reset(w);
+    w->item_order.count=w->count+TOMB_DART_CAPACITY;w->effect_order.count=256+TOMB_DART_CAPACITY;
+    w->item_order.next=malloc(w->item_order.count*sizeof(int));w->item_order.linked=calloc(w->item_order.count,1);
+    w->effect_order.next=malloc(w->effect_order.count*sizeof(int));w->effect_order.linked=calloc(w->effect_order.count,1);
+    if(!w->item_order.next || !w->item_order.linked || !w->effect_order.next || !w->effect_order.linked)goto fail;
+    tomb_world_rebuild(w);
     return 1;
 fail:tomb_objects_free(w);return 0;
 }
@@ -280,10 +286,12 @@ void tomb_objects_reset(TombObjects *w) {
     for(size_t i=w->source_count;i<w->count;i++){memset(w->level->items+i,0,sizeof *w->level->items);w->level->items[i].object=-1;}
     for(size_t i=0;i<w->count;i++){item_reset(w,i);if(is_door(w->items[i].object) && w->doors[i].count)door_set(w,w->doors+i,0);else if((w->items[i].object>=48 && w->items[i].object<=51) || w->items[i].object==52){w->doors[i].count=0;if((w->items[i].actor.flags&6)!=6)tomb_block_floor(w,i,w->items[i].object==52?-2048:-1024);}}
     tomb_enemies_reset(w);if(!tomb_atlantean_spawners_init(w))++w->deferred_actions;
+    tomb_world_rebuild(w);
 }
 void tomb_objects_free(TombObjects *w) {
     if(w->level)restore(w);
     if(w->current){tomb_navigation_free(w->current);free(w->current);}
+    free(w->item_order.next);free(w->item_order.linked);free(w->effect_order.next);free(w->effect_order.linked);
     tomb_enemies_free(w);free(w->pickup_claims);free(w->items);free(w->doors);free(w->box_overlap);free(w->hazards);free(w->progress);free(w->peru);if(w->level)w->level->item_count=w->source_count;memset(w,0,sizeof *w);
 }
 int tomb_objects_spawn(TombObjects *w,int object,const TombActor *origin){
@@ -297,9 +305,9 @@ int tomb_objects_spawn(TombObjects *w,int object,const TombActor *origin){
     return -1;
 }
 int tomb_objects_tick(TombObjects *w,TombAnimContext *c) {
-    /* Active list insertion is at its head in DOS: descending activation order
-       is immaterial to these independent doors; switch timing still runs before Lara. */
-    for(size_t i=0;i<w->count;i++) {
+    /* The world dispatcher selects a single controller; zero selection is
+       retained for standalone controller regression fixtures. */
+    for(size_t i=tomb_world_first(w->dispatch_item);i<tomb_world_end(w->dispatch_item,w->count);i++){
         TombObject *o=w->items+i;if(!o->active)continue;
         if(o->object==83){if(!tomb_object_animate(o,c))return 0;continue;}
         if(o->object==47 || o->object==52 || (o->object>=74 && o->object<=76)){if(!tomb_peru_tick(w,i,c))return 0;continue;}
@@ -333,7 +341,7 @@ int tomb_objects_interact(TombObjects *w,TombActor *a,TombAnimContext *c,uint32_
         unsigned budget=120;while(a->current!=goal && budget--)if(!tomb_animate(a,c))return 0;
         if(a->current!=goal)return 0;
         a->goal=2;c->weapon_status=1;o->actor.goal=o->actor.current==1?0:1;
-        o->active=1;o->actor.flags=(o->actor.flags&~6u)|3;
+        o->active=1;tomb_world_activate(w,i);o->actor.flags=(o->actor.flags&~6u)|3;
         if(!tomb_object_animate(o,c))return 0;
         return 1;
     }
@@ -429,7 +437,7 @@ static int trigger_group_member(TombObjects *w,size_t index,int grounded,int hea
             if(word&0x8000)break;
             continue;
         }
-        if(action==0 && tomb_object_supported(w->items[id].object) && !tomb_enemy_object(w->items[id].object))tomb_object_trigger(w->items+id,(int)type,flags);
+        if(action==0 && tomb_object_supported(w->items[id].object) && !tomb_enemy_object(w->items[id].object)){tomb_object_trigger(w->items+id,(int)type,flags);tomb_world_activate(w,id);}
         else if(action==0 && tomb_enemy_object(w->items[id].object))tomb_enemies_trigger(w,id,(int)type,flags);
         else if(action==1) {
             word=l->floor_data[at++];
@@ -474,3 +482,98 @@ int tomb_objects_trigger_keys(TombObjects *w,size_t index,int grounded,int weapo
 int tomb_objects_trigger_camera(TombObjects *w,size_t index,int grounded,int weapon,int mode){return trigger(w,index,grounded,0,weapon,mode,0);}
 
 int tomb_objects_trigger_activated(TombObjects *w,size_t index){return trigger(w,index,1,0,0,0,1);}
+/* DOS Add/RemoveActiveItem (24b50/24a30), ControlPhase (16f09).
+   Keep removed next links intact: the dispatcher caches next before a callback. */
+void tomb_active_insert(TombActiveOrder *list,int id){
+    if(!list->linked || id<0 || (size_t)id>=list->count || list->linked[id])return;
+    list->next[id]=list->head;list->head=id;list->linked[id]=1;
+}
+void tomb_active_remove(TombActiveOrder *list,int id){
+    if(!list->linked || id<0 || (size_t)id>=list->count || !list->linked[id])return;
+    int *link=&list->head;
+    while(*link>=0 && *link!=id)link=list->next+*link;
+    if(*link==id)*link=list->next[id];
+    list->linked[id]=0;
+}
+void tomb_world_activate(TombObjects *w,size_t id){
+    if(id<w->count && w->items[id].active)tomb_active_insert(&w->item_order,(int)id);
+}
+void tomb_world_effect_created(TombObjects *w,int id){
+    tomb_active_remove(&w->effect_order,id);tomb_active_insert(&w->effect_order,id);
+}
+void tomb_world_dart_created(TombObjects *w,int id){
+    tomb_active_remove(&w->item_order,(int)w->count+id);
+    tomb_active_remove(&w->effect_order,256+id);
+    if(w->hazards->darts[id].item.object==168)tomb_active_insert(&w->effect_order,256+id);
+    else tomb_active_insert(&w->item_order,(int)w->count+id);
+}
+void tomb_world_sync(TombObjects *w){
+    if(!w->item_order.linked || !w->effect_order.linked)return;
+    for(size_t i=0;i<w->count;i++){
+        if(w->items[i].active)tomb_world_activate(w,i);
+        else tomb_active_remove(&w->item_order,(int)i);
+    }
+    for(int i=0;i<256;i++){
+        if(w->hazards->effects[i].active)tomb_active_insert(&w->effect_order,i);
+        else tomb_active_remove(&w->effect_order,i);
+    }
+    for(int i=0;i<TOMB_DART_CAPACITY;i++){
+        const TombObject *o=&w->hazards->darts[i].item;
+        if(o->active && o->object==39)tomb_active_insert(&w->item_order,(int)w->count+i);
+        else tomb_active_remove(&w->item_order,(int)w->count+i);
+        if(o->active && o->object==168)tomb_active_insert(&w->effect_order,256+i);
+        else tomb_active_remove(&w->effect_order,256+i);
+    }
+}
+void tomb_world_rebuild(TombObjects *w){
+    w->dispatch_item=w->dispatch_effect=w->dispatch_dart=0;
+    TombActiveOrder *lists[2]={&w->item_order,&w->effect_order};
+    for(int k=0;k<2;k++){
+        TombActiveOrder *l=lists[k];l->head=-1;
+        if(l->next)for(size_t i=0;i<l->count;i++)l->next[i]=-1;
+        if(l->linked)memset(l->linked,0,l->count);
+    }
+    tomb_world_sync(w);
+}
+static int world_item_control(TombPlaytest *p,int id){
+    TombObjects *w=p->objects;
+    switch(w->items[id].object){
+    case 6:case 145:case 170:case 180:case 183:return tomb_late_world_tick(p);
+    case 42:case 179:return tomb_midas_tick(p);
+    case 43:case 44:case 46:return tomb_folly_tick(p);
+    case 161:case 163:case 181:return tomb_atlantean_spawners_tick(w,&p->animation,&p->lara.actor);
+    case 38:case 53:return tomb_peru_hazards(w,&p->animation,&p->lara.actor,&p->lara.health);
+    case 35:case 36:case 40:case 177:return tomb_hazards_tick(w,&p->animation,&p->lara.actor,&p->lara.health);
+    default:
+        if(tomb_enemy_object(w->items[id].object))return tomb_enemies_tick(w,&p->animation,&p->lara);
+        return tomb_objects_tick(w,&p->animation);
+    }
+}
+int tomb_world_tick(TombPlaytest *p){
+    TombObjects *w=p->objects;if(!w)return 1;
+    tomb_world_sync(w);
+    int ok=1;
+    for(int phase=0;phase<2 && ok;phase++){
+        TombActiveOrder *list=phase?&w->effect_order:&w->item_order;
+        int id=list->head;
+        /* Entries inserted at the head during this traversal wait until its
+           next pass. Effects created by items precede the effect-pass start. */
+        while(id>=0 && ok){
+            int next=list->next[id];
+            if(w->control_trace)w->control_trace(w->control_trace_user,phase,id);
+            w->dispatch_item=w->dispatch_effect=w->dispatch_dart=-1;
+            if(!phase && (size_t)id<w->count){
+                w->dispatch_item=id+1;
+                ok=world_item_control(p,id);
+            }else{
+                if(phase && id<256)w->dispatch_effect=id+1;
+                else w->dispatch_dart=id-(phase?256:(int)w->count)+1;
+                ok=phase && id<256 && w->hazards->effects[id].id==178?tomb_midas_tick(p):
+                    tomb_hazards_tick(w,&p->animation,&p->lara.actor,&p->lara.health);
+            }
+            tomb_world_sync(w);id=next;
+        }
+    }
+    w->dispatch_item=w->dispatch_effect=w->dispatch_dart=0;
+    return ok;
+}

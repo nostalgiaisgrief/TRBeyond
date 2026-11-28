@@ -101,6 +101,8 @@ int tr2_air_control(const Tr2Level *l,Tr2Actor *actor,uint32_t input);
 int tr2_air_collision(const Tr2Level *l,Tr2Actor *actor,Tr2Contact *contact,uint32_t input);
 void tr2_ground_tick(const Tr2Level *l,Tr2Actor *actor,uint32_t input);
 void tr2_ground_control(const Tr2Level *l,Tr2Actor *actor,uint32_t input);
+uint16_t tr2_action_contact_flags(int state,uint16_t flags);
+void tr2_flare_pickup_control(const Tr2Level *l,Tr2Actor *actor);
 int tr2_contact(const Tr2Level *l,const Tr2Actor *actor,Tr2Contact *contact,int height,int statics);
 int tr2_contact_body(const Tr2Level *l,const Tr2Actor *query,Tr2Contact *contact,int height,int statics,int body_y);
 int tr2_static_contact(const Tr2Level *l,const Tr2Actor *actor,Tr2Contact *contact,int height,int room);

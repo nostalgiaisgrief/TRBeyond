@@ -40,13 +40,13 @@ int tomb_enemies_activate(TombObjects *w,size_t id,int always) {
         w->items[e->slots[use]].actor.flags|=6;tomb_navigation_free(e->navigation+use);e->slots[use]=-1;
     }
     TombCreature *c=e->items+id;c->head=c->neck=c->flags=0;c->maximum_turn=182;c->mood=0;
-    if(!tomb_navigation_init(e->navigation+use,w->level,&w->items[id].actor,w->items[id].object))return 0;
+    if(!tomb_navigation_init_state(e->navigation+use,w->level,&w->items[id].actor,w->items[id].object,w->peru && w->peru->flipped))return 0;
     e->slots[use]=(int)id;return 1;
 }
 static void add(TombObjects *w,size_t id) {
     TombEnemies *e=w->enemies;
     for(int at=e->head;at>=0;at=e->next[at])if(at==(int)id)return;
-    e->next[id]=e->head;e->head=(int)id;w->items[id].active=1;w->items[id].actor.flags|=1;
+    e->next[id]=e->head;e->head=(int)id;w->items[id].active=1;w->items[id].actor.flags|=1;tomb_world_activate(w,id);
 }
 static int removable_enemy(int object){return object!=145 && tomb_enemy_object(object);}
 static int skip_enemy(TombObjects *w,size_t id){
@@ -264,8 +264,15 @@ int tomb_enemies_tick(TombObjects *w,TombAnimContext *ctx,TombLaraStart *primary
     TombEnemies *e=w->enemies;if(!e)return 1;
     tomb_enemies_room_sync(w);
     int previous=-1,index=e->head;
-    while(index>=0) {
+    if(w->dispatch_item<0)return 1;
+    int selected=w->dispatch_item-1;
+    if(w->dispatch_item>0){
+        if(!tomb_enemy_object(w->items[selected].object))return 1;
+        while(index>=0 && index!=selected){previous=index;index=e->next[index];}
+    }
+    while(index>=0 && (w->dispatch_item<=0 || index==selected)) {
         TombObject *o=w->items+index;TombCreature *c=e->items+index;int next=e->next[index];
+        if(!tomb_world_selected(w->dispatch_item,(size_t)index)){previous=index;index=next;continue;}
         TombLaraStart *lara=primary;
         if(o->object==6 || o->object==145){previous=index;index=next;continue;}
         /* Only one non-final Pierre encounter can own the active slot. The
@@ -310,7 +317,8 @@ int tomb_enemies_tick(TombObjects *w,TombAnimContext *ctx,TombLaraStart *primary
         }
         if(o->object==28 && !(o->flags&0x100) && c->health<=40){c->health=40;c->flags++;}
         if(c->health>0 || (o->object==33 && c->health<=-16384)) {
-            int16_t bounds[6];if(!tomb_visual_bounds(w->visual,&lara->actor,bounds))return 0;
+            TombPose target_pose;if(!tomb_object_pose(w->visual,&lara->actor,&target_pose))return 0;
+            const int16_t *bounds=target_pose.bounds;
             if(o->object==33 || (o->object>=20 && o->object<=22)){n->step=256;n->drop=-256;n->fly=0;}
             tomb_creature_info(&info,c,n,w->level,&o->actor,o->object,&lara->actor,ctx->sine_quarter);
             if(((o->object>=30 && o->object<=33) || (o->object>=20 && o->object<=23) || o->object==27 || o->object==28) && info.ahead && info.distance<0x3100000){TombCameraPoint from={o->actor.x,o->actor.y-768,o->actor.z,o->actor.room},to={lara->actor.x,lara->actor.y-768,lara->actor.z,lara->actor.room};targetable=tomb_dos_camera_los(w->level,&from,&to,0);}
@@ -375,22 +383,22 @@ int tomb_enemies_tick(TombObjects *w,TombAnimContext *ctx,TombLaraStart *primary
                 if(d.blood==174)for(int extra=0;extra<2;extra++){fx=tomb_missile_spawn(w,173,&source,&lara->actor,ctx->sine_quarter);if(fx>=0)w->hazards->effects[fx].yaw=tomb_word(w->hazards->effects[fx].yaw+((int)tomb_control_random(&e->random)-16384)/4);}
             }
         }else if((o->object==27 || o->object==28 || (o->object>=30 && o->object<=32)) && d.blood){
-            if(d.damage && ctx->event)ctx->event(ctx->user,5,50,&lara->actor);
-            if(d.damage){
-                int joint=tomb_control_random(&e->random)*25/32767;
+            for(int gun=0;gun<(o->object==28 || o->object==30 || o->object==31?2:1);gun++){
+            if(o->object>=30 && !(d.blood&(1<<gun)))continue;
+            if(d.damage && d.hit_joint[gun]){
+                if(ctx->event)ctx->event(ctx->user,5,50,&lara->actor);
+                int joint=d.hit_joint[gun]-1;
                 int32_t point[3]={0,0,0};TombActor blood=lara->actor;
                 if(joint<15 && tomb_object_joint(w->visual,0,&lara->actor,lara->pitch,lara->lean,0,joint,point,ctx->sine_quarter)){blood.x=point[0];blood.y=point[1];blood.z=point[2];}
                 tomb_effect_spawn(w,158,&blood,lara->actor.speed,lara->actor.yaw);
             }
-            for(int gun=0;gun<(o->object==28 || o->object==30 || o->object==31?2:1);gun++){
-            if(o->object>=30 && !(d.blood&(1<<gun)))continue;
             int32_t muzzle[3]={o->object==28?(gun?-57:60):-60,o->object==28?200:170,0};
             int joint=o->object==28 && !gun?11:14;
             if(o->object==30){muzzle[0]=0;muzzle[1]=150;muzzle[2]=gun?37:34;joint=gun?4:7;}
             if(o->object==31){muzzle[0]=gun?-2:1;muzzle[1]=200;muzzle[2]=gun?40:41;joint=gun?8:5;}
             if(o->object==32){muzzle[0]=-20;muzzle[1]=440;muzzle[2]=20;joint=9;}
             if(tomb_object_joint(w->visual,o->object,&o->actor,c->pitch,c->roll,c->head,joint,muzzle,ctx->sine_quarter))for(int j=0;j<256;j++)if(!w->hazards->effects[j].active){
-                w->hazards->effects[j]=(TombHazardEffect){muzzle[0],muzzle[1],muzzle[2],o->actor.room,166,0,3,0,tomb_word(o->actor.yaw+info.angle),1};break;
+                w->hazards->effects[j]=(TombHazardEffect){muzzle[0],muzzle[1],muzzle[2],o->actor.room,166,0,3,0,tomb_word(o->actor.yaw+info.angle),1};tomb_world_effect_created(w,j);break;
             }
             }
         }else if(d.blood){

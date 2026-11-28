@@ -27,6 +27,16 @@ static void blend(const float *a,const float *b,double t,float *out){
     out[8]=(float)(2*(x*z+w*y));out[9]=(float)(2*(y*z-w*x));out[10]=(float)(1-2*(x*x+y*y));out[11]=0;
     for(int i=12;i<15;i++)out[i]=(float)(a[i]+t*(b[i]-a[i]));out[15]=1;
 }
+static void rotation_yxz(const double a[3],float m[16]){
+    double sx=sin(a[0]),cx=cos(a[0]),sy=sin(a[1]),cy=cos(a[1]),sz=sin(a[2]),cz=cos(a[2]);
+    memset(m,0,16*sizeof *m);m[15]=1;
+    m[0]=(float)(cy*cz+sy*sx*sz);m[4]=(float)(-cy*sz+sy*sx*cz);m[8]=(float)(sy*cx);
+    m[1]=(float)(cx*sz);m[5]=(float)(cx*cz);m[9]=(float)-sx;
+    m[2]=(float)(-sy*cz+cy*sx*sz);m[6]=(float)(sy*sz+cy*sx*cz);m[10]=(float)(cy*cx);
+}
+void tomb_render_interpolate_yxz(const double a[3],const double b[3],double alpha,float out[16]){
+    float first[16],second[16];rotation_yxz(a,first);rotation_yxz(b,second);blend(first,second,alpha,out);
+}
 static void multiply(const float *a,const float *b,float *out){
     for(int col=0;col<4;col++)for(int row=0;row<4;row++){
         double sum=0;for(int k=0;k<4;k++)sum+=(double)a[k*4+row]*b[col*4+k];out[col*4+row]=(float)sum;

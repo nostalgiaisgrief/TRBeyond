@@ -24,6 +24,25 @@ static uint32_t layout_variant(int version,int runtime_vr){size_t sizes[]={(vers
 }
 static uint32_t layout(int version){return layout_variant(version,0);}
 static void chunk(Stream *s,void *p,size_t n){if(!s->ok || n>s->size-s->at){s->ok=0;return;}if(s->mode==0)memcpy(s->data+s->at,p,n);else if(s->mode==2)memcpy(p,s->data+s->at,n);s->at+=n;}
+/* v16 preserves active-list ordering independently of pointer-bearing runtime data. */
+static void order_state(Stream *s,TombActiveOrder *list){
+    int head=list->head;
+    int *next=malloc(list->count*sizeof *next);
+    unsigned char *linked=malloc(list->count),*seen=calloc(list->count,1);
+    if(!next || !linked || !seen){free(next);free(linked);free(seen);s->ok=0;return;}
+    memcpy(next,list->next,list->count*sizeof *next);memcpy(linked,list->linked,list->count);
+    chunk(s,&head,sizeof head);chunk(s,next,list->count*sizeof *next);chunk(s,linked,list->count);
+    int at=head;
+    while(s->ok && at!=-1){
+        if(at<0 || (size_t)at>=list->count || seen[at] || linked[at]!=1){s->ok=0;break;}
+        seen[at]=1;at=next[at];
+    }
+    for(size_t i=0;s->ok && i<list->count;i++){
+        if(linked[i]>1 || linked[i]!=seen[i] || next[i]<-1 || (next[i]>=0 && (size_t)next[i]>=list->count))s->ok=0;
+    }
+    if(s->ok && s->mode==2){list->head=head;memcpy(list->next,next,list->count*sizeof *next);memcpy(list->linked,linked,list->count);}
+    free(next);free(linked);free(seen);
+}
 /* v1..14 stored the 168-byte gym record before separate PS1 trigger history. */
 _Static_assert(offsetof(TombGym,last_music_trigger)==168,"Legacy gym layout");
 _Static_assert(sizeof(TombGym)==176,"Current gym layout");
@@ -83,11 +102,12 @@ static void state(Stream *s,TombPlaytest *p,TombObjects *w,TombFollowCamera *c,T
   chunk(s,&n->head,sizeof *n-offsetof(TombNavigation,head));
   chunk(s,n->nodes,(w->level->box_count+1)*sizeof *n->nodes);
  }else if(s->mode==2)tomb_current_reset(w);
+ if(s->version>=16){order_state(s,&w->item_order);order_state(s,&w->effect_order);}
 }
 #undef FIELD
 static unsigned char *read_file(const char *path,Header *h){
  FILE *f=fopen(path,"rb");if(!f)return NULL;
- if(fread(h,sizeof *h,1,f)!=1 || memcmp(h->magic,"TOMBSV1",8) || (h->version!=1 && h->version!=2 && h->version!=3 && h->version!=4 && h->version!=5 && h->version!=6 && h->version!=7 && h->version!=8 && h->version!=9 && h->version!=10 && h->version!=11 && h->version!=12 && h->version!=13 && h->version!=14 && h->version!=15) || (h->layout!=layout((int)h->version) && h->layout!=layout_variant((int)h->version,1)) || h->level>19 || !h->bytes || h->bytes>SAVE_LIMIT){fclose(f);return NULL;}
+ if(fread(h,sizeof *h,1,f)!=1 || memcmp(h->magic,"TOMBSV1",8) || (h->version!=1 && h->version!=2 && h->version!=3 && h->version!=4 && h->version!=5 && h->version!=6 && h->version!=7 && h->version!=8 && h->version!=9 && h->version!=10 && h->version!=11 && h->version!=12 && h->version!=13 && h->version!=14 && h->version!=15 && h->version!=16) || (h->layout!=layout((int)h->version) && h->layout!=layout_variant((int)h->version,1)) || h->level>19 || !h->bytes || h->bytes>SAVE_LIMIT){fclose(f);return NULL;}
  unsigned char *data=malloc(h->bytes);if(!data){fclose(f);return NULL;}
  int ok=fread(data,1,h->bytes,f)==h->bytes && fgetc(f)==EOF && hash(data,h->bytes)==h->checksum;fclose(f);if(!ok){free(data);return NULL;}return data;
 }
@@ -95,8 +115,9 @@ int tomb_save_level(const char *path){Header h;unsigned char *data=read_file(pat
 static int write_state(const char *path,int number,const TombPlaytest *p,const TombObjects *w,const TombFollowCamera *c,const TombInventory *baseline){
  if(number<0 || number>19 || !p || p->lara.health<=0 || !w || w->progress->complete)return 0;
  unsigned char *data=malloc(SAVE_LIMIT);if(!data)return 0;
- Stream s={data,0,SAVE_LIMIT,0,1,15};state(&s,(TombPlaytest *)p,(TombObjects *)w,(TombFollowCamera *)c,(TombInventory *)baseline);
- Header h={{'T','O','M','B','S','V','1',0},15,layout(15),(uint32_t)number,hash(w->level->file_data,w->level->file_size),(uint32_t)s.at,hash(data,s.at)};
+ tomb_world_sync((TombObjects *)w);
+ Stream s={data,0,SAVE_LIMIT,0,1,16};state(&s,(TombPlaytest *)p,(TombObjects *)w,(TombFollowCamera *)c,(TombInventory *)baseline);
+ Header h={{'T','O','M','B','S','V','1',0},16,layout(16),(uint32_t)number,hash(w->level->file_data,w->level->file_size),(uint32_t)s.at,hash(data,s.at)};
  char temp[MAX_PATH];if(snprintf(temp,sizeof temp,"%s.tmp",path)>=(int)sizeof temp){free(data);return 0;}
  FILE *f=s.ok?fopen(temp,"wb"):NULL;int ok=f && fwrite(&h,sizeof h,1,f)==1 && fwrite(data,1,s.at,f)==s.at;
  if(f && fclose(f))ok=0;free(data);if(ok)ok=MoveFileExA(temp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;if(!ok)DeleteFileA(temp);return ok;
@@ -129,9 +150,19 @@ int tomb_save_level_start_write(const char *path,int number,const TombPlaytest *
 int tomb_save_crystal_write(const char *path,int number,const TombPlaytest *p,TombObjects *w,const TombFollowCamera *c,const TombInventory *baseline,int item){
  if(item<0 || tomb_save_crystal_find(p,w)!=item)return 0;
  TombObject *o=w->items+item;TombObject before=*o;
+ int previous=-1,at=w->item_order.head;
+ while(at>=0 && at!=item){previous=at;at=w->item_order.next[at];}
+ int old_next=at>=0?w->item_order.next[item]:-1;
  /* Include consumption in the snapshot, but roll back if atomic replacement fails. */
  o->actor.flags=(o->actor.flags&~6u)|6;o->active=0;
- int ok=write_state(path,number,p,w,c,baseline);if(!ok)*o=before;
+ int ok=write_state(path,number,p,w,c,baseline);
+ if(!ok){
+  *o=before;
+  if(at>=0 && !w->item_order.linked[item]){
+   w->item_order.linked[item]=1;w->item_order.next[item]=old_next;
+   if(previous<0)w->item_order.head=item;else w->item_order.next[previous]=item;
+  }
+ }
  return ok;
 }
 int tomb_save_read(const char *path,int number,TombPlaytest *p,TombObjects *w,TombFollowCamera *c,TombInventory *baseline){
@@ -176,5 +207,7 @@ int tomb_save_read(const char *path,int number,TombPlaytest *p,TombObjects *w,To
  }
  w->invincible=(p->gameplay_options&TOMB_INVINCIBLE)!=0;
  w->no_enemies=(p->gameplay_options&TOMB_NO_ENEMIES)!=0;
+ if(h.version<16)tomb_world_rebuild(w);
+ w->dispatch_item=w->dispatch_effect=w->dispatch_dart=0;
  p->sound_count=0;p->status="Game loaded";return s.ok;
 }

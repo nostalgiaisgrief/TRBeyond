@@ -504,7 +504,12 @@ static void update_camera(double dt) {
     TombActor focus=subject->lara.actor;int object=0;TombCameraRequest r=subject->camera_request;
     r.pitch=subject->lara.pitch;r.angle=tomb_word((int)r.angle+(int)(orbit*10430.378350470453));
     if(distance!=1536)r.distance=(int32_t)distance;
-    if(objects.camera.active && (objects.camera.active==5 || !(r.flags&(TOMB_CAMERA_COMBAT|TOMB_CAMERA_LOOK)))) {
+    /* DOS moving-lava death shot: chase the object, without a fixed-camera
+       record. The direct request stores item index + 1 so item zero is valid. */
+    if(r.flags==3 && r.fixed_index<0 && r.item_target>0 && (size_t)(r.item_target-1)<objects.count) {
+        const TombObject *o=objects.items+(r.item_target-1);
+        focus=o->actor;object=o->object;r.pitch=0;r.item_target=1;
+    } else if(objects.camera.active && (objects.camera.active==5 || !(r.flags&(TOMB_CAMERA_COMBAT|TOMB_CAMERA_LOOK)))) {
         if(objects.camera.active==5)r.flags&=~(TOMB_CAMERA_COMBAT|TOMB_CAMERA_LOOK);
         r.fixed_index=(int16_t)objects.camera.index;r.speed=objects.camera.speed;
         if(objects.camera.target>=0) {

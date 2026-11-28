@@ -18,7 +18,7 @@ int tr2_boat_contact(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *a,uint32_
     tr2_set_animation(l,a,tr2_u16(m+16)+offset,0);a->control.current=a->control.goal=0;
     a->control.water_status=0;a->control.flags&=(uint16_t)~8u;a->x=p->x;a->y=p->y-5;a->z=p->z;a->yaw=p->yaw;
     a->pitch=a->control.roll=a->speed=a->fall_speed=0;a->room=p->room;
-    w->vehicle=index;rider_animate(l,a);o->active=o->status=1;return 1;
+    w->vehicle=index;rider_animate(l,a);tr2_object_activate(l,o);o->status=1;return 1;
 }
 int tr2_player_object_contacts(const Tr2Level *l,Tr2Actor *a,uint32_t input,Tr2Contact *contact){
     Tr2World *w=l->world;if(!w)return 0;w->player_contacts_done=1;

@@ -3,7 +3,61 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Runtime projectiles use the same head-inserted active list as level items.
+   Their otherwise unused linked fields store next and membership; keeping
+   them in the existing snapshot preserves ordering across save/load. */
+static int *schedule_next(Tr2World *w,int index){
+    if((uint32_t)index<w->count)return &w->level->ai->data[index];
+    unsigned dart=(unsigned)index-w->count;
+    return dart<TR2_MAX_DARTS?&w->hazards->darts[dart].linked[0]:NULL;
+}
+static void schedule_remove(Tr2World *w,int index){
+    Tr2AiState *s=w->level->ai;int *link=&s->head;
+    for(unsigned n=0;n<w->count+TR2_MAX_DARTS && *link>=0;n++){
+        int *next=schedule_next(w,*link);if(!next)break;
+        if(*link==index){*link=*next;break;}link=next;
+    }
+}
+void tr2_grenade_activate(Tr2World *w,int dart){
+    Tr2AiState *s=w->level?w->level->ai:NULL;
+    if(!s || s->count!=w->count || (unsigned)dart>=TR2_MAX_DARTS)return;
+    Tr2Object *o=w->hazards->darts+dart;
+    if(o->linked[1])schedule_remove(w,(int)w->count+dart);
+    o->linked[0]=s->head;o->linked[1]=1;s->head=(int)w->count+dart;
+}
 static int floor_word(const Tr2Level *l,unsigned p){return p<l->floors.count?tr2_u16(l->floors.data+p*2):-1;}
+/* AddActiveItem 427196 inserts at the head, not in level-item order.
+   Membership is separate so removing an item preserves its traversal link. */
+void tr2_world_activate(Tr2World *w,int index){
+    if((uint32_t)index>=w->count)return;
+    Tr2AiState *s=w->level?w->level->ai:NULL;
+    if(!w->objects[index].active && s && s->count==w->count && s->data[2*s->count+index])tr2_world_deactivate(w,index);
+    w->objects[index].active=1;
+    if(s && s->count==w->count && !s->data[2*s->count+index]){s->data[index]=s->head;s->head=index;s->data[2*s->count+index]=1;}
+}
+void tr2_object_activate(const Tr2Level *l,Tr2Object *o){
+    Tr2World *w=l?l->world:NULL;
+    if(w && (uintptr_t)o>=(uintptr_t)w->objects && (uintptr_t)o<(uintptr_t)(w->objects+w->count))
+        tr2_world_activate(w,(int)(o-w->objects));
+    else o->active=1;
+}
+void tr2_world_deactivate(Tr2World *w,int index){
+    if((uint32_t)index>=w->count)return;
+    w->objects[index].active=0;
+    Tr2AiState *s=w->level?w->level->ai:NULL;if(!s || s->count!=w->count)return;
+    schedule_remove(w,index);
+    s->data[2*s->count+index]=0;
+}
+int tr2_world_schedule_reset(Tr2World *w){
+    if(!w->level)return 0;
+    Tr2AiState *s=malloc(sizeof *s+3*w->count*sizeof(int));if(!s)return 0;
+    s->head=-1;s->begun=0;s->count=w->count;
+    for(uint32_t i=0;i<w->count;i++){s->data[i]=-1;s->data[w->count+i]=-1;s->data[2*w->count+i]=0;}
+    free(w->level->ai);w->level->ai=s;
+    if(w->hazards)for(int i=0;i<TR2_MAX_DARTS;i++)if(w->hazards->darts[i].id==248)w->hazards->darts[i].linked[1]=0;
+    for(uint32_t i=0;i<w->count;i++)if(w->objects[i].active)tr2_world_activate(w,(int)i);
+    return 1;
+}
 static int door_room(const Tr2Level *l,const uint8_t *s){unsigned p=tr2_u16(s);if(!p)return 255;int w=floor_word(l,p++);if(w==2){p++;w=floor_word(l,p++);}if(w==3){p++;w=floor_word(l,p++);}return (w&255)==1?floor_word(l,p):255;}
 static void door_save(Tr2Level *l,Tr2DoorSector *d,int room,int x,int z){
     d->box=-1;if(room<0 || (uint32_t)room>=l->room_count)return;Tr2Room *r=l->rooms+room;int ix=(x-r->x)>>10,iz=(z-r->z)>>10;
@@ -90,7 +144,7 @@ int tr2_world_init(Tr2Level *l,Tr2World *w){
         if(m && o->id==47){w->random_state=w->random_state*0x41c64e6du+12345;
             a->yaw=tr2_word(a->yaw+tr2_asr((int)((w->random_state>>10)&32767)-16384,1));a->control.flags|=32;tr2_set_animation(l,a,tr2_u16(m+16)+5,0);a->control.current=a->control.goal=2;}
         if(m && o->id==38){tr2_set_animation(l,a,tr2_u16(m+16)+14,0);a->control.current=a->control.goal=7;}
-        if((o->flags&0x3e00)==0x3e00){o->flags=(o->flags&~0x3e00)|0x4000;o->active=1;o->status=1;}
+        if((o->flags&0x3e00)==0x3e00){o->flags=(o->flags&~0x3e00)|0x4000;tr2_object_activate(l,o);o->status=1;}
         if(o->id>=106 && o->id<=113){
             int dx=a->yaw==16384?-1024:a->yaw==-16384?1024:0,dz=a->yaw==0?-1024:a->yaw==-32768?1024:0;
             door_save(l,&o->door[0],a->room,a->x+dx,a->z+dz);door_save(l,&o->door[1],l->rooms[a->room].alternate,a->x+dx,a->z+dz);
@@ -103,13 +157,12 @@ int tr2_world_init(Tr2Level *l,Tr2World *w){
     for(uint32_t i=0;i<w->count;i++)if(w->creatures[i].lot.nodes){for(int j=0;j<5;j++)if(w->creature_slots[j]<0){w->creature_slots[j]=(int)i;break;}}
     if((uint32_t)l->lara<w->count){Tr2Actor *a=&w->objects[l->lara].pose;w->ai_camera[0]=a->x;w->ai_camera[1]=a->y;w->ai_camera[2]=a->z;}
     for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id>=67 && w->objects[i].id<=70 && w->objects[i].status!=3)tr2_block_floor(l,w->objects+i,-1024);
-    for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id==260 && !w->creatures[i].lot.nodes){tr2_world_free(w);return 0;}
     /* InitialiseFinalLevel 0x4347a0 records the two intelligent room items. */
     for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id==256){Tr2Object *o=w->objects+i;int found=0;o->linked[0]=o->linked[1]=-1;
         for(int j=w->room_head[o->pose.room],guard=0;j>=0 && (uint32_t)j<w->count && guard++<(int)w->count;j=w->objects[j].next_room)
             if(tr2_object_intelligent(w->objects[j].id) && found<2)o->linked[found++]=j;
     }
-    tr2_carried_init(w);l->world=w;return 1;
+    tr2_carried_init(w);if(!tr2_world_schedule_reset(w)){tr2_world_free(w);return 0;}l->world=w;return 1;
 }
 /* FinalLevelCounter 0x434820, used by the Diving Area exit. */
 void tr2_finish_guarded(Tr2World *w,const Tr2Object *o,const Tr2Actor *a){
@@ -131,7 +184,7 @@ void tr2_world_room(Tr2World *w,int index,int room){
 /* KillItem 0x426d30 also clears Lara's target when removing an item. */
 void tr2_world_kill(Tr2World *w,int index){
     if((uint32_t)index>=w->count)return;
-    Tr2Object *o=w->objects+index;o->active=0;o->status=3;o->flags|=0x8000;
+    Tr2Object *o=w->objects+index;tr2_world_deactivate(w,index);o->status=3;o->flags|=0x8000;
     tr2_world_room(w,index,-1);
     if(w->combat && w->combat->target==index)w->combat->target=-1;
 }
@@ -145,6 +198,7 @@ void tr2_helicopter_tick(const Tr2Level *l,Tr2World *w,int index,const Tr2Actor 
     Tr2Sector ref;if(tr2_find_sector(l,a->x,a->y,a->z,a->room,&ref) && ref.room!=a->room){a->room=(int16_t)ref.room;if(!(o->flags&0x8000))tr2_world_room(w,index,ref.room);}
 }
 void tr2_world_free(Tr2World *w){
+    if(w->level){free(w->level->ai);w->level->ai=NULL;}
     if(w->level && w->objects)for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id>=67 && w->objects[i].id<=70 && w->objects[i].status==0)tr2_block_floor(w->level,w->objects+i,1024);
     if(w->level && w->level->world==w)w->level->world=NULL;
     if(w->objects && w->level)tr2_home_objects_free(w->level,w);
@@ -231,7 +285,7 @@ static int swim_switch_use(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,uint32_t i
     if(a->x!=target[0] || a->y!=target[1] || a->z!=target[2] || a->yaw!=desired[0] || a->pitch!=desired[1] || a->control.roll!=desired[2])return 0;
     a->fall_speed=0;a->control.goal=40;for(int n=0;n<256 && a->control.current!=40;n++)tr2_animate(l,a);
     if(a->control.current!=40)return 0;a->control.goal=13;a->gun_status=1;
-    o->pose.control.goal=o->pose.control.current==1?0:1;o->status=o->active=1;tr2_object_animate(l,o);return 1;
+    o->pose.control.goal=o->pose.control.current==1?0:1;tr2_object_activate(l,o);o->status=1;tr2_object_animate(l,o);return 1;
 }
 int tr2_switch_use(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,uint32_t input){
     if(o->id==105)return swim_switch_use(l,o,a,input);
@@ -247,10 +301,10 @@ int tr2_switch_use(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,uint32_t input){
         const uint8_t *m=tr2_model(l,12);if(!m)return 0;
         tr2_set_animation(l,a,tr2_u16(m+16),0);a->control.current=0;a->control.goal=4;
         Tr2Object pose={0};pose.pose=*a;tr2_object_animate(l,&pose);*a=pose.pose;a->extra_animation=1;
-        a->gun_status=1;o->pose.control.goal=1;o->active=o->status=1;tr2_object_animate(l,o);return 1;
+        a->gun_status=1;o->pose.control.goal=1;tr2_object_activate(l,o);o->status=1;tr2_object_animate(l,o);return 1;
     }
     a->control.current=o->pose.control.current==1?40:41;a->control.goal=2;tr2_set_animation(l,a,o->id==93?(o->pose.control.current==1?195:196):o->id==103?197:o->pose.control.current==1?63:64,0);a->gun_status=1;
-    o->pose.control.goal=o->pose.control.current==1?0:1;o->active=1;o->status=1;tr2_object_animate(l,o);return 1;
+    o->pose.control.goal=o->pose.control.current==1?0:1;tr2_object_activate(l,o);o->status=1;tr2_object_animate(l,o);return 1;
 }
 static void flip_pair(Tr2Level *l,unsigned i){
     int alternate=l->rooms[i].alternate;if(alternate<0 || (uint32_t)alternate>=l->room_count)return;
@@ -319,6 +373,8 @@ void tr2_world_trigger(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t at,int
     }
     if((uint32_t)w->camera_target<w->count && (!refresh || (refresh==2 &&
        (w->objects[w->camera_target].pose.control.flags&64) && w->camera_target!=w->camera_previous_target)))w->camera_target=-1;
+    /* RefreshCamera 41519b: an unretained shot must not keep its timer. */
+    if(w->camera_active!=TR2_CAMERA_HEAVY && w->camera_index==-1 && w->camera_timer>0)w->camera_timer=-1;
     if(heavy?type!=5:type==5 || type==8)return;
     if(type==1 || type==6){Tr2Height h;if(!tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL) || h.floor!=a->y)return;}
     if(type==7 && a->gun_status!=4)return;
@@ -346,7 +402,7 @@ void tr2_world_trigger(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t at,int
         if(kind==0 && (uint32_t)n<w->count){Tr2Object *o=w->objects+n;
             if(!(o->flags&256)){o->timer=(int16_t)((flags&255)==1?1:(flags&255)*30);
                 if(type==2)o->flags^=(uint16_t)(flags&0x3e00);else if(type==6 || type==9){o->flags&=(uint16_t)~(flags&0x3e00);if(flags&256)o->flags|=256;}else o->flags|=(uint16_t)(flags&0x3e00);
-                if((o->flags&0x3e00)==0x3e00){if(flags&256)o->flags|=256;if(!o->active){o->active=1;
+                if((o->flags&0x3e00)==0x3e00){if(flags&256)o->flags|=256;if(!o->active){tr2_world_activate(w,n);
                     if(tr2_no_enemies_activate(l,w,n)){if(cmd&32768)break;continue;}
                     if((o->id>=15 && o->id<=18) || o->id==20 || o->id==21 || o->id==25 || o->id==28 || o->id==29 || o->id==30 || o->id==31 || o->id==34 || (o->id==32 || o->id==33) || o->id==36 || o->id==38 || tr2_xian_enemy(o->id) || tr2_tibetan_enemy(o->id) || o->id==47 || o->id==49 || o->id==50 || o->id==51 || o->id==39 || o->id==214)o->status=tr2_enemy_enable(l,w,n)?1:3;else o->status=1;}}}
         }else if(kind==1){int camera=floor_word(l,at++);
@@ -435,9 +491,24 @@ static uint32_t trap_touch(const Tr2Level *l,const Tr2Object *o,const Tr2Actor *
     }
     return tr2_object_overlap(l,&o->pose,a,radius)?tr2_touch(l,&o->pose,o->id,a,0):0;
 }
-void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2Look *look){
+void tr2_world_begin_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2Look *look){
+    if(!w->level)w->level=l;
+    if((!l->ai || l->ai->count!=w->count) && !tr2_world_schedule_reset(w))return;
+    Tr2AiState *state=l->ai;if(state->begun)return;state->begun=1;
+    /* Reconcile direct active-flag writes (legacy callers and terminal states).
+       Normal activation paths insert immediately in trigger order. */
+    for(uint32_t i=0;i<w->count;i++){
+        if(!w->objects[i].active && state->data[2*w->count+i])tr2_world_deactivate(w,(int)i);
+        else if(w->objects[i].active && !state->data[2*w->count+i])tr2_world_activate(w,(int)i);
+    }
+    /* Legacy saves did not put grenades in the active-item list. */
+    if(w->hazards)for(int i=0;i<TR2_MAX_DARTS;i++){
+        Tr2Object *o=w->hazards->darts+i;
+        if(o->id==248 && o->active && !o->linked[1])tr2_grenade_activate(w,i);
+    }
     w->lara=a;
     tr2_no_enemies_apply(l,w);
+    if(w->hazards)for(int i=0;i<TR2_MAX_DARTS;i++)if(w->hazards->darts[i].id==248)w->hazards->darts[i].pose.event_count=0;
     if(w->hazards){w->hazards->light_count=0;memset(w->hazards->lights,0,sizeof w->hazards->lights);}
     for(uint32_t i=0;i<w->count;i++){w->objects[i].pose.event_count=0;if(w->objects[i].listed_room>=0)tr2_world_room(w,(int)i,w->objects[i].pose.room);}
 
@@ -447,12 +518,21 @@ void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2L
     /* Heavy cameras survive without repeated floor triggers (411ec2).
        Mines emit their trigger once, so resetting it loses the whole shot. */
     if(w->camera_active!=5 || w->camera_timer==-1){w->camera_index=w->camera_target=-1;w->camera_active=0;}
-    if((uint32_t)w->vehicle<w->count && w->objects[w->vehicle].id==13 &&
-       (!w->player_contacts_done || (w->objects[w->vehicle].flags&256)))tr2_snow_view_tick(l,w,w->vehicle,a,input,look);
-    for(uint32_t i=0;i<w->count;i++){
+    int index=state->head;
+    for(uint32_t guard=0;index>=0 && guard++<w->count+TR2_MAX_DARTS;){
+        int i=index;int *next=schedule_next(w,i);if(!next)break;index=*next;
+        if((uint32_t)i>=w->count){
+            Tr2Object *o=w->hazards->darts+(i-(int)w->count);
+            o->pose.event_count=0;
+            if(o->active)tr2_grenade_tick(l,w,o);
+            if(!o->active){schedule_remove(w,i);o->linked[1]=0;}
+            continue;
+        }
         Tr2Object *o=w->objects+i;
         if(o->active){
-            if(o->id>=106 && o->id<=113){int open=tr2_trigger_active(o->flags,&o->timer);
+            if(o->id==260)tr2_winston_tick(l,w,o,a);
+            else if(o->id==73)tr2_smash_window(l,w,o);
+            else if(o->id>=106 && o->id<=113){int open=tr2_trigger_active(o->flags,&o->timer);
                 if(open){if(o->pose.control.current==0)o->pose.control.goal=1;else door_set(l,o,1);}
                 else{if(o->pose.control.current==1)o->pose.control.goal=0;else door_set(l,o,0);}tr2_object_animate(l,o);
             }else if(o->id==92 || o->id==93 || o->id==103 || o->id==104 || o->id==105){o->flags|=0x3e00;if(!tr2_trigger_active(o->flags,&o->timer)){o->pose.control.goal=1;o->timer=0;}tr2_object_animate(l,o);}
@@ -504,7 +584,19 @@ void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2L
                 else if(!open && o->pose.control.current==1)o->pose.control.goal=0;
                 tr2_object_animate(l,o);
             }
+            else tr2_enemy_tick(l,w,i,a);
         }
+        if(!o->active)tr2_world_deactivate(w,i);
+    }
+    if(w->fragments)for(int i=0;i<TR2_MAX_FRAGMENTS;i++)tr2_fragment_tick(l,w->fragments+i);
+    if(w->hazards)tr2_hazards_tick(l,w,a);
+}
+void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2Look *look){
+    tr2_world_begin_tick(l,w,a,input,look);
+    if((uint32_t)w->vehicle<w->count && w->objects[w->vehicle].id==13 &&
+       (!w->player_contacts_done || (w->objects[w->vehicle].flags&256)))tr2_snow_view_tick(l,w,w->vehicle,a,input,look);
+    for(uint32_t i=0;i<w->count;i++){
+        Tr2Object *o=w->objects+i;
         if(o->id==14 && !w->player_contacts_done)tr2_boat_use(l,w,(int)i,a,input);
         if(w->vehicle<0){
         if(tr2_switch_use(l,o,a,input) && o->id!=105 && (l->custom.options&TR2_AUTOSAVE))l->custom.switch_pending=1;
@@ -520,14 +612,13 @@ void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2L
     }
     tr2_home_objects(l,w,a);
     for(int i=0;i<TR2_MAX_DARTS;i++){Tr2Object *o=w->hazards->darts+i;if(o->active && o->id==152)tr2_pickup_use(l,w,o,a,input);}
-    tr2_hazards_tick(l,w,a);
     /* AboveWater calls LaraGun before TestTriggers (4276d7/4276e2).
        The boat rider also runs LaraGun (4276ed). */
     if(look && look->active)w->camera_active=TR2_CAMERA_LOOK;
     if(w->vehicle<0 || ((uint32_t)w->vehicle<w->count && w->objects[w->vehicle].id==14))tr2_combat_view_tick(l,w,a,input,look);
-    Tr2Height h;if(w->vehicle<0 && tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))tr2_world_trigger(l,w,a,h.trigger,0);
+    /* LaraAboveWater (427560) skips collision/floor triggers during extras. */
+    Tr2Height h;if(!a->extra_animation && w->vehicle<0 && tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))tr2_world_trigger(l,w,a,h.trigger,0);
     tr2_inventory_reward(w,a);
-    for(uint32_t i=0;i<w->count;i++)tr2_enemy_tick(l,w,(int)i,a);
     if(w->assault_active)w->assault_ticks++;
     if(w->effect==28){w->assault_active=w->assault_visible=0;}
     else if(w->effect==29){w->assault_active=0;w->assault_visible=1;}
@@ -539,6 +630,7 @@ void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2L
         else w->cd_play=w->assault_ticks<w->assault_best+150?23:21;
         w->assault_active=0;
     }
+    if(l->ai)l->ai->begun=0;
     w->player_contacts_done=0;
     if(w->cd_play>1)w->cd_pending=w->cd_play;
 }
@@ -555,10 +647,17 @@ void tr2_falling_block_tick(const Tr2Level *l,Tr2Object *o,const Tr2Actor *lara)
     if(a->control.current==2 && a->y>=h.floor){a->control.flags&=(uint16_t)~8u;a->control.goal=3;a->y=h.floor;a->fall_speed=0;}
 }
 void tr2_world_camera(const Tr2Level *l,Tr2World *w,const Tr2Actor *a,Tr2Camera *c,Tr2Look *look){
+    /* Legacy saves did not put grenades in the active-item list. */
+    if(w->hazards)for(int i=0;i<TR2_MAX_DARTS;i++){
+        Tr2Object *o=w->hazards->darts+i;
+        if(o->id==248 && o->active && !o->linked[1])tr2_grenade_activate(w,i);
+    }
     w->lara=a;
     tr2_no_enemies_apply(l,w);
     if(w->cinematic_active){
-        if(!c->initialized)c->position.room=a->room;
+        if(w->level)w->level->camera_control_valid=0;
+        if(!c->initialized || l->cinematic_room_reset)c->position.room=a->room;
+        if(w->level)w->level->cinematic_room_reset=0;
         tr2_cinematic_camera(l,&w->cinematic_origin,w->cinematic_yaw,&w->cinematic_frame,c,&w->cinematic_fov,&w->cinematic_roll);
         w->ai_camera[0]=c->position.x;w->ai_camera[1]=c->position.y;w->ai_camera[2]=c->position.z;return;
     }
@@ -584,6 +683,10 @@ void tr2_world_camera(const Tr2Level *l,Tr2World *w,const Tr2Actor *a,Tr2Camera 
         if(c->initialized && explicit_target==previous_explicit)y=c->target.y+(y-c->target.y)/4;
         else if(explicit_target!=previous_explicit)w->camera_speed=1; /* 411d9c */
         c->target=(Tr2Position){target->x,y,target->z,target->room,0};c->initialized=1;
+        /* CalculateCamera 411ddc resolves the actual target point's room,
+           which can differ from the item's room near a portal. */
+        Tr2Sector target_sector;
+        if(tr2_find_sector(l,c->target.x,c->target.y,c->target.z,c->target.room,&target_sector))c->target.room=(int16_t)target_sector.room;
         const uint8_t *p=l->cameras.data+w->camera_index*16;
         Tr2Position ideal={tr2_i32(p),tr2_i32(p+4),tr2_i32(p+8),tr2_i16(p+12),0};
         if(!tr2_camera_los(l,&c->target,&ideal,0))tr2_camera_clamp(l,&ideal,256);
@@ -594,6 +697,7 @@ void tr2_world_camera(const Tr2Level *l,Tr2World *w,const Tr2Actor *a,Tr2Camera 
         w->camera_fixed_target=0;
     }
     if(scripted)look->active=0; /* Not a held player Look input next tick. */
+    if(w->level)w->level->camera_control_valid=0;
     w->camera_last=w->camera_index;
     if(w->camera_active!=5 || w->camera_timer==-1)w->camera_speed=10;
     w->ai_camera[0]=c->position.x;w->ai_camera[1]=c->position.y;w->ai_camera[2]=c->position.z;
@@ -607,14 +711,20 @@ int tr2_zipline_use(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,uint32_t input){
     a->x=o->pose.x+tr2_asr(371*s,14);a->y=o->pose.y;a->z=o->pose.z+tr2_asr(371*c,14);
     a->gun_status=1;a->control.goal=70;
     for(int n=0;n<256 && a->control.current!=19;n++)tr2_animate(l,a);
-    o->active=o->status=1;o->flags|=256;return 1;
+    tr2_object_activate(l,o);o->status=1;o->flags|=256;return 1;
 }
 void tr2_zipline_tick(const Tr2Level *l,Tr2Object *o,Tr2Actor *a){
     if(o->status!=1)return;
     Tr2Actor *p=&o->pose;
     if(!(o->flags&256)){
-        /* Reset to the level's recorded origin after reactivation. */
-        for(uint32_t i=0;i<l->items.count;i++){const uint8_t *it=l->items.data+i*24;if(tr2_u16(it)==102){p->x=tr2_i32(it+4);p->y=tr2_i32(it+8);p->z=tr2_i32(it+12);p->room=tr2_i16(it+2);break;}}
+        /* InitialiseZipline 441be0 caches each item's own placement;
+           ControlZipline 434a68 restores that origin, not the first zipline. */
+        const Tr2World *w=l->world;
+        if(w && (uintptr_t)o>=(uintptr_t)w->objects &&
+           (uintptr_t)o<(uintptr_t)(w->objects+l->items.count)){
+            const uint8_t *it=l->items.data+(o-w->objects)*24;
+            p->x=tr2_i32(it+4);p->y=tr2_i32(it+8);p->z=tr2_i32(it+12);p->room=tr2_i16(it+2);
+        }
         const uint8_t *m=tr2_model(l,102);if(m)tr2_set_animation(l,p,tr2_u16(m+16),0);p->control.current=p->control.goal=1;o->active=o->status=0;return;
     }
     int starting=p->control.current==1;tr2_object_animate(l,o);if(starting)return;

@@ -33,6 +33,13 @@ uint32_t tr2_shade_rgb(int shade,int water){
 /* 451e40 advances the sunset across 72000 display ticks at 60 Hz.
    The saved level clock advances once per 30 Hz simulation tick. */
 int tr2_room_light_phase(const Tr2Level *l,const Tr2Room *room,int phase){
+    if(room->light_mode==2){
+        /* S_AnimateTextures 451e09..451e38: the pulse uses a 32-tick
+           sine cycle. Only mode 1 uses the random flicker phase. */
+        const Tr2World *w=l->world;
+        unsigned ticks=w && w->inventory?(unsigned)w->inventory->ticks:0;
+        return tr2_asr((tr2_sin((int)(ticks&31)*2048)+16384)*31,15);
+    }
     if(room->light_mode!=3)return phase;
     const Tr2World *w=l->world;
     if(!l->sunset || !w || !w->inventory)return 0;

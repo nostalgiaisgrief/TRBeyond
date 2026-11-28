@@ -9,6 +9,7 @@ typedef struct TombNavigation {
     int16_t step,drop,fly,zone_count,target_box,required_box;
     int32_t x,y,z;
 } TombNavigation;
+int tomb_navigation_init_state(TombNavigation *,const TombLevel *,const TombActor *,int object,int flipped);
 TOMB_EXPORT int tomb_navigation_init(TombNavigation *,const TombLevel *,const TombActor *,int object);
 TOMB_EXPORT void tomb_navigation_free(TombNavigation *);
 TOMB_EXPORT int tomb_navigation_search(TombNavigation *,const TombLevel *,int count);

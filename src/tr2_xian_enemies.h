@@ -51,8 +51,8 @@ static void statue_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
     if(sword){
         switch(s){
         case 1:c->maximum_turn=0;a->goal=lara->control.health<=0?7:near?(enemy_random(&w->random_state)<16384?3:5):i->zone!=i->enemy_zone?8:2;break;
-        case 2:c->maximum_turn=910;if(lara->control.health<=0 || i->zone!=i->enemy_zone)a->goal=1;else if(reach)a->goal=10;break;
-        case 8:c->maximum_turn=728;if(!c->lot.fly)a->goal=1;break;
+        case 2:c->maximum_turn=910;if(lara->control.health<=0)a->goal=1;else if(reach)a->goal=10;else if(i->zone!=i->enemy_zone)a->goal=1;break;
+        case 8:c->maximum_turn=728;tr2_guard_spark(w,o);if(!c->lot.fly)a->goal=1;break;
         case 3:case 5:case 10:c->attack=0;a->goal=(s==10?reach:near)?s+1:s==10?2:1;break;
         case 4:case 6:case 11:
             if(!c->attack && !tr2_invincible(l,lara) && (touch&0xc000)){tibet_damage(w,lara,300);bite_blood(l,w,o,15,0,37,550);c->attack=1;}break;
@@ -61,23 +61,27 @@ static void statue_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
         int close=i->ahead && i->distance<0x100000,medium=i->ahead && i->distance<0x400000;
         switch(s){
         case 1:case 2:c->maximum_turn=0;
-            if(!c->mood){int r=enemy_random(&w->random_state);if(r<512)a->goal=3-s;else if(r<1024)a->goal=3;}
+            if(s==2 && c->mood==2)a->goal=3;
+            else if(!c->mood){int r=enemy_random(&w->random_state);if(r<512)a->goal=3-s;else if(r<1024)a->goal=3;}
             else a->goal=close?(s==1?5:13):3;break;
         case 3:c->maximum_turn=546;
             if(c->mood==2)a->goal=4;
             else if(!c->mood){int r=enemy_random(&w->random_state);if(r<1024)a->goal=r<512?1:2;}
             else if(medium)a->goal=i->distance<0x240000?7:enemy_random(&w->random_state)<16384?9:11;
             else if(!i->ahead || i->distance>0x900000)a->goal=4;break;
-        case 4:c->maximum_turn=910;if(c->mood!=2 && medium)a->goal=15;else if(!c->mood)a->goal=1;break;
+        case 4:c->maximum_turn=910;if(!c->mood)a->goal=enemy_random(&w->random_state)<16384?1:2;else if(c->mood!=2 && medium)a->goal=15;break;
         case 5:case 7:case 9:case 11:case 13:case 15:
             c->attack=0;
-            if(s==5 || s==13)a->goal=close?s+1:s==5?1:2;
-            else a->goal=i->ahead && i->distance<=(s==7?0x240000:0x400000)?(s==15?16:8):3;
+            if(s==5 || s==13)a->goal=i->ahead && i->distance<=0x100000?s+1:s==5?1:2;
+            else a->goal=i->ahead && i->distance<=(s==7?0x240000:0x400000)?(s==15?16:8):s==15?4:3;
             break;
         case 6:case 8:case 10:case 12:case 14:case 16:{
             int alive=lara->control.health>0,damage=s==16?120:75;
             if(!(c->attack&1) && !tr2_invincible(l,lara) && (touch&0x40000)){tibet_damage(w,lara,damage);bite_blood(l,w,o,18,0,0,0);c->attack|=1;}
             if(!(c->attack&2) && !tr2_invincible(l,lara) && (touch&0x800)){tibet_damage(w,lara,damage);bite_blood(l,w,o,11,0,0,0);c->attack|=2;}
+            if(s==8 || s==10 || s==12)a->goal=close?(enemy_random(&w->random_state)<16384?1:2):3;
+            else if(s==14)a->goal=close?1:2;
+            else if(s==16)a->goal=close?(enemy_random(&w->random_state)<16384?1:2):medium?3:4;
             if(alive && lara->control.health<=0)creature_kill(l,w,&o->pose,lara,41,49,19,2);
             break;
         }}
@@ -88,16 +92,17 @@ static void dragon_control(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Creatur
     int flame=i->ahead && i->distance>0x900000 && i->distance<0x2400000;
     if(touch)tibet_damage(w,lara,10);
     switch(a->current){
-    case 1:c->attack=0;if(flame || (i->ahead && i->distance<0x2400000))a->goal=6;else if(turn< -182)a->goal=2;else if(turn>182)a->goal=3;break;
+    case 1:c->attack=0;if(flame)a->goal=6;else if(turn< -182 || turn>182)a->goal=i->ahead && i->distance<0x2400000?6:turn<0?2:3;break;
     case 2:if(turn> -182 || flame)a->goal=1;break;
     case 3:if(turn<182 || flame)a->goal=1;break;
-    case 6:if(flame)a->goal=4;else if(!i->ahead || i->distance>0x2400000)a->goal=1;
+    case 6:o->pose.yaw=tr2_word(o->pose.yaw-turn);if(flame)a->goal=4;else if(!i->ahead || i->distance>0x2400000)a->goal=1;
         else if(i->distance<0x900000 && !c->attack){c->attack=1;a->goal=i->angle<0?9:10;}
         else a->goal=i->angle<0?7:8;break;
     case 7:case 8:c->attack=0;o->pose.yaw=tr2_word(o->pose.yaw-turn+(a->current==7?-182:182));break;
     case 9:case 10:if(touch&(a->current==9?0x7f000000:0xfe)){tibet_damage(w,lara,250);c->attack=0;}break;
-    case 4:o->pose.yaw=tr2_word(o->pose.yaw-turn);if(flame){c->attack=30;a->goal=5;}else c->attack=0;break;
+    case 4:o->pose.yaw=tr2_word(o->pose.yaw-turn);if(flame){c->attack=30;a->goal=5;}else{c->attack=0;a->goal=4;}break;
     case 5:o->pose.yaw=tr2_word(o->pose.yaw-turn);
+        if(o->pose.event_count<16){int e=o->pose.event_count++;o->pose.event_kind[e]=5;o->pose.event_value[e]=305;}
         if(c->attack){if(i->ahead)xian_missile(l,w,o,lara,12);c->attack--;}else a->goal=6;break;
     }
 }
@@ -106,8 +111,8 @@ static void xian_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *la
     int box=box_at(l,a),turn=0,state=a->control.current;
     if(a->control.health<=0){
         if(o->id==41 || o->id==43){
-            a->control.current=o->id==41?17:7;o->mesh_mask=(uint32_t)o->mesh_mask>>1;
-            if(!o->mesh_mask){int id=o->id;o->id++;o->mesh_mask=UINT32_MAX;tr2_object_fragments(l,w,o,UINT32_MAX);o->id=id;o->status=2;tr2_enemy_finish(w,index);tr2_world_kill(w,index);}
+            a->control.current=o->id==41?17:12;o->mesh_mask=(uint32_t)o->mesh_mask>>1;
+            if(!o->mesh_mask){int id=o->id;if(a->event_count<16){int e=a->event_count++;a->event_kind[e]=7;a->event_value[e]=105;}o->id++;o->mesh_mask=UINT32_MAX;tr2_object_fragments(l,w,o,UINT32_MAX);o->id=id;o->status=2;tr2_enemy_finish(w,index);tr2_world_kill(w,index);}
             return;
         }
         if(o->id==22){
@@ -166,7 +171,10 @@ static void xian_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *la
         c->neck=tr2_creature_head(c->neck,neck);
     }
     a->move_angle=a->yaw;
+    int sounds=a->event_count,kinds[16],values[16];
+    for(int e=0;e<sounds;e++){kinds[e]=a->event_kind[e];values[e]=a->event_value[e];}
     tr2_creature_move(l,o,&c->lot,box,turn,o->id==37 || o->id==22?341:o->id==19?102:204,c->target[1]);
+    for(int e=0;e<sounds && a->event_count<16;e++){int n=a->event_count++;a->event_kind[n]=kinds[e];a->event_value[n]=values[e];}
     if(o->status==2)tr2_enemy_finish(w,index);
     a->control.flags&=(uint16_t)~16u;
 }

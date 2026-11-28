@@ -8,6 +8,10 @@ enum { TR2_CLIMB_ANYTHING=8192 };
 typedef struct { uint32_t options; int32_t sidearm,last_drawn,switch_pending,campaign_home; int32_t swim_override,swim_jump_held,swim_tap_ticks; } Tr2Customisation;
 
 typedef struct { const uint8_t *data; uint32_t count; } Tr2Span;
+/* Runtime active list and remembered AI targets. Kept outside legacy snapshot
+   structs; save version 8 stores these integer indices in an extension. */
+/* data contains count next-links, count target indices, count membership bits. */
+typedef struct {int head,begun;uint32_t count;int data[];} Tr2AiState;
 typedef struct {
     int32_t x,z,bottom,top;
     Tr2Span vertices,quads,triangles,sprites,portals,sectors,lights,statics;
@@ -35,6 +39,11 @@ typedef struct Tr2Level {
     uint8_t water_tint[3],water_tint_authored;
     int transparency_profile,reflection_profile;
     uint8_t *texture_cutout_bounds;
+    /* Transient request, outside the saved world/actor layouts. Action control
+       selects it before animation; CalculateCamera consumes it afterwards. */
+    int camera_control_valid,camera_control_state,camera_control_extra,camera_control_water,camera_control_vehicle;
+    Tr2AiState *ai;
+    int cinematic_room_reset;
 } Tr2Level;
 
 uint16_t tr2_u16(const uint8_t *p);

@@ -18,6 +18,11 @@ typedef struct TombDoor {
     int open;
 } TombDoor;
 typedef struct TombObjectCamera { int index,last,target,timer,speed,active; } TombObjectCamera;
+typedef struct TombActiveOrder {
+    int head,*next;
+    unsigned char *linked;
+    size_t count;
+} TombActiveOrder;
 typedef struct TombObjects {
     TombLevel *level;
     const TombVisual *visual;
@@ -40,8 +45,24 @@ typedef struct TombObjects {
     int invincible; /* Derived from the active game's custom options. */
     size_t source_count; /* Original trigger indices precede reserved spawned items. */
     int no_enemies; /* Derived from gameplay options; Scion remains interactive. */
+    TombActiveOrder item_order,effect_order;
+    int dispatch_item,dispatch_effect,dispatch_dart; /* 0 all, -1 none, index+1 single. */
+    void (*control_trace)(void *,int phase,int id); /* Optional regression observer. */
+    void *control_trace_user;
 } TombObjects;
 int tomb_objects_spawn(TombObjects *,int,const TombActor *);
+struct TombPlaytest;
+int tomb_world_tick(struct TombPlaytest *);
+void tomb_world_rebuild(TombObjects *);
+void tomb_world_sync(TombObjects *);
+void tomb_world_activate(TombObjects *,size_t);
+void tomb_world_effect_created(TombObjects *,int);
+void tomb_world_dart_created(TombObjects *,int);
+TOMB_EXPORT void tomb_active_insert(TombActiveOrder *,int);
+TOMB_EXPORT void tomb_active_remove(TombActiveOrder *,int);
+static inline size_t tomb_world_first(int selected){return selected>0?(size_t)(selected-1):0;}
+static inline size_t tomb_world_end(int selected,size_t count){return selected<0?0:selected>0 && (size_t)selected<count?(size_t)selected:count;}
+static inline int tomb_world_selected(int selected,size_t id){return !selected || (selected>0 && (size_t)(selected-1)==id);}
 TOMB_EXPORT int tomb_object_supported(int);
 TOMB_EXPORT int tomb_trigger_active(TombObject *);
 TOMB_EXPORT void tomb_object_trigger(TombObject *,int type,uint16_t flags);

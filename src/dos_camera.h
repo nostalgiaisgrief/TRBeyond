@@ -14,6 +14,8 @@ typedef struct TombCameraRequest {
     int32_t distance,flags,speed;
     int16_t angle,elevation,pitch;
     int16_t fixed_index,item_target;
+    /* flags 3 with no fixed_index: item_target is index + 1 until the caller
+       resolves the focus actor; thereafter it is the usual item-focus boolean. */
 } TombCameraRequest;
 TOMB_EXPORT int tomb_dos_camera_los(const TombLevel *,const TombCameraPoint *,TombCameraPoint *,int heavy);
 TOMB_EXPORT int tomb_dos_camera_adjust(const TombLevel *,const TombCameraPoint *,TombCameraPoint *,int32_t radius2,int heavy);

@@ -87,6 +87,8 @@ int tr2_air_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input
     if(state==3 && a->speed<0)a->move_angle=a->yaw;
     if(c->sample[0][0]<=0 && (a->fall_speed>0 || state==9)){
         if(state==52 || state==53){s->goal=state==53 && a->fall_speed>133 && !tr2_invincible(l,a)?8:2;a->fall_speed=0;a->y+=c->sample[0][0];s->flags&=(uint16_t)~8u;return 1;}
+        /* LaraColFastFall 4293f6 stops the scream after either landing result. */
+        if(state==9 && a->event_count<16){int n=a->event_count++;a->event_kind[n]=9;a->event_value[n]=30;}
         int dead=tr2_invincible(l,a)?0:tr2_landing_damage(a);s->goal=dead?8:state==3 && (input&TR2_FORWARD) && !(input&TR2_WALK) && s->water_status!=4?1:2;
         if(state==9 && !dead){s->current=s->goal=2;tr2_set_animation(l,a,24,0);}
         a->y+=c->sample[0][0];a->fall_speed=0;s->flags&=(uint16_t)~8u;

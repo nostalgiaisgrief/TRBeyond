@@ -50,7 +50,7 @@ int tomb_midas_tick(TombPlaytest *p){
     unsigned char flames[256];
     for(int j=0;j<256;j++)flames[j]=(unsigned char)(w->hazards->effects[j].active && w->hazards->effects[j].id==178);
     for(int j=0;j<256;j++){
-        TombHazardEffect *e=w->hazards->effects+j;if(!flames[j])continue;
+        TombHazardEffect *e=w->hazards->effects+j;if(!flames[j] || !tomb_world_selected(w->dispatch_effect,(size_t)j))continue;
         int frames;if(tomb_hazard_sprite(w->visual,178,0,&frames)<0)return 0;e->frame=(int16_t)((e->frame+1)%frames);
         if(e->counter<0){
             if(p->gameplay_options&TOMB_INVINCIBLE){e->active=0;continue;}
@@ -71,7 +71,7 @@ int tomb_midas_tick(TombPlaytest *p){
         }
         if(ctx->event){TombActor sound=*a;sound.x=e->x;sound.y=e->y;sound.z=e->z;ctx->event(p,5,150,&sound);}
     }
-    for(size_t j=0;j<w->count;j++){
+    for(size_t j=tomb_world_first(w->dispatch_item);j<tomb_world_end(w->dispatch_item,w->count);j++){
         TombObject *o=w->items+j;if(!o->active)continue;
         TombCreature *c=w->enemies->items+j;
         if(o->object==179){
@@ -144,7 +144,7 @@ int tomb_late_world_tick(TombPlaytest *p){
     TombObjects *w=p->objects;TombActor *lara=&p->lara.actor;TombAnimContext *ctx=&p->animation;
     if(w->enemies->targets){
         /* Settle both players' reflected hits before either clone can land. */
-        for(size_t i=0;i<w->count;i++){
+        for(size_t i=tomb_world_first(w->dispatch_item);i<tomb_world_end(w->dispatch_item,w->count);i++){
             TombCreature *clone=w->enemies->items+i;
             if(!w->enemies->targets[i].clone_pair || clone->flags==-2 || clone->health>=1000)continue;
             TombLaraStart *owner=w->enemies->players[i>=w->source_count];
@@ -155,7 +155,7 @@ int tomb_late_world_tick(TombPlaytest *p){
             clone->health=1000;
         }
     }
-    for(size_t j=0;j<w->count;j++){
+    for(size_t j=tomb_world_first(w->dispatch_item);j<tomb_world_end(w->dispatch_item,w->count);j++){
         TombObject *o=w->items+j;TombActor *a=&o->actor;TombCreature *c=w->enemies->items+j;
         if(!o->active)continue;
         if(o->object==6){
@@ -215,7 +215,7 @@ int tomb_late_world_tick(TombPlaytest *p){
                 a->x+=25*dx;a->z+=25*dz;probe.x+=2048*dx;probe.z+=2048*dz;
                 if(!folly_floor(w,&probe,&h))return 0;if(h.floor!=a->y)a->flags=(a->flags&~6u)|4;
             }
-            if(c->touch && !w->invincible){if(p->lara.health>0 && !tomb_lava_touch(p))return 0;p->camera_request=(TombCameraRequest){3072,1,3,-32768,0,0,-1,(int16_t)j};}
+            if(c->touch && !w->invincible){if(p->lara.health>0 && !tomb_lava_touch(p))return 0;p->camera_request=(TombCameraRequest){3072,3,12,-32768,0,0,-1,(int16_t)(j+1)};}
             c->touch=0;
         }else if(o->object==183 && tomb_trigger_active(o)){
             int sound=-1,bounce=0;if(tomb_control_random(&w->hazards->random)<256){sound=147;bounce=-150;}else if(tomb_control_random(&w->enemies->random)<1024){sound=70;bounce=50;}
@@ -237,7 +237,7 @@ void tomb_folly_sword(TombObject *o,TombCreature *c,const TombActor *lara,TombAn
 }
 int tomb_folly_tick(TombPlaytest *p){
     TombObjects *w=p->objects;TombAnimContext *ctx=&p->animation;TombActor *lara=&p->lara.actor;
-    for(size_t i=0;i<w->count;i++){
+    for(size_t i=tomb_world_first(w->dispatch_item);i<tomb_world_end(w->dispatch_item,w->count);i++){
         TombObject *o=w->items+i;TombActor *a=&o->actor;TombCreature *c=w->enemies->items+i;
         if(!o->active)continue;
         if(o->object==43){
@@ -304,7 +304,7 @@ int tomb_folly_contact(TombPlaytest *p){
 }
 static int folly_clamp(int n,int lo,int hi){return n<lo?lo:n>hi?hi:n;}
 TombCreatureDecision tomb_folly_control(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int16_t turn,uint32_t *random,const TombAnimContext *ctx,int base,int targetable){
-    TombActor *a=&o->actor;TombCreatureDecision d={0,turn,0,0};int head=c->health>0 && i->ahead?i->angle:0;
+    TombActor *a=&o->actor;TombCreatureDecision d={.turn=turn};int head=c->health>0 && i->ahead?i->angle:0;
     if(o->object==16 || o->object==17){
         int water=o->object==17;
         if(c->health<=0){d.turn=0;if(a->current!=(water?3:5)){a->animation=(int16_t)(base+(water?2:8));a->frame=ctx->animations[a->animation].first_frame;a->current=(int16_t)(water?3:5);}}
@@ -384,7 +384,7 @@ TombCreatureDecision tomb_folly_control(TombObject *o,TombCreature *c,const Tomb
             else if(targetable){c->required=4;a->goal=1;}
             else if(i->ahead && i->distance<0x900000){c->required=2;a->goal=1;}break;
         case 4:if(c->required)a->goal=c->required;else if(targetable)a->goal=7;else a->goal=1;break;
-        case 7:if(!c->required){for(int j=0;j<2;j++)if(i->distance<=0x3100000 && (int)tomb_control_random(random)<(0x3100000-i->distance)/0x620-0x2000)d.damage+=25;d.blood=2;c->required=4;}
+        case 7:if(!c->required){for(int j=0;j<2;j++)tomb_creature_shot(&d,random,i->distance,25,j);d.blood=2;c->required=4;}
             if(c->mood==2 && tomb_control_random(random)>8192)c->required=1;break;
         default:break;
         }

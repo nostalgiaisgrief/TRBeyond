@@ -14,7 +14,8 @@ typedef struct TombCreature {
     int16_t neck; /* DOS second joint rotation; separate from body pitch/roll. */
     int16_t yaw_offset; /* Natla's persistent flight-facing offset (DOS c3b68). */
 } TombCreature;
-typedef struct TombCreatureDecision { int16_t damage,turn,tilt,blood; } TombCreatureDecision;
+typedef struct TombCreatureDecision { int16_t damage,turn,tilt,blood; int16_t hit_joint[2]; /* Joint plus one, zero for a miss. */ } TombCreatureDecision;
+void tomb_creature_shot(TombCreatureDecision *,uint32_t *,int distance,int damage,int gun);
 /* Species controllers with AIInfo/Mood/Turn service results supplied explicitly.
    Their state changes, random calls, damage and head/tilt rules are original. */
 TOMB_EXPORT TombCreatureDecision tomb_creature_control(TombObject *,TombCreature *,

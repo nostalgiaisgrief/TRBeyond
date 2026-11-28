@@ -9,6 +9,7 @@
 #include "tr2_audio.h"
 #include "tr2_menu_data.h"
 #include "tr2_menu_motion.h"
+#include "render_interpolation.h"
 #include "tr2_menu_background.h"
 #include "detail_options.h"
 #include "movie.h"
@@ -177,9 +178,11 @@ static void frame_angles(const uint8_t **cursor,const uint8_t *end,int angles[3]
 }
 static void ring_joint(const uint8_t **frame,const uint8_t **next,const uint8_t *end,double t){
     int a[3]={0},b[3]={0};frame_angles(frame,end,a);frame_angles(next,end,b);
-    double angle[3];
-    for(int i=0;i<3;i++)angle[i]=(a[i]+t*(((b[i]-a[i]+1536)%1024)-512))*360/1024;
-    glRotated(angle[1],0,1,0);glRotated(angle[0],1,0,0);glRotated(angle[2],0,0,1);
+    /* The large medipack changes Euler representation across its lid's
+       quarter turn. Component lerps introduce a twist absent from either pose. */
+    double first[3],second[3];float rotation[16];
+    for(int i=0;i<3;i++){first[i]=a[i]*(2*PI/1024);second[i]=b[i]*(2*PI/1024);}
+    tomb_render_interpolate_yxz(first,second,t,rotation);glMultMatrixf(rotation);
 }
 static void model(uint32_t id,double frame_index,double y,double z,double yaw,uint64_t mask,double pitch){
  const uint8_t *m=tr2_model(level,id);if(!m)return;

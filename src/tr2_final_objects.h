@@ -8,6 +8,8 @@ static void final_sequence(const Tr2Level *l,Tr2World *w,Tr2Actor *lara,const Tr
     lara->control.current=0;lara->control.goal=state;tr2_animate(l,lara);lara->extra_animation=1;
     w->cinematic_active=1;w->cinematic_frame=camera_frame;w->cinematic_yaw=origin->yaw;
     w->cinematic_origin=(Tr2Position){origin->x,origin->y,origin->z,origin->room,0};
+    /* CreatureKill 410397 seeds camera.pos.room after relocating Lara. */
+    if(w->level)w->level->cinematic_room_reset=1;
     w->hit_direction=-1;
 }
 /* Front and back share their origin and corresponding animation frames (4182eb).
@@ -51,7 +53,7 @@ static void final_attacker(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *
     }
     if(!o->effect_counter && completed==quota && first>=0){
         Tr2Object *boss=w->objects+first;
-        boss->mesh_mask=0xffff1fff;boss->active=boss->status=1;
+        boss->mesh_mask=0xffff1fff;tr2_world_activate(w,first);boss->status=1;
         tr2_enemy_enable(l,w,first);o->effect_counter=1;
     }else if(completed>quota && o->effect_counter<150 && ++o->effect_counter==150){
         tr2_start_shower(l,w,o,lara);
@@ -88,7 +90,7 @@ void tr2_final_object(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara)
         for(int i=w->room_head[p->room];(unsigned)i<w->count;i=w->objects[i].next_room){
             Tr2Object *trap=w->objects+i;
             if(trap->id==(r<512?253:79) && trap->status!=1 && trap->status!=2){
-                trap->active=trap->status=1;trap->flags=0x3e00;trap->timer=0;break;
+                tr2_world_activate(w,i);trap->status=1;trap->flags=0x3e00;trap->timer=0;break;
             }
         }
         return;
@@ -107,7 +109,7 @@ void tr2_final_object(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara)
     if(o->timer>150){
         /* Reuse the transformation item's saved slot for the damageable front. */
         o->id=22;p->control.health=300;p->control.flags|=32;o->mesh_mask=UINT32_MAX;o->effect_counter=0;
-        o->active=o->status=1;const uint8_t *m=tr2_model(l,22);
+        tr2_object_activate(l,o);o->status=1;const uint8_t *m=tr2_model(l,22);
         tr2_set_animation(l,p,tr2_u16(m+16),0);p->control.current=p->control.goal=tr2_i16(l->animations.data+p->control.animation*32+6);
         tr2_enemy_enable(l,w,(int)(o-w->objects));
     }

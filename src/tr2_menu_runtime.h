@@ -21,7 +21,7 @@ static const char *const custom_headings[]={"< Enhancements >","< Cheats >","< F
 static const char *const enhancement_names[]={"Autosave","Consistent Weapons","3D Pickups","Show Level Name","Skip Stats Screen"};
 static const unsigned enhancement_bits[]={TR2_AUTOSAVE,TR2_CONSISTENT_WEAPONS,TR2_3D_PICKUPS,TR2_SHOW_LEVEL_NAME,TR2_SKIP_STATS};
 enum { ENHANCEMENT_COUNT=sizeof enhancement_bits/sizeof *enhancement_bits };
-static const char *const cheat_names[]={"Invincibility","Infinite Ammo","Infinite Flares","Infinite Flare Duration (while held)","Gun Power"};
+static const char *const cheat_names[]={"Invincibility","Infinite Ammo","Infinite Flares","Held Flares Never Expire","Gun Power"};
 static const unsigned cheat_bits[]={TR2_INVINCIBLE,TR2_INFINITE_AMMO,TR2_INFINITE_FLARES,TR2_INFINITE_FLARE_DURATION,TR2_GUN_POWER_MASK};
 enum { CHEAT_COUNT=sizeof cheat_bits/sizeof *cheat_bits };
 static void cheat_change(unsigned *options,int row,int backwards){
@@ -113,7 +113,10 @@ static void show_statistics(void){
  };
  char values[7][64];unsigned ticks=totals.ticks,metres=totals.distance/445;
  snprintf(values[0],sizeof values[0],"%02u:%02u:%02u",ticks/108000,ticks/1800%60,ticks/30%60);
- if(final)snprintf(values[1],sizeof values[1],"%u %.40s %u",totals.secrets,game_strings[76],3*(level_count-1));
+ /* Final statistics 426a39..426a80: demo levels are already excluded by
+    flow_read; exclude training and the final two secret-free levels too. */
+ unsigned secret_total=level_count>3?3*(level_count-3):0;
+ if(final)snprintf(values[1],sizeof values[1],"%u %.40s %u",totals.secrets,game_strings[76],secret_total);
  else if(v->secrets&7){
   char *out=values[1];
   for(int i=0;i<3;i++)if(v->secrets&(1<<i))*out++=(char)(127+i);else{memset(out,' ',3);out+=3;}

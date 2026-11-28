@@ -350,6 +350,7 @@ int tr2_grenade_fire(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
         Tr2Object *o=w->hazards->darts+i;memset(o,0,sizeof *o);o->id=248;o->active=o->status=1;
         Tr2Actor *g=&o->pose;g->x=p[0];g->y=p[1];g->z=p[2];g->room=a->room;
         tr2_set_animation(assets,g,tr2_u16(m+16),0);g->pitch=tr2_word(a->pitch+w->combat->arms[0].aim.pitch);g->yaw=tr2_word(a->yaw+w->combat->arms[0].aim.yaw);g->speed=200;
+        tr2_grenade_activate(w,i);
         if(!(l->custom.options&TR2_INFINITE_AMMO))w->combat->ammo[6]--;w->combat->shots++;return 1;
     }
     return 0;
@@ -367,7 +368,12 @@ void tr2_grenade_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o){
             if(t->pose.control.health<=0 && (t->id==22 || t->id==46))w->inventory->kills++;
             else if(t->pose.control.health<=0){w->inventory->kills++;tr2_object_fragments(l,w,t,UINT64_MAX);t->status=3;tr2_enemy_finish(w,i);tr2_world_kill(w,(int)i);}}
     }
-    if(explode){effect(w,229,-2,x,y,z,a->room);sound(a,105);o->active=0;o->status=2;}
+    if(explode){
+        effect(w,229,-2,x,y,z,a->room);
+        /* GrenadeControl 42c9a9 passes a null position to SoundEffect. */
+        if(a->event_count<16){int n=a->event_count++;a->event_kind[n]=7;a->event_value[n]=105;}
+        o->active=0;o->status=2;
+    }
 }
 void tr2_emitter_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,int index){
     if(!w->hazards)return;Tr2Actor *a=&o->pose;int on=tr2_trigger_active(o->flags,&o->timer);
@@ -393,6 +399,21 @@ void tr2_flame_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,Tr2Actor *a){
     if(abs(dx)>600 || abs(dz)>600 || abs(dy)>3072 || dx*dx+dz*dz>360000 || !tr2_best_bounds(l,a,b) || dy<b[2] || dy>b[3]+100)return;
     damage(l,a,5);if(dx*dx+dz*dz<202500){f->counter=100;if(!tr2_invincible(l,a) && !w->hazards->burning){Tr2Fragment *burn=effect(w,252,-1,a->x,a->y,a->z,a->room);if(burn){burn->counter=-1;w->hazards->burning=1;}}}
 }
+/* Sword guardian flight effect, 41f5b0. Allocation failure consumes no RNG. */
+void tr2_guard_spark(Tr2World *w,Tr2Object *o){
+    Tr2Actor *p=&o->pose;
+    if(w->hazards){
+        Tr2Fragment *f=effect(w,239,(int)(o-w->objects),p->x,p->y,p->z,p->room);
+        if(f){
+            uint32_t *rng=&w->hazards->random_draw;
+            *rng=*rng*0x41c64e6du+12345;f->x+=(int)((*rng>>10)&32767)*256/32768-128;
+            *rng=*rng*0x41c64e6du+12345;f->y+=(int)((*rng>>10)&32767)*256/32768-256;
+            *rng=*rng*0x41c64e6du+12345;f->z+=(int)((*rng>>10)&32767)*256/32768-128;
+            f->counter=-30;f->mesh=0;
+        }
+    }
+    sound(p,312);
+}
 void tr2_dragon_sparks(Tr2World *w,Tr2Object *o){
     Tr2Actor *p=&o->pose;
     Tr2Fragment *f=effect(w,239,(int)(o-w->objects),p->x,p->y,p->z,p->room);
@@ -409,6 +430,10 @@ void tr2_dragon_sparks(Tr2World *w,Tr2Object *o){
     tr2_dynamic_light(w,p->x,p->y,p->z,12+(w->random_state>>23&3),intensity);
 }
 static void dragon_spark_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,int owner){
+    /* TwinkleControl 4177bb: negative counters are stationary, timed sparks
+       (the sword guard); nonnegative counters follow an item (the dragon). */
+    if(--f->mesh<=-frames(l,239))f->mesh=0;
+    if(f->counter<0){if(++f->counter==0)f->active=0;return;}
     if((unsigned)owner>=w->count){f->active=0;return;}
     const Tr2Object *o=w->objects+owner;
     int x=o->pose.x,y=o->pose.y,z=o->pose.z;
@@ -416,7 +441,6 @@ static void dragon_spark_tick(const Tr2Level *l,Tr2World *w,Tr2Fragment *f,int o
         int s=tr2_sin(o->pose.yaw),c=tr2_cos(o->pose.yaw);
         x+=tr2_asr(1100*c+490*s,14);z+=tr2_asr(490*c-1100*s,14);y-=540;
     }
-    if(--f->mesh<=-frames(l,239))f->mesh=0;
     f->x+=tr2_asr(x-f->x,4);f->y+=tr2_asr(y-f->y,4);f->z+=tr2_asr(z-f->z,4);
     if(abs(f->x-x)<256 && abs(f->y-y)<256 && abs(f->z-z)<256)f->active=0;
 }
@@ -443,7 +467,11 @@ void tr2_hazards_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
     if(tr2_invincible(l,a))tr2_extinguish(w);
     memset(w->effect_sounds,0,sizeof w->effect_sounds);
     if(!w->hazards)return;
-    for(int i=0;i<TR2_MAX_DARTS;i++){Tr2Object *d=w->hazards->darts+i;d->pose.event_count=0;if(!d->active)continue;Tr2Actor *p=&d->pose;
+    for(int i=0;i<TR2_MAX_DARTS;i++){Tr2Object *d=w->hazards->darts+i;
+        /* Grenade item control already ran in AddActiveItem order. Effects
+           still advance here, after all item controllers as in TR2. */
+        if(d->id==248 && l->ai && l->ai->begun)continue;
+        d->pose.event_count=0;if(!d->active)continue;Tr2Actor *p=&d->pose;
         if(d->id>=209 && d->id<=211){dragon_wave(l,d,a);continue;}
         if(d->id==225){
             tr2_object_animate(l,d);

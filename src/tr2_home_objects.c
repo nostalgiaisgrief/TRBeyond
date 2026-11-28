@@ -1,4 +1,4 @@
-#include "tr2_world.h"
+#include "tr2_enemy.h"
 #include <math.h>
 #include <stdlib.h>
 
@@ -54,7 +54,8 @@ int tr2_creature_turn(Tr2Actor *a,int target_x,int target_z,int maximum){
     if(turn>maximum)turn=maximum;else if(turn< -maximum)turn=-maximum;
     a->yaw=tr2_word(a->yaw+turn);return turn;
 }
-static void winston(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara){
+void tr2_winston_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara){
+    if(!tr2_enemy_enable(l,w,(int)(o-w->objects))){o->status=3;return;}o->status=1;
     Tr2Actor *a=&o->pose;int dx=lara->x-a->x,dz=lara->z-a->z;
     int64_t square=(int64_t)dx*dx+(int64_t)dz*dz;int distance=tr2_long(square);
     int relative=tr2_word(tr2_atan(dz,dx)-a->yaw);
@@ -62,32 +63,16 @@ static void winston(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara){
     Tr2Creature *c=w->creatures+(o-w->objects);if(!c->lot.nodes)return;
     tr2_winston_target(l,c,a,lara,start,goal,&w->random_state);
     int turn=tr2_creature_turn(a,c->target[0],c->target[2],c->maximum_turn);a->move_angle=a->yaw;
-    c->random_draw=c->random_draw*0x41c64e6d+12345;
+    uint32_t *random=&w->hazards->random_draw;*random=*random*0x41c64e6du+12345;
     int touching=tr2_object_overlap(l,a,lara,100) && tr2_touch(l,a,260,lara,0);
-    a->event_count=0;tr2_winston_decide(o,distance,abs(relative)<16384,touching,(c->random_draw>>10)&32767);
+    a->event_count=0;tr2_winston_decide(o,distance,abs(relative)<16384,touching,(*random>>10)&32767);
     int count=a->event_count,sounds[16];for(int i=0;i<count;i++)sounds[i]=a->event_value[i];
     tr2_winston_move(l,o,&c->lot,start,turn);for(int i=0;i<count;i++)sound(a,sounds[i]);
-    if(tr2_object_overlap(l,a,lara,100) && tr2_touch(l,a,260,lara,0)){
-        Tr2Contact contact={0};contact.radius=100;contact.old[0]=lara->x;contact.old[1]=lara->y;contact.old[2]=lara->z;
-        tr2_object_push(l,a,lara,&contact);
-    }
 }
 int tr2_breakable_should_break(int object_yaw,int lara_yaw,int speed){
     return abs(tr2_asr(speed*tr2_cos(tr2_word(lara_yaw-object_yaw)),14))>=50;
 }
 void tr2_home_objects_init(Tr2Level *l,Tr2World *w){
-    for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id==260){
-        Tr2Creature *c=w->creatures+i;Tr2Lot *lot=&c->lot;
-        lot->nodes=calloc(l->boxes.count,sizeof *lot->nodes);if(!lot->nodes)continue;
-        c->maximum_turn=182;c->random_draw=0xd371f947;lot->head=lot->tail=lot->target_box=lot->required_box=-1;
-        lot->step=256;lot->drop=-512;lot->block=0x4000;
-        int box=item_box(l,&w->objects[i].pose);
-        for(uint32_t j=0;j<l->boxes.count;j++)lot->nodes[j].exit=lot->nodes[j].next=-1;
-        if(box>=0)for(uint32_t j=0;j<l->boxes.count;j++){
-            const uint8_t *normal=l->zones.data,*flip=normal+l->boxes.count*10;
-            if(tr2_i16(normal+j*2)==tr2_i16(normal+box*2) || tr2_i16(flip+j*2)==tr2_i16(flip+box*2))lot->nodes[lot->zone_count++].box=(int16_t)j;
-        }
-    }
     for(uint32_t i=0;i<w->count;i++){Tr2Object *o=w->objects+i;if(o->id!=72 && o->id!=73)continue;
         o->flags=0;o->door[0].box=item_box(l,&o->pose);
         if(o->door[0].box>=0){uint8_t *p=(uint8_t *)l->boxes.data+o->door[0].box*8+6;
@@ -152,10 +137,14 @@ static void breakable(Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a){
     tr2_object_push(l,&o->pose,a,&contact);
 }
 void tr2_home_objects(Tr2Level *l,Tr2World *w,Tr2Actor *a){
-    if(w->fragments)for(int i=0;i<TR2_MAX_FRAGMENTS;i++)tr2_fragment_tick(l,w->fragments+i);
     for(uint32_t i=0;i<w->count;i++){
-        if(w->objects[i].id==260)winston(l,w,w->objects+i,a);
-        else if(w->objects[i].id==73 && w->objects[i].active)tr2_smash_window(l,w,w->objects+i);
+        if(w->objects[i].id==260 && w->objects[i].status==1){
+            Tr2Actor *p=&w->objects[i].pose;
+            if(tr2_object_overlap(l,p,a,100) && tr2_touch(l,p,260,a,0)){
+                Tr2Contact contact={0};contact.radius=100;contact.old[0]=a->x;contact.old[1]=a->y;contact.old[2]=a->z;
+                tr2_object_push(l,p,a,&contact);
+            }
+        }
         else if(w->objects[i].id==72)breakable(l,w,w->objects+i,a);
     }
 }

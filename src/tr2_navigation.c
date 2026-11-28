@@ -232,12 +232,15 @@ void tr2_creature_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int tu
     Tr2Height h;Tr2Sector ref;
     if(lot->fly){
         int dy=clamp(target_y-a->y,-lot->fly,lot->fly);
+        /* CreatureAnimation 40fc19: sharks use their origin +128, not the
+           animated mesh top, when testing ceiling clearance. */
+        int top=o->id==25?128:bounds[2];
         if(tr2_query(l,a->x,y,a->z,room,&h,&ref)){
             if(a->y+dy>h.floor){
                 if(a->y>h.floor){a->x=ox;a->z=oz;dy=-lot->fly;}
                 else{dy=0;a->y=h.floor;}
-            }else if(a->y+bounds[2]+dy<h.ceiling){
-                if(a->y+bounds[2]<h.ceiling){a->x=ox;a->z=oz;dy=lot->fly;}else dy=0;
+            }else if(a->y+top+dy<h.ceiling){
+                if(a->y+top<h.ceiling){a->x=ox;a->z=oz;dy=lot->fly;}else dy=0;
             }
             a->y+=dy;
             /* CreatureAnimation 0x40fc65 resolves the room again after a

@@ -8,6 +8,7 @@
 #include "tr2_audio.h"
 #include "tr2_audio_pitch.h"
 #include "tr2_audio_distance.h"
+#include "tr2_audio_volume.h"
 #include "sound_win.h"
 static char asset_root[MAX_PATH];
 static char music_root[MAX_PATH];
@@ -75,7 +76,14 @@ static void play_sample(const Tr2Level *l,int id,const Tr2Actor *source,const Tr
     v->volume=volume;v->id=id;v->age=++age;v->loop=mode==3?2:0;
     if(!(flags&0x1000) && distance>0)v->pan=(int)((dx*tr2_cos(listener->yaw)-dz*tr2_sin(listener->yaw))/16384/distance*12000);
 }
-static void events_pitch(const Tr2Level *l,const Tr2Actor *a,const Tr2Actor *listener,int pitch){for(int i=0;i<a->event_count;i++)if(a->event_kind[i]==5 || a->event_kind[i]==7){int id=a->event_value[i];play_sample(l,id,a->event_kind[i]==7?listener:a,listener,(id==155 || id==195 || id==197)?pitch:65536);}}
+static void events_pitch(const Tr2Level *l,const Tr2Actor *a,const Tr2Actor *listener,int pitch){
+    for(int i=0;i<a->event_count;i++){
+        int id=a->event_value[i];
+        if(a->event_kind[i]==9)tr2_audio_stop_effect(id);
+        else if(a->event_kind[i]==5 || a->event_kind[i]==7)
+            play_sample(l,id,a->event_kind[i]==7?listener:a,listener,(id==155 || id==195 || id==197)?pitch:65536);
+    }
+}
 static void events(const Tr2Level *l,const Tr2Actor *a,const Tr2Actor *listener){events_pitch(l,a,listener,65536);}
 static int secret_track;
 void tr2_audio_set_secret_track(int track){secret_track=track;}
@@ -138,10 +146,17 @@ static int sample_value(const Sample *s,uint32_t frame,int channel){unsigned ind
 void tr2_audio_pump(void){
     if(!device)return;
     for(int block=0;block<BLOCKS;block++)if(headers[block].dwFlags&WHDR_DONE){
+        double gains[VOICE_COUNT][2];
+        for(int i=0;i<VOICE_COUNT;i++){
+            double gain=tr2_audio_gain(voices[i].volume,effects_volume);
+            /* Preserve stereo balance, with unity balance at the centre.
+               DirectSound volume already supplies the entire attenuation. */
+            for(int ch=0;ch<2;ch++)gains[i][ch]=gain*(32767+(ch?voices[i].pan:-voices[i].pan))/32767.0;
+        }
         for(int frame=0;frame<FRAMES;frame++){int mix[2]={0};
             for(int i=0;i<VOICE_COUNT;i++){Voice *v=voices+i;if(!v->sample.data || !v->sample.frames)continue;
                 if(v->position>=v->sample.frames){if(v->loop)v->position=fmod(v->position,v->sample.frames);else{v->sample.data=NULL;continue;}}
-                for(int ch=0;ch<2;ch++){int volume=v->volume*(32767+(ch?v->pan:-v->pan))/65534;volume=volume*effects_volume/10;mix[ch]+=sample_value(&v->sample,(uint32_t)v->position,ch)*volume/32768;}
+                for(int ch=0;ch<2;ch++)mix[ch]+=(int)(sample_value(&v->sample,(uint32_t)v->position,ch)*gains[i][ch]);
                 v->position+=v->step;
             }
             for(int ch=0;ch<2;ch++)output[block][frame*2+ch]=(int16_t)(mix[ch]<-32768?-32768:mix[ch]>32767?32767:mix[ch]);

@@ -445,9 +445,41 @@ static int masked_order(const void *left,const void *right){
 }
 static void room_scissor(unsigned room);
 static void bias_room_overlap(void);
+/* 40a780 / 40a859: clipped keyed quads become triangles (0,1,2)
+   and (0,2,3), each with its own sort depth. An unclipped quad remains
+   one sort entry. Let GL clip the resulting triangles after sorting. */
+static void split_clipped_masks(void){
+    GLdouble projection[16];glGetDoublev(GL_PROJECTION_MATRIX,projection);
+    size_t count=masked_count;
+    for(size_t i=0;i<count;i++)masked_faces[i].order*=2;
+    for(size_t i=0;i<count;i++){
+        MaskedFace original=masked_faces[i];
+        if(original.count!=4 || (original.kind!=MASKED_POLYGON && original.kind!=HALF_POLYGON))continue;
+        const double full[4]={-1,-1,1,1};
+        const double *bounds=original.room>=0?room_rectangles[original.room]:full;
+        int clipped=0;
+        for(int j=0;j<4;j++){
+            const double *v=original.v[j].xyz;double z=-v[2];
+            if(z<16){clipped=1;break;}
+            double x=v[0]*projection[0]/z,y=v[1]*projection[5]/z;
+            if(x<bounds[0] || x>bounds[2] || y<bounds[1] || y>bounds[3])clipped=1;
+        }
+        if(!clipped)continue;
+        MaskedFace *second=queue_face(3,original.room,original.page,original.kind);
+        if(!second)continue;
+        *second=original;second->count=3;second->v[1]=original.v[2];second->v[2]=original.v[3];
+        MaskedFace *first=masked_faces+i;first->count=3;
+        for(int part=0;part<2;part++){
+            MaskedFace *f=part?second:first;f->depth=f->room>=0?-INFINITY:0;
+            for(int j=0;j<3;j++)if(f->room>=0)f->depth=fmax(f->depth,-f->v[j].xyz[2]);else f->depth-=f->v[j].xyz[2]/3;
+            f->order=original.order+part;
+        }
+    }
+}
 static void draw_masked_faces(void){
     if(!masked_count)return;
     for(size_t i=0;i<masked_count;i++)if(masked_faces[i].kind==REFLECTION){reflection_capture();break;}
+    split_clipped_masks();
     qsort(masked_faces,masked_count,sizeof *masked_faces,masked_order);
     glPushAttrib(GL_ENABLE_BIT|GL_DEPTH_BUFFER_BIT|GL_POLYGON_BIT|GL_COLOR_BUFFER_BIT|
                  GL_TEXTURE_BIT|GL_CURRENT_BIT|GL_SCISSOR_BIT);
@@ -535,13 +567,26 @@ static int water_surfaces_init(void){
     classify_water_surfaces();
     return 1;
 }
+static int sprite_item_shade(int shade,int room,int x,int y,int z){
+    shade=tr2_dynamic_shade(&render_light_world,x,y,z,shade);
+    /* DrawSpriteItem 4199ee -> 451540 inherits the owning room's matrix
+       from DrawRooms 41969d. Its translation is the room origin (Y=0),
+       not the sprite position. S_DrawSprite 40c2aa adds sprite fog again.
+       Smooth Fog deliberately uses only the sprite's actual distance:
+       radial distance to the room origin can darken nearby pickups. */
+    if(draw_distance_setting!=DRAW_SMOOTH_FOG && (unsigned)room<level->room_count){const Tr2Room *r=level->rooms+room;
+        shade=fog_shade(shade,fog_depth(r->x,0,r->z));}
+    return fog_shade(shade,fog_depth(x,y,z));
+}
 static int room_vertex_shade(const Tr2Room *room,unsigned vertex,const uint8_t *v,int x,int y,int z,int phase){
     int shade=tr2_i16(v+6);
     /* Root 4516ee uses the vertex effect index, not lighting2.
        Table built at 44d8be: phase * (index-16) * 512 / 31. */
     if(room->light_mode){int effect=tr2_u16(v+8)&31;if(effect<31)shade+=phase*(effect-16)*512/31;}
-    if(room->flags&1){unsigned index=room->vertices.count-vertex;int phase=(water_offsets[index&31]+(int)simulation_ticks)&31;shade+=tr2_asr(tr2_sin(phase*2048)*768,14);}
+    /* 451871 clamps dynamic lighting before 402179 adds water shimmer.
+       Clamping after shimmer loses it when a light saturates the vertex. */
     shade=tr2_dynamic_shade(&render_light_world,x,y,z,shade);
+    if(room->flags&1){unsigned index=room->vertices.count-vertex;int phase=(water_offsets[index&31]+(int)simulation_ticks)&31;shade+=tr2_asr(tr2_sin(phase*2048)*768,14);}
     int depth=fog_depth(x,y,z);shade=!draw_distance_setting && depth>=20480?8191:fog_shade(shade,depth);
     return shade;
 }
@@ -1532,12 +1577,12 @@ static void render(void){
         if(spr>=0){
             /* DrawSpriteItem 4199c0 uses the placed item's two shades via
                451580, not room ambient/directional light. Its -4096 bias is
-               undone before S_DrawSprite, which applies distance shading. */
+               undone before S_DrawSprite. Both room-origin and sprite
+               distance shading are retained by sprite_item_shade. */
             int shade=4096;
             if(i<level->items.count){const uint8_t *item=level->items.data+i*24;shade=tr2_i16(item+18);
                 if(level->rooms[a->room].light_mode)shade+=(tr2_i16(item+20)-shade)*tr2_room_light_phase(level,level->rooms+a->room,light_phase)/31;}
-            shade=tr2_dynamic_shade(&render_light_world,a->x,a->y,a->z,shade);
-            sprite(spr,a->x,a->y,a->z,fog_shade(shade,fog_depth(a->x,a->y,a->z)),-1);continue;
+            sprite(spr,a->x,a->y,a->z,sprite_item_shade(shade,o->listed_room,a->x,a->y,a->z),-1);continue;
         }
         const uint8_t *animation=level->animations.data+a->control.animation*32;
         render_entry=render_entries?render_entries+1+i:NULL;
@@ -1755,7 +1800,7 @@ static int open_session(const char *root,const char *filename,int level_index,co
     previous_input=0;simulation_ticks=hair_random=0;hair_wind=light_phase=texture_phase=camera_water=world_fog=0;accumulator=0;
     for(int i=0;i<32;i++){hair_random=hair_random*0x41c64e6du+12345;water_offsets[i]=(int)((hair_random>>16)&31);}
     if(cutscene || world.cinematic_active)camera.position.room=actor.room;
-    if(cutscene || world.cinematic_active)tr2_world_camera(level,&world,&actor,&camera,&look);else for(int i=0;i<60;i++)tr2_camera_tick(level,&actor,&camera);
+    if(cutscene || world.cinematic_active)tr2_world_camera(level,&world,&actor,&camera,&look);else tr2_camera_tick(level,&actor,&camera);
     mesh_radius=calloc(level->mesh_offsets.count,sizeof *mesh_radius);
     mesh_has_mask=calloc(level->mesh_offsets.count,1);
     if(!mesh_has_mask || !mesh_radius){tr2_home_close();return 0;}
@@ -1818,11 +1863,19 @@ void tr2_home_update(double seconds,uint32_t input){
             actor.control.frame<tr2_i16(level->animations.data+actor.control.animation*32+18)-30;
         if(quick_draw){movement|=TR2_DRAW_SELECTED;quick_draw=0;}
         int protected_health=tr2_invincible(level,&actor)?actor.control.health:0;
+        /* ControlPhase: active items and effects precede LaraControl. */
+        tr2_world_begin_tick(level,&world,&actor,movement,&look);
+        /* Original controllers play these immediately. Our event queue must
+           survive AnimateLara clearing its own per-animation events. */
+        int early_events=actor.event_count,early_kinds[16],early_values[16];
+        for(int e=0;e<early_events;e++){early_kinds[e]=actor.event_kind[e];early_values[e]=actor.event_value[e];}
+        actor.event_count=0;
         int previous_water_status=actor.control.water_status;
         tr2_player_tick(level,&actor,&water,movement);
+        for(int e=0;e<early_events && actor.event_count<16;e++){int n=actor.event_count++;actor.event_kind[n]=early_kinds[e];actor.event_value[n]=early_values[e];}
         /* LaraControl 43049c calls StopSoundEffect(30) on above-water to
            underwater entry, before the splash. Do not let the scream finish. */
-        if(previous_water_status==0 && actor.control.water_status==1)tr2_audio_stop_effect(30);
+        if(tr2_invincible(level,&actor) || (previous_water_status==0 && actor.control.water_status==1))tr2_audio_stop_effect(30);
         tr2_world_view_tick(level,&world,&actor,movement,&look);
         if(protected_health && actor.control.health<protected_health)actor.control.health=(int16_t)protected_health;
         autosave_inventory(0);
@@ -2770,5 +2823,9 @@ int tr2_wall_exit_test(void){
     Tr2Height h;if(!tr2_query(level,actor.x,r->top,actor.z,65,&h,NULL))return 0;
     actor.y=h.floor;tr2_home_update(1.0/30,0);return world.finished;
 }
+
+
+
+
 
 

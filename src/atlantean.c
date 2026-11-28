@@ -7,9 +7,6 @@
 #include "hazards.h"
 #include <stdlib.h>
 static int clamp(int n,int lo,int hi){return n<lo?lo:n>hi?hi:n;}
-static int shot(uint32_t *random,int distance,int damage){
-    return distance<=0x3100000 && (int)tomb_control_random(random)<(0x3100000-distance)/0x620-0x2000?damage:0;
-}
 /* NatlaControl 2e2ec, following its LOT/mood/turn services. 174 requests
    the stationary three-bomb volley; projectile allocation remains a service. */
 void tomb_natla_flight(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int targetable,uint32_t *random){
@@ -19,7 +16,7 @@ void tomb_natla_flight(TombObject *o,TombCreature *c,const TombCreatureInfo *i,i
     else if(!shoot)c->flags=tomb_word(c->flags|0x8000);
 }
 TombCreatureDecision tomb_natla_control(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int16_t turn,int targetable){
-    TombActor *a=&o->actor;TombCreatureDecision d={0,turn,0,0};int timer=c->flags&32767,head=7*c->head/8,aim=0;
+    TombActor *a=&o->actor;TombCreatureDecision d={.turn=turn};int timer=c->flags&32767,head=7*c->head/8,aim=0;
     int shoot=targetable && i->angle> -5460 && i->angle<5460;
     if(c->health<=0 && c->health> -16384){a->goal=9;d.turn=0;}
     else if(c->health<=200){
@@ -82,7 +79,7 @@ TombCreatureDecision tomb_torso_control(TombObject *o,TombCreature *c,const Tomb
 /* DOS Kid/Cowboy/BaldyControl 334d4 / 337f8 / 33b90.
    blood is a muzzle bit mask: first gun=1, second gun=2. */
 TombCreatureDecision tomb_mines_control(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int16_t turn,uint32_t *random,const TombAnimContext *ctx,int base,int targetable){
-    TombActor *a=&o->actor;TombCreatureDecision d={0,turn,0,0};
+    TombActor *a=&o->actor;TombCreatureDecision d={.turn=turn};
     int head=c->health>0 && i->ahead?i->angle:0,kid=o->object==30,bald=o->object==32;
     if(c->health<=0){d.turn=0;if(a->current!=5){a->animation=(int16_t)(base+(kid?13:bald?14:7));a->frame=ctx->animations[a->animation].first_frame;a->current=5;}}
     else if(kid)switch(a->current){
@@ -90,7 +87,7 @@ TombCreatureDecision tomb_mines_control(TombObject *o,TombCreature *c,const Tomb
     case 2:c->flags=0;if(tomb_control_random(random)<512)a->goal=3;else if(targetable)a->goal=i->distance>0x640000 && i->distance<0x1000000 && c->mood!=2?0:4;break;
     case 3:if(tomb_control_random(random)<1024)a->goal=2;break;
     case 1:case 4:
-        if(!c->flags && targetable){int damage=a->current==1?50:40;d.damage=(int16_t)shot(random,i->distance,damage);d.damage+=(int16_t)shot(random,i->distance,damage);d.blood=3;c->flags=1;}
+        if(!c->flags && targetable){int damage=a->current==1?50:40;tomb_creature_shot(&d,random,i->distance,damage,0);tomb_creature_shot(&d,random,i->distance,damage,1);d.blood=3;c->flags=1;}
         if(c->mood==2 || i->distance<0x100000)c->required=2;break;
     default:break;
     }else switch(a->current){
@@ -105,8 +102,8 @@ TombCreatureDecision tomb_mines_control(TombObject *o,TombCreature *c,const Tomb
         if(c->mood!=2 || i->ahead){if(targetable){c->required=4;a->goal=1;}else if(i->ahead && i->distance<(bald?0x1000000:0x900000)){c->required=2;a->goal=1;}}break;
     case 4:c->flags=0;a->goal=c->required || !targetable?1:6;break;
     case 6:
-        if(!c->flags){d.damage=(int16_t)shot(random,bald?i->distance/2:i->distance,bald?150:70);d.blood=1;}
-        else if(!bald && c->flags==6){if(targetable)d.damage=(int16_t)shot(random,i->distance,70);d.blood=2;}
+        if(!c->flags){tomb_creature_shot(&d,random,bald?i->distance/2:i->distance,bald?150:70,0);d.blood=1;}
+        else if(!bald && c->flags==6){if(targetable)tomb_creature_shot(&d,random,i->distance,70,1);d.blood=2;}
         c->flags=bald?(c->flags?c->flags:1):tomb_word(c->flags+1);if(c->mood==2)c->required=3;break;
     default:break;
     }
@@ -135,7 +132,7 @@ int tomb_atlantean_spawners_init(TombObjects *w){
     return 1;
 }
 int tomb_atlantean_spawners_tick(TombObjects *w,TombAnimContext *ctx,const TombActor *lara){
-    for(size_t i=0;i<w->source_count;i++){
+    for(size_t i=tomb_world_first(w->dispatch_item);i<tomb_world_end(w->dispatch_item,w->source_count);i++){
         TombObject *o=w->items+i;if(!o->active || (o->object!=161 && o->object!=163 && o->object!=181))continue;
         TombCreature *c=w->enemies->items+i;
         int statue=o->object==161;
@@ -168,7 +165,7 @@ void tomb_atlantean_flight(TombObject *o,TombCreature *c,const TombCreatureInfo 
     else if((i->zone!=i->enemy_zone && !right && !left && (!i->ahead || !c->mood)) || c->mood==2)c->flags|=4;
 }
 TombCreatureDecision tomb_atlantean_control(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int16_t turn,uint32_t *random,const TombAnimContext *ctx,int base,int targetable){
-    TombActor *a=&o->actor;TombCreatureDecision d={0,turn,0,0};int head=c->health>0 && i->ahead?i->angle:0;
+    TombActor *a=&o->actor;TombCreatureDecision d={.turn=turn};int head=c->health>0 && i->ahead?i->angle:0;
     if(o->object==23){
         if(c->health<=0){d.turn=0;if(a->current!=5){a->animation=(int16_t)(base+8);a->frame=ctx->animations[a->animation].first_frame;a->current=5;}}
         else switch(a->current){

@@ -5,6 +5,13 @@
 #include "object_contact.h"
 #include "fixed.h"
 static int clamp(int n,int lo,int hi){return n<lo?lo:n>hi?hi:n;}
+/* ShootLara consumes the hit-effect joint draw before the next shot. */
+void tomb_creature_shot(TombCreatureDecision *d,uint32_t *random,int distance,int damage,int gun) {
+    if(distance<=0x3100000 && (int)tomb_control_random(random)<(0x3100000-distance)/0x620-0x2000){
+        d->damage+=(int16_t)damage;
+        d->hit_joint[gun]=(int16_t)(1+tomb_control_random(random)*25/32767);
+    }
+}
 int16_t tomb_creature_turn(TombActor *a,const TombCreature *c,int16_t maximum) {
     if(!a->speed || !maximum)return 0;
     int32_t dx=c->target_x-a->x,dz=c->target_z-a->z;
@@ -14,7 +21,7 @@ int16_t tomb_creature_turn(TombActor *a,const TombCreature *c,int16_t maximum) {
     angle=(int16_t)clamp(angle,-maximum,maximum);a->yaw=tomb_word((int)a->yaw+angle);return angle;
 }
 TombCreatureDecision tomb_creature_control(TombObject *o,TombCreature *c,const TombCreatureInfo *i,int16_t turn,int16_t lara_health,uint32_t *random,const TombAnimContext *ctx,int base) {
-    TombActor *a=&o->actor;TombCreatureDecision d={0,turn,0,0};int head=c->health>0 && i->ahead?i->angle:0;
+    TombActor *a=&o->actor;TombCreatureDecision d={.turn=turn};int head=c->health>0 && i->ahead?i->angle:0;
     if(o->object==9) {
         if(c->health<=0){d.turn=0;if(a->y<c->floor){a->goal=4;a->speed=0;a->flags|=8;}else{a->goal=5;a->flags&=(uint8_t)~8u;a->y=c->floor;}}
         else if(a->current==1)a->goal=2;

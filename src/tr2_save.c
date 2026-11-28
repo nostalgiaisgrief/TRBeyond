@@ -9,7 +9,7 @@
 /* Versioned native snapshots. Process addresses are never written. Geometry
    is included because doors and movable objects alter collision sectors. */
 typedef struct {uint32_t magic,version,size,checksum,level,objects,rooms,boxes,index;} Header;
-enum { SAVE_VERSION=7 };
+enum { SAVE_VERSION=9 };
 typedef struct {Tr2World world;Tr2Actor actor;Tr2Water water;Tr2Inventory inventory;Tr2Hazards hazards;Tr2Combat combat,start_combat;Tr2Inventory start_inventory;} State;
 static uint32_t hash(const void *data,size_t n){const unsigned char *p=data;uint32_t h=2166136261u;while(n--)h=(h^*p++)*16777619u;return h;}
 static uint32_t identity(const Tr2Level *l){return hash(l->items.data,l->items.count*24)^hash(l->frames.data,l->frames.count*2);}
@@ -22,7 +22,8 @@ static size_t length(const Tr2Level *l,const Tr2World *w){
 }
 static void transfer(unsigned char **p,void *data,size_t n,int load){if(load)memcpy(data,*p,n);else memcpy(*p,data,n);*p+=n;}
 int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *w,const Tr2Actor *a,const Tr2Water *water,const Tr2CampaignTotals *totals){
-    size_t n=length(l,w)+sizeof *totals+sizeof l->custom;if(n>UINT32_MAX)return 0;unsigned char *data=calloc(1,n),*p=data;if(!data)return 0;
+    if(!l->ai || l->ai->count!=w->count)return 0;
+    size_t n=length(l,w)+sizeof *totals+sizeof l->custom+(1+3*w->count)*sizeof(int);if(n>UINT32_MAX)return 0;unsigned char *data=calloc(1,n),*p=data;if(!data)return 0;
     State s={0};s.world=*w;s.actor=*a;s.water=*water;s.inventory=*w->inventory;s.hazards=*w->hazards;s.combat=*w->combat;s.start_combat=*w->start_combat;s.start_inventory=*w->start_inventory;
     s.world.lara=NULL;s.world.objects=NULL;s.world.level=NULL;s.world.fragments=NULL;s.world.creatures=NULL;s.world.inventory=NULL;s.world.hazards=NULL;s.world.combat=NULL;s.world.start_inventory=NULL;s.world.start_combat=NULL;
     transfer(&p,&s,sizeof s,0);
@@ -34,6 +35,8 @@ int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *
     transfer(&p,(void *)l->boxes.data,l->boxes.count*8,0);
     memcpy(p,totals,sizeof *totals);
     memcpy(p+sizeof *totals,&l->custom,sizeof l->custom);
+    p+=sizeof *totals+sizeof l->custom;
+    memcpy(p,&l->ai->head,sizeof(int));memcpy(p+sizeof(int),l->ai->data,3*w->count*sizeof(int));
     Header h={0x32534254,SAVE_VERSION,(uint32_t)n,hash(data,n),identity(l),w->count,l->room_count,l->boxes.count,(unsigned)index};
     char tmp[MAX_PATH];char directory[MAX_PATH];snprintf(directory,sizeof directory,"%s",path);
     char *slash=strrchr(directory,'/'),*backslash=strrchr(directory,'\\');
@@ -46,15 +49,50 @@ int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *
 }
 int tr2_load_save(const char *path,Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Water *water,Tr2CampaignTotals *totals){
     FILE *f=fopen(path,"rb");if(!f)return 0;Header h;size_t n=length(l,w);
-    if(fread(&h,sizeof h,1,f)!=1 || h.magic!=0x32534254 || (h.version<1 || h.version>SAVE_VERSION) || h.size!=n+(h.version>=2?sizeof *totals:0)+(h.version>=7?sizeof l->custom:h.version>=5?offsetof(Tr2Customisation,swim_override):0) || h.level!=identity(l) || h.objects!=w->count || h.rooms!=l->room_count || h.boxes!=l->boxes.count){fclose(f);return 0;}
+    if(fread(&h,sizeof h,1,f)!=1 || h.magic!=0x32534254 || (h.version<1 || h.version>SAVE_VERSION) || h.size!=n+(h.version>=2?sizeof *totals:0)+(h.version>=7?sizeof l->custom:h.version>=5?offsetof(Tr2Customisation,swim_override):0)+(h.version>=8?(1+3*w->count)*sizeof(int):0) || h.level!=identity(l) || h.objects!=w->count || h.rooms!=l->room_count || h.boxes!=l->boxes.count){fclose(f);return 0;}
     unsigned char *data=malloc(h.size),*p=data;if(!data){fclose(f);return 0;}
     int ok=fread(data,h.size,1,f)==1 && fgetc(f)==EOF && hash(data,h.size)==h.checksum;fclose(f);if(!ok){free(data);return 0;}
     State s;transfer(&p,&s,sizeof s,1);
     if(s.world.count!=w->count || (s.world.flip_status!=0 && s.world.flip_status!=1) || s.world.vehicle< -1 || (s.world.vehicle>=0 && ((uint32_t)s.world.vehicle>=w->count || (w->objects[s.world.vehicle].id!=14 && w->objects[s.world.vehicle].id!=13 && w->objects[s.world.vehicle].id!=51))) || s.actor.room<0 || (uint32_t)s.actor.room>=l->room_count || (uint32_t)s.actor.control.animation>=l->animations.count){free(data);return 0;}
     if(s.world.vehicle>=0){Tr2Object mounted;memcpy(&mounted,p+s.world.vehicle*sizeof mounted,sizeof mounted);if(mounted.id!=13 && mounted.id!=14){free(data);return 0;}}
-    Tr2LotNode **nodes=calloc(w->count,sizeof *nodes);if(!nodes){free(data);return 0;}
+    Tr2AiState *ai=malloc(sizeof *ai+3*w->count*sizeof(int));if(!ai){free(data);return 0;}
+    ai->count=w->count;ai->head=-1;ai->begun=0;
+    for(uint32_t i=0;i<w->count;i++){ai->data[i]=-1;ai->data[w->count+i]=-1;ai->data[2*w->count+i]=0;}
+    if(h.version>=8){
+        const unsigned char *extension=data+n+sizeof *totals+sizeof l->custom;
+        memcpy(&ai->head,extension,sizeof(int));memcpy(ai->data,extension+sizeof(int),3*w->count*sizeof(int));
+        unsigned limit=w->count+(h.version>=9?TR2_MAX_DARTS:0);
+        int valid=ai->head>=-1 && ai->head<(int)limit;
+        for(uint32_t i=0;i<w->count;i++)if(ai->data[i]<-1 || ai->data[i]>=(int)limit || ai->data[w->count+i]<-1 || ai->data[w->count+i]>=(int)w->count || (ai->data[2*w->count+i]!=0 && ai->data[2*w->count+i]!=1))valid=0;
+        unsigned char seen[TR2_MAX_DARTS]={0};
+        int at=ai->head;
+        for(unsigned steps=0;valid && at>=0 && steps<=limit;steps++){
+            if((unsigned)at>=limit){valid=0;break;}
+            if((unsigned)at>=w->count){
+                unsigned d=(unsigned)at-w->count;Tr2Object *o=s.hazards.darts+d;
+                if(seen[d] || o->id!=248 || !o->active || o->linked[1]!=1){valid=0;break;}
+                seen[d]=1;at=o->linked[0];
+            }else{
+                if(!ai->data[2*w->count+at]){valid=0;break;}
+                ai->data[2*w->count+at]=0;at=ai->data[at];
+            }
+        }
+        for(uint32_t i=0;i<w->count;i++)if(ai->data[2*w->count+i])valid=0;
+        if(h.version>=9)for(int i=0;i<TR2_MAX_DARTS;i++){
+            Tr2Object *o=s.hazards.darts+i;
+            if(o->id==248 && (o->linked[1]!=seen[i] || (!!o->active)!=seen[i]))valid=0;
+        }
+        if(!valid){free(ai);free(data);return 0;}
+        memcpy(ai->data+2*w->count,extension+sizeof(int)+2*w->count*sizeof(int),w->count*sizeof(int));
+    }else{
+        /* Old snapshots never stored activation order or enemy pointers.
+           Match the original load-time head insertion in item order. */
+        for(uint32_t i=0;i<w->count;i++){Tr2Object o;memcpy(&o,p+i*sizeof o,sizeof o);if(o.active){ai->data[i]=ai->head;ai->head=(int)i;ai->data[2*w->count+i]=1;}}
+    }
+    if(h.version<9)for(int i=0;i<TR2_MAX_DARTS;i++)if(s.hazards.darts[i].id==248)s.hazards.darts[i].linked[1]=0;
+    Tr2LotNode **nodes=calloc(w->count,sizeof *nodes);if(!nodes){free(ai);free(data);return 0;}
     unsigned char *lot=p+w->count*(sizeof(Tr2Object)+sizeof(Tr2Creature));
-    for(uint32_t i=0;i<w->count;i++){size_t bytes=l->boxes.count*sizeof(Tr2LotNode);if(*lot){nodes[i]=malloc(bytes);if(!nodes[i]){for(uint32_t j=0;j<i;j++)free(nodes[j]);free(nodes);free(data);return 0;}memcpy(nodes[i],lot+1,bytes);}lot+=1+bytes;}
+    for(uint32_t i=0;i<w->count;i++){size_t bytes=l->boxes.count*sizeof(Tr2LotNode);if(*lot){nodes[i]=malloc(bytes);if(!nodes[i]){for(uint32_t j=0;j<i;j++)free(nodes[j]);free(nodes);free(ai);free(data);return 0;}memcpy(nodes[i],lot+1,bytes);}lot+=1+bytes;}
     /* All validation and allocation finishes before changing the live world. */
     if(s.world.flip_status!=w->flip_status)tr2_flip_rooms(l);
     for(uint32_t i=0;i<w->count;i++){Tr2Object o;transfer(&p,&o,sizeof o,1);for(int j=0;j<4;j++)o.door[j].sector=w->objects[i].door[j].sector;/* Earlier builds stored these unsupported enemies with zero health. */
@@ -77,6 +115,13 @@ int tr2_load_save(const char *path,Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Water 
     transfer(&p,(void *)l->boxes.data,l->boxes.count*8,1);
     s.world.lara=a;s.world.objects=w->objects;s.world.level=l;s.world.fragments=w->fragments;s.world.creatures=w->creatures;s.world.inventory=w->inventory;s.world.hazards=w->hazards;s.world.combat=w->combat;s.world.start_inventory=w->start_inventory;s.world.start_combat=w->start_combat;
     *w=s.world;*w->inventory=s.inventory;*w->hazards=s.hazards;*w->combat=s.combat;*w->start_inventory=s.start_inventory;*w->start_combat=s.start_combat;*a=s.actor;*water=s.water;l->world=w;
+    free(l->ai);l->ai=ai;
+    if(h.version<9)for(int i=0;i<TR2_MAX_DARTS;i++)
+        if(w->hazards->darts[i].id==248 && w->hazards->darts[i].active)tr2_grenade_activate(w,i);
+    /* ExtractSaveGame 43a0b0 clears Lara's current-routing AI pointer.
+       Reusing the saved LOT can retain an exhausted route from the other
+       flip-map state, preventing a newly enabled current from finding Lara. */
+    if((uint32_t)l->lara<w->count)tr2_enemy_disable(w,l->lara);
     /* Normalize terminal corpses after restoring state, while preserving
        enemies whose death animations have not yet finished. */
     for(uint32_t i=0;i<w->count;i++){Tr2Object *o=w->objects+i;

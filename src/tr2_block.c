@@ -39,7 +39,7 @@ int tr2_block_use(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,uint32_t input){
     }
     if(a->control.current!=38 || a->control.frame!=tr2_i16(l->animations.data+120*32+16)+19 || !bounds(&o->pose,a))return 0;
     int pull=!(input&TR2_FORWARD);if(pull && !(input&TR2_BACK))return 0;if(!tr2_block_can_move(l,o,a,pull,q))return 0;
-    o->pose.control.goal=(int16_t)(pull?3:2);a->control.goal=(int16_t)(pull?37:36);o->active=o->status=1;tr2_block_floor(l,o,1024);
+    o->pose.control.goal=(int16_t)(pull?3:2);a->control.goal=(int16_t)(pull?37:36);tr2_object_activate(l,o);o->status=1;tr2_block_floor(l,o,1024);
     tr2_object_animate(l,o);tr2_animate(l,a);return 2;
 }
 void tr2_block_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *lara){

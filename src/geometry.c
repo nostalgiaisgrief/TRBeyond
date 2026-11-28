@@ -154,7 +154,14 @@ static int heights(const TombLevel *l,TombSectorRef ref,int32_t x,int32_t y,int3
     if(t->floor_index) {
         size_t p=t->floor_index; int w;
         if(!word(l,p++,&w)) return 0;
-        if((w&255)==2) { ++p; if(!word(l,p++,&w)) return 0; }
+        if((w&255)==2) {
+            int terminal=w&0x8000;
+            if(!word(l,p++,&w)) return 0; /* Floor tilt payload. */
+            /* DOS looks ahead after a floor tilt, even a terminal one.
+               Preserve that when present; an end-of-buffer terminal slope
+               (Khamoon room 70) has no subsequent ceiling slope. */
+            if(!word(l,p++,&w)){if(!terminal)return 0;w=0;}
+        }
         if((w&255)==3) {
             if(!word(l,p,&w)) return 0;
             int sx=byte_signed(w&255),sz=byte_signed((w>>8)&255);

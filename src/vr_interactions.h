@@ -177,7 +177,7 @@ static void vr_lever_move(TombVr *v,TombPlaytest *p,int h,int held,double y,doub
     o->actor=hand->lever_frames[frame];o->active=0;
     /* Intermediate animation flags must never activate a trigger. */
     if(hand->lever_progress<1)o->actor.flags&=(uint8_t)~6u;
-    if(hand->lever_progress>=1){int id=hand->lever;o->actor.flags=(o->actor.flags&~6u)|4;o->active=1;hand->lever=-1;vr_item_trigger(p,id,2);if(hand->lever_sound>=0)vr_sound(v,hand->lever_sound);}
+    if(hand->lever_progress>=1){int id=hand->lever;o->actor.flags=(o->actor.flags&~6u)|4;o->active=1;tomb_world_activate(p->objects,(size_t)id);hand->lever=-1;vr_item_trigger(p,id,2);if(hand->lever_sound>=0)vr_sound(v,hand->lever_sound);}
     else if(!held && hand->lever_progress<=0){o->actor=hand->lever_frames[0];hand->lever=-1;}
 }
 static void vr_key_release(TombVr *v,TombPlaytest *p,int h,const double point[3]){

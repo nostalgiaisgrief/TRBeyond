@@ -18,7 +18,7 @@ int tomb_navigation_box(const TombLevel *l,const TombActor *a) {
     int b=r->sectors[x*r->nz+z].box;return valid(l,b)?b:-1;
 }
 void tomb_navigation_free(TombNavigation *n){free(n->nodes);memset(n,0,sizeof *n);}
-int tomb_navigation_init(TombNavigation *n,const TombLevel *l,const TombActor *a,int object) {
+int tomb_navigation_init_state(TombNavigation *n,const TombLevel *l,const TombActor *a,int object,int flipped) {
     /* The DOS random zone selector can reach zone_count when RNG=32767.
        Keep its zero-initialized spare entry without an out-of-bounds read. */
     memset(n,0,sizeof *n);n->nodes=calloc(l->box_count+1,sizeof *n->nodes);if(!n->nodes)return 0;
@@ -28,8 +28,13 @@ int tomb_navigation_init(TombNavigation *n,const TombLevel *l,const TombActor *a
     if(object==18 || object==20 || object==23)n->block=0x8000; /* DOS 2cfd3. */
     int box=tomb_navigation_box(l,a);if(box<0){tomb_navigation_free(n);return 0;}
     const int16_t *z=zone(n,l),*alt=z+3*l->box_count;
+    /* DOS InitLOT uses the alternate ground table twice for apes. */
+    if(!n->fly && n->step!=256){if(flipped)alt=z;else z=alt;}
     for(size_t i=0;i<l->box_count;i++){n->nodes[i].exit=n->nodes[i].next=-1;if(z[i]==z[box] || alt[i]==alt[box])n->nodes[n->zone_count++].zone_box=(int16_t)i;}
     return 1;
+}
+int tomb_navigation_init(TombNavigation *n,const TombLevel *l,const TombActor *a,int object) {
+    return tomb_navigation_init_state(n,l,a,object,0);
 }
 int tomb_navigation_search(TombNavigation *n,const TombLevel *l,int count) {
     const int16_t *z=zone(n,l);if(!valid(l,n->head))return 0;int target_zone=z[n->head];

@@ -316,7 +316,7 @@ void tr2_snow_view_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *a,uint
             tr2_snow_explode(l,w,o);
         }else{
             a->control.goal=9;a->y-=200;a->fall_speed=s->fall_speed;a->speed=s->speed;
-            sound(a,30);
+            if(!tr2_invincible(l,a))sound(a,30);
         }
         a->pitch=a->control.roll=a->gun_status=0;a->control.flags|=8;a->move_angle=s->yaw;
         o->flags|=256;

@@ -75,7 +75,7 @@ TombCameraRequest tomb_camera_control(int state,int water,int16_t pitch) {
 }
 int tomb_camera_tick_effects(TombFollowCamera *c,const TombLevel *l,const TombVisual *v,const TombActor *a,int object,const int16_t *sine,const TombCameraRequest *r,int *bounce,uint32_t *random) {
     int16_t bounds[6];if(!tomb_visual_item_bounds(v,object,a,bounds))return 0;
-    int first=!c->ready;int cut=first || c->dos.fixed!=(r->fixed_index>=0 && r->item_target);if(first)c->dos.ready=0;
+    int first=!c->ready;int cut=first || c->dos.fixed!=((r->fixed_index>=0 || (r->flags&~TOMB_CAMERA_SNAP)==3) && r->item_target!=0);if(first)c->dos.ready=0;
     /* A speed-one fixed shot snaps the eye, not its moving look-at target.
        Resetting both every tick puts the aim ahead of interpolated actors. */
     int cut_eye=cut || (r->fixed_index>=0 && r->speed==1);

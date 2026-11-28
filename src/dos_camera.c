@@ -198,7 +198,7 @@ int tomb_dos_camera_tick_effects(TombDosCamera *c,const TombLevel *l,const TombA
     }
     int fixed=r->fixed_index>=0 && (size_t)r->fixed_index<l->camera_count;
     if(fixed){int room=l->cameras[r->fixed_index].room;fixed=room>=0 && (size_t)room<l->room_count;}
-    int item=fixed && r->item_target;int32_t y=a->y+(item?(b[2]+b[3])/2:b[3]+tomb_asr(3*(b[2]-b[3]),2));
+    int item=(fixed || r->flags==3) && r->item_target!=0;int32_t y=a->y+(item?(b[2]+b[3])/2:b[3]+tomb_asr(3*(b[2]-b[3]),2));
     c->target.x=a->x;c->target.z=a->z;c->target.room=a->room;
     if(r->flags==1){int centre=(b[4]+b[5])/2;c->target.x+=tomb_asr(mul(centre,sn(s,a->yaw)),14);c->target.z+=tomb_asr(mul(centre,sn(s,a->yaw+16384)),14);}
     int transition=c->fixed!=item,speed=transition?1:r->speed;

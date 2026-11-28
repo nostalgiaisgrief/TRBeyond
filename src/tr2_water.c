@@ -64,7 +64,8 @@ void tr2_current_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Contact *c){
 void tr2_water_control(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     Tr2Control *s=&a->control;int state=s->current;
     /* Pickup, flare pickup and switch controls do not read swim inputs. */
-    if(state==39 || state==67 || state==40 || state==41)return;
+    if(state==67){tr2_flare_pickup_control(l,a);return;}
+    if(state==39 || state==40 || state==41)return;
     if(state==44){a->fall_speed=tr2_word(a->fall_speed-8);if(a->fall_speed<0)a->fall_speed=0;a->pitch=(int16_t)damp(a->pitch,364);return;}
     if(state==35){if(input&TR2_FORWARD)a->pitch=tr2_word(a->pitch-182);return;}
     if(state==66){a->fall_speed=0;return;}
@@ -103,9 +104,9 @@ int tr2_surface_exit(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input)
 }
 static void collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input,int surface){
     Tr2Control *s=&a->control;Tr2Actor query=*a;int height;
-    /* Switch collision (429d80 -> 42a000) samples the surroundings without
+    /* Interaction collision (429d80 -> 42a000) samples the surroundings without
        applying the swim collision handler's wall turn or pitch correction. */
-    if(s->current==40 || s->current==41){
+    if(s->current==39 || s->current==40 || s->current==41 || s->current==67){
         a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->flags|=3;
         tr2_contact(l,a,c,762,1);return;
     }
@@ -142,7 +143,7 @@ static void collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_t input
 }
 void tr2_water_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     int surface=a->control.water_status==2;Tr2Contact c={0};c.old[0]=a->x;c.old[1]=a->y;c.old[2]=a->z;c.radius=surface?100:300;c.positive=32512;c.negative=surface?-128:-400;c.ceiling_limit=surface?100:400;c.flags=surface?0:8;
-    if(a->control.current==40 || a->control.current==41)c.flags&=(uint16_t)~24u; /* Switch control 4284e0 disables object push and hit reaction. */
+    c.flags=tr2_action_contact_flags(a->control.current,c.flags);
     tr2_water_control(l,a,w,input);a->control.roll=(int16_t)damp(a->control.roll,364);
     if(!surface){a->pitch=(int16_t)clamp(a->pitch,15470);a->control.roll=(int16_t)clamp(a->control.roll,4004);a->control.turn_rate=(int16_t)damp(a->control.turn_rate,364);a->yaw=tr2_word(a->yaw+a->control.turn_rate);}
     tr2_current_tick(l,l->world,a,&c);tr2_animate(l,a);
@@ -151,8 +152,14 @@ void tr2_water_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     for(int i=0;i<a->event_count;i++)if(a->event_kind[i]==6 && a->event_value[i]==0){a->yaw=tr2_word(a->yaw+32768);a->pitch=tr2_word(-a->pitch);}
     if(surface){a->x+=tr2_asr(a->fall_speed*tr2_sin(a->move_angle),16);a->z+=tr2_asr(a->fall_speed*tr2_cos(a->move_angle),16);}
     else{a->y-=tr2_asr(a->fall_speed*tr2_sin(a->pitch),16);a->x+=tr2_asr(tr2_asr(a->fall_speed*tr2_sin(a->yaw),16)*tr2_cos(a->pitch),14);a->z+=tr2_asr(tr2_asr(a->fall_speed*tr2_cos(a->yaw),16)*tr2_cos(a->pitch),14);}
-    if(a->control.current==44){a->control.health=-1;w->air=-1;a->gun_status=1;int wh=tr2_water_height(l,a->x,a->z,a->room,NULL);if(wh!=TR2_NO_HEIGHT && wh<a->y-100)a->y-=5;}
-    if(!tr2_player_object_contacts(l,a,input,&c))collision(l,a,&c,input,surface);room_at(l,a,surface?100:0);
+    if(!tr2_player_object_contacts(l,a,input,&c)){
+        /* 431710 dispatches collision after AnimateLara. A surface death
+           can already be underwater-death state 44 on this same tick. */
+        int state=a->control.current;
+        if(state==44){a->control.health=-1;w->air=-1;a->gun_status=1;int wh=tr2_water_height(l,a->x,a->z,a->room,NULL);if(wh!=TR2_NO_HEIGHT && wh<a->y-100)a->y-=5;}
+        collision(l,a,&c,input,state==33 || state==34 || state==47 || state==48 || state==49);
+    }
+    room_at(l,a,surface?100:0);
 }
 void tr2_water_transition(const Tr2Level *l,Tr2Actor *a,Tr2Water *w){
     Tr2Control *s=&a->control;int depth=tr2_water_depth(l,a->x,a->y,a->z,a->room),wh=tr2_water_height(l,a->x,a->z,a->room,NULL),distance=wh==TR2_NO_HEIGHT?TR2_NO_HEIGHT:a->y-wh,wet=l->rooms[a->room].flags&1;
@@ -192,6 +199,7 @@ int tr2_arrival_start(const Tr2Level *l,Tr2World *w,Tr2Actor *a,int extra){
 }
 void tr2_player_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
     Tr2World *world=l->world;if(world)world->lara=a;
+    tr2_camera_control(l,a);
     if(world && (uint32_t)world->vehicle<world->count){
         Tr2Object *vehicle=world->objects+world->vehicle;
         if(vehicle->id!=13 || !(vehicle->flags&256)){a->event_count=0;return;}
@@ -217,8 +225,8 @@ void tr2_player_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
                 if(a->control.frame==tr2_i16(anim+18)-1)world->finished=1;
             }
         }
-        /* Wake-up (428a30) checks the sector trigger. The world tick already
-           does that for Lara after animation, with the audio queue ready. */
+        /* Wake-up (428a30) explicitly checks its sector before AnimateLara;
+           ordinary floor triggers are skipped while extra animations run. */
         else if(a->control.current==3){
             if(world)world->hit_direction=-1;
             const uint8_t *animation=l->animations.data+a->control.animation*32;
@@ -226,11 +234,14 @@ void tr2_player_tick(const Tr2Level *l,Tr2Actor *a,Tr2Water *w,uint32_t input){
                 int surface=tr2_water_height(l,a->x,a->z,a->room,NULL);
                 if(surface!=TR2_NO_HEIGHT && surface<a->y-100)a->y-=5;
             }
+            Tr2Height h;
+            if(world && tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))tr2_world_trigger(l,world,a,h.trigger,0);
         }
         tr2_animate(l,a);return;
     }
     int old_x=a->x,old_y=a->y,old_z=a->z;
     tr2_water_transition(l,a,w);Tr2Control *s=&a->control;
+    tr2_camera_control(l,a);
     if(s->water_status==1){if((l->custom.options&TR2_DOUBLE_JUMP_SWIM) && l->custom.swim_override==1 && !(l->rooms[a->room].flags&1))w->air=1800;else if(!tr2_invincible(l,a) && s->health>=0 && --w->air<0){w->air=-1;s->health=tr2_word(s->health-5);}tr2_water_tick(l,a,w,input);}
     else if(s->water_status==2){if(s->health>=0){w->air=tr2_word(w->air+10);if(w->air>1800)w->air=1800;}tr2_water_tick(l,a,w,input);}
     else{w->air=1800;tr2_ground_tick(l,a,input);}

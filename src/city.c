@@ -149,7 +149,7 @@ int tomb_city_interact(TombPlaytest *p,uint32_t input){
   if(!(input&64))continue;
   if(o->object==56 && p->shooter.mode!=TOMB_MODE_FPS){
    int ok=tomb_water_switch_contact(o,a,c,input,p->lara.water_status,&p->lara.pitch,&p->lara.lean);
-   p->water.pitch=p->lara.pitch;p->water.lean=p->lara.lean;
+   p->water.pitch=p->lara.pitch;p->water.lean=p->lara.lean;tomb_world_activate(w,i);
    if(!ok)return 0;continue;
   }
   if((o->object<48 || o->object>51) || p->lara.water_status || (o->actor.flags&6)==2 || (a->flags&8) || a->y!=o->actor.y)continue;
@@ -164,7 +164,7 @@ int tomb_city_interact(TombPlaytest *p,uint32_t input){
   if(a->current!=38 || a->frame!=2091 || !tomb_city_bounds(a,&o->actor,p->lara.pitch,p->movement.lean,0,c->sine_quarter))continue;
   int pull=!(input&1);if(!(input&3) || !tomb_block_can_move(w,a,i,quadrant,pull))continue;
   o->actor.goal=pull?3:2;a->goal=pull?37:36;
-  if(!tomb_block_floor(w,i,1024))return 0;o->active=1;o->actor.flags=(o->actor.flags&~6u)|3;
+  if(!tomb_block_floor(w,i,1024))return 0;o->active=1;tomb_world_activate(w,i);o->actor.flags=(o->actor.flags&~6u)|3;
   if(!tomb_object_animate(o,c) || !tomb_animate(a,c))return 0;return 1;
   }
  }

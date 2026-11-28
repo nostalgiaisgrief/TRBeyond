@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #define TOMB_RENDER_NODES 64
+/* Interpolate orientations, not individual Euler components. Angles are radians. */
+void tomb_render_interpolate_yxz(const double a[3],const double b[3],double alpha,float out[16]);
 typedef struct TombRenderNode {
     float previous[16],current[16],world[16];
     uint64_t tick;

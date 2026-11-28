@@ -3,6 +3,28 @@
 #include <string.h>
 
 static void set_anim(const Tr2Level *l,Tr2Actor *a,int animation){if(animation<0 || (uint32_t)animation>=l->animations.count)return;a->control.animation=(int16_t)animation;a->control.frame=tr2_i16(l->animations.data+animation*32+16);}
+/* Control table 465cd0: these actions disable object push and hit reaction
+   before animation advances to a potentially different state. */
+uint16_t tr2_action_contact_flags(int state,uint16_t flags){
+    switch(state){
+    case 52:case 53:return (flags&(uint16_t)~16u)|8u; /* Swan dive: push, no hit reaction. */
+    case 8:case 10:case 19:case 30:case 31:case 36:case 37:case 38:
+    case 39:case 40:case 41:case 42:case 43:case 54:case 55:
+    case 56:case 57:case 58:case 59:case 60:case 61:case 67:
+        return flags&(uint16_t)~24u;
+    default:return flags;
+    }
+}
+void tr2_flare_pickup_control(const Tr2Level *l,Tr2Actor *a){
+    /* 428480: release the hands on the penultimate frame, on land or underwater. */
+    if((uint32_t)a->control.animation<l->animations.count && a->control.frame==tr2_i16(l->animations.data+a->control.animation*32+18)-1)a->gun_status=0;
+}
+static void back_control(Tr2Control *s,uint32_t input){
+    if(s->health<=0){s->goal=2;return;}
+    s->goal=(input&TR2_BACK) && ((input&TR2_WALK) || s->water_status==4)?16:2;
+    if(input&TR2_LEFT){s->turn_rate=tr2_word(s->turn_rate-409);if(s->turn_rate< -728)s->turn_rate=-728;}
+    else if(input&TR2_RIGHT){s->turn_rate=tr2_word(s->turn_rate+409);if(s->turn_rate>728)s->turn_rate=728;}
+}
 static void wade_control(Tr2Control *s,uint32_t input){
     if(s->health<=0){s->goal=2;return;}
     if(input&TR2_LEFT){s->turn_rate=tr2_word(s->turn_rate-409);if(s->turn_rate< -1456)s->turn_rate=-1456;s->roll=tr2_word(s->roll-273);if(s->roll< -2002)s->roll=-2002;}
@@ -13,6 +35,7 @@ void tr2_ground_control(const Tr2Level *l,Tr2Actor *a,uint32_t input){
     if(tr2_ladder_control(a,input) || tr2_hang_control(a,input) || tr2_air_control(l,a,input))return;
     Tr2Control *s=&a->control;int roll_base=tr2_i16(l->animations.data+146*32+16);
     switch(s->current){
+    case 67:tr2_flare_pickup_control(l,a);break;
     case 38:if(!(input&TR2_ACTION))s->goal=2;break;
     case 70:if(!(input&TR2_ACTION)){s->goal=3;tr2_animate(l,a);s->flags|=8;a->speed=100;a->fall_speed=40;a->move_angle=a->yaw;}break;
     case 0:tr2_control_walk(s,input);break;
@@ -33,14 +56,11 @@ void tr2_ground_control(const Tr2Level *l,Tr2Actor *a,uint32_t input){
         if(s->water_status==4){
             if(input&TR2_JUMP)s->goal=15;
             if(input&TR2_FORWARD){if(input&TR2_WALK)wade_control(s,input);else tr2_control_walk(s,input);break;}
-            if(input&TR2_BACK){s->goal=16;break;}break;
+            if(input&TR2_BACK){back_control(s,input);break;}break;
         }
         if(input&TR2_JUMP){s->goal=15;break;}
         if(input&TR2_FORWARD){if(input&TR2_WALK)tr2_control_walk(s,input);else tr2_control_run(s,input,(int16_t)roll_base);}
-        else if(input&TR2_BACK){if(input&TR2_WALK){s->goal=16;
-            if(input&TR2_LEFT){s->turn_rate=tr2_word(s->turn_rate-409);if(s->turn_rate< -728)s->turn_rate=-728;}
-            else if(input&TR2_RIGHT){s->turn_rate=tr2_word(s->turn_rate+409);if(s->turn_rate>728)s->turn_rate=728;}
-        }else s->goal=5;}
+        else if(input&TR2_BACK){if(input&TR2_WALK)back_control(s,input);else s->goal=5;}
         break;
     case 6:case 7:{
         if(s->health<=0){s->goal=2;break;}int sign=s->current==6?1:-1;s->turn_rate=tr2_word(s->turn_rate+sign*409);
@@ -54,11 +74,7 @@ void tr2_ground_control(const Tr2Level *l,Tr2Actor *a,uint32_t input){
         if(s->health<=0){s->goal=2;break;}
         if(s->turn_rate<0){s->turn_rate=-1456;if(!(input&TR2_LEFT))s->goal=2;}
         else{s->turn_rate=1456;if(!(input&TR2_RIGHT))s->goal=2;}break;
-    case 16:
-        if(s->health<=0){s->goal=2;break;}
-        s->goal=(input&TR2_BACK) && ((input&TR2_WALK) || s->water_status==4)?16:2;
-        if(input&TR2_LEFT){s->turn_rate=tr2_word(s->turn_rate-409);if(s->turn_rate< -728)s->turn_rate=-728;}
-        else if(input&TR2_RIGHT){s->turn_rate=tr2_word(s->turn_rate+409);if(s->turn_rate>728)s->turn_rate=728;}break;
+    case 16:back_control(s,input);break;
     case 3:
         if(s->goal==52 || s->goal==11)s->goal=3;
         if(s->goal!=8 && s->goal!=2 && s->goal!=1){
@@ -107,7 +123,12 @@ static void ground_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_
     if(tr2_ladder_collision(l,a,c,input) || tr2_hang_collision(l,a,c,input) || tr2_air_collision(l,a,c,input))return;
     Tr2Control *s=&a->control;int state=s->current;
     if(state==70)return;
-    if(state>=36 && state<=38){a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->flags|=3;tr2_contact(l,a,c,762,1);return;}
+    if((state>=36 && state<=39) || state==42 || state==43 || state==67){a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->flags|=3;tr2_contact(l,a,c,762,1);return;}
+    /* Splat collision 4295e0 shifts out of walls, but does not enter slide/fall. */
+    if(state==12){
+        a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->flags|=3;
+        if(tr2_contact(l,a,c,762,1)){shift(a,c);if(c->sample[0][0]>-256 && c->sample[0][0]<256)a->y+=c->sample[0][0];}return;
+    }
     if(state==21 || state==22){
         a->move_angle=c->facing=tr2_word(a->yaw+(state==21?16384:-16384));
         s->flags&=(uint16_t)~8u;a->fall_speed=0;c->positive=s->water_status==4?32512:128;c->negative=-128;c->ceiling_limit=0;c->flags|=3;
@@ -115,7 +136,10 @@ static void ground_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_
         if(wall(a,c))collide_stop(l,a,c,input);
         if(fallen(l,a,c) || slide(l,a,c))return;a->y+=c->sample[0][0];return;
     }
-    if(state==8){a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->radius=400;if(tr2_contact(l,a,c,762,1)){shift(a,c);a->y+=c->sample[0][0];}s->health=-1;return;}
+    if(state==8){
+        /* LaraColDeath 429312 also stops any lingering fall scream. */
+        if(a->event_count<16){int n=a->event_count++;a->event_kind[n]=9;a->event_value[n]=30;}
+        a->move_angle=c->facing=a->yaw;c->positive=384;c->negative=-384;c->ceiling_limit=0;c->radius=400;if(tr2_contact(l,a,c,762,1)){shift(a,c);a->y+=c->sample[0][0];}s->health=-1;return;}
     if(state==45 || state==23){
         s->flags&=(uint16_t)~8u;a->fall_speed=0;a->move_angle=c->facing=tr2_word(a->yaw+(state==23?32768:0));c->flags|=1;c->positive=32512;c->negative=-384;c->ceiling_limit=0;
         if(!tr2_contact(l,a,c,762,1) || ceiling(l,a,c) || slide(l,a,c))return;
@@ -131,7 +155,7 @@ static void ground_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_
         slide(l,a,c);a->y+=c->sample[0][0];if(abs(c->tilt_x)<=2 && abs(c->tilt_z)<=2)s->goal=2;return;
     }
     int wade=state==65,run=state==1 || wade,walk=state==0,back=state==16,fastback=state==5,turn=state==6 || state==7,sliding=state==24 || state==32;
-    c->positive=run || sliding || fastback?32512:384;c->negative=-384;c->ceiling_limit=0;c->flags=(uint16_t)(run?1:walk?7:3);
+    c->positive=run || sliding || fastback || (back && s->water_status==4)?32512:384;c->negative=-384;c->ceiling_limit=0;c->flags=(uint16_t)(run?1:walk?7:3);
     if(!run){a->fall_speed=0;s->flags&=(uint16_t)~8u;}
     if(!sliding)a->move_angle=tr2_word(a->yaw+(back || fastback?32768:0));
     c->facing=a->move_angle;
@@ -174,17 +198,15 @@ static void ground_collision(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c,uint32_
 void tr2_ground_tick(const Tr2Level *l,Tr2Actor *a,uint32_t input){
     /* Tomb2.exe 0x427e52: fast-fall scream is tested before AnimateLara
        advances fall speed. Queue it after animation, which resets events. */
-    int fall_scream=a->control.current==9 && a->fall_speed==154;
+    int fall_scream=a->control.current==9 && a->fall_speed==154 && !tr2_invincible(l,a);
     Tr2Contact c={0};c.radius=100;c.old[0]=a->x;c.old[1]=a->y;c.old[2]=a->z;c.old_state=a->control.current;c.old_animation=a->control.animation;c.old_frame=a->control.frame;
     tr2_ground_control(l,a,input);
     int roll=a->control.roll;a->control.roll=(int16_t)(roll< -182?roll+182:roll>182?roll-182:0);
     int rate=a->control.turn_rate;a->control.turn_rate=(int16_t)(rate< -364?rate+364:rate>364?rate-364:0);a->yaw=tr2_word(a->yaw+a->control.turn_rate);
     if(!tr2_animate(l,a))return;
     for(int i=0;i<a->event_count;i++)if(a->event_kind[i]==6 && a->event_value[i]==0){a->yaw=tr2_word(a->yaw+32768);a->move_angle=tr2_word(a->move_angle+32768);}
-    /* The six TR2 ladder controls (42d8f0..42da34) clear object push and
-       hit reaction before AnimateLara and the room's object contacts. */
-    c.flags=(c.old_state>=56 && c.old_state<=61)?0:24;
+    if(fall_scream && a->event_count<16){int i=a->event_count++;a->event_kind[i]=5;a->event_value[i]=30;}
+    c.flags=tr2_action_contact_flags(c.old_state,24);
     if(!tr2_player_object_contacts(l,a,input,&c))ground_collision(l,a,&c,input);
     Tr2Sector ref;if(tr2_find_sector(l,a->x,a->y-381,a->z,a->room,&ref))a->room=(int16_t)ref.room;
-    if(fall_scream && a->event_count<16){int i=a->event_count++;a->event_kind[i]=5;a->event_value[i]=30;}
 }

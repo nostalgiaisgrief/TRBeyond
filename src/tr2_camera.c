@@ -260,8 +260,28 @@ int tr2_cinematic_camera(const Tr2Level *l,const Tr2Position *origin,int yaw,int
     Tr2Sector ref;if(tr2_find_sector(l,c->position.x,c->position.y,c->position.z,c->position.room,&ref))c->position.room=(int16_t)ref.room;
     *fov=tr2_i16(p+12);*roll=tr2_i16(p+14);c->initialized=1;c->shift=0;return 1;
 }
+void tr2_camera_control(const Tr2Level *l,const Tr2Actor *a){
+    Tr2World *w=l->world;if(!w || !w->level)return;
+    Tr2Level *runtime=w->level;
+    runtime->camera_control_valid=1;runtime->camera_control_state=a->control.current;
+    runtime->camera_control_extra=a->extra_animation;runtime->camera_control_water=a->control.water_status;
+    runtime->camera_control_vehicle=(uint32_t)w->vehicle<w->count?w->objects[w->vehicle].id:0;
+    /* An abandoned exploding snowmobile no longer runs rider control. */
+    if(runtime->camera_control_vehicle==13 && (w->objects[w->vehicle].flags&256))runtime->camera_control_vehicle=0;
+}
 void tr2_camera_weapon_tick(const Tr2Level *l,const Tr2Actor *a,Tr2Camera *c,const Tr2Look *look,const Tr2Combat *g){
     Tr2Look shared;tr2_combat_look_pose(a,g,look,&shared);look=&shared;
+    int initializing=!c->initialized;
+    const Tr2World *world=l->world;
+    int captured=world && l->camera_control_valid;
+    int state=captured?l->camera_control_state:a->control.current;
+    int extra=captured?l->camera_control_extra:a->extra_animation;
+    int water=captured?l->camera_control_water:a->control.water_status;
+    int vehicle=captured?l->camera_control_vehicle:world && (uint32_t)world->vehicle<world->count?world->objects[world->vehicle].id:0;
+    /* InitialiseCamera has no action request; mounted controls bypass the
+       ordinary Lara state table (4275d4..42760c). */
+    if(initializing){state=-1;extra=water=vehicle=0;}
+    else if(vehicle){state=-1;extra=0;}
     if(!c->initialized){c->target=(Tr2Position){a->x,a->y-1024,a->z,a->room,0};c->position=c->target;c->position.z-=100;c->initialized=1;c->shift=0;}
     int y=a->y-768;
     if(a->control.animation>=0 && (uint32_t)a->control.animation<l->animations.count){
@@ -277,14 +297,14 @@ void tr2_camera_weapon_tick(const Tr2Level *l,const Tr2Actor *a,Tr2Camera *c,con
     }
     if(!look || !look->active){c->target.x=a->x;c->target.z=a->z;}
     int armed=g && g->weapon>=1 && g->weapon<=7 && (a->gun_status==2 || a->gun_status==4);
-    if((a->control.current==55 || a->control.current==36 || a->control.current==37 || a->control.current==46) && !(look && look->active) && !armed){
+    /* State 59 also requests centered bounds (original 42da1a). */
+    if((extra?state==6:(state==55 || state==36 || state==37 || state==46 || state==59)) && !(look && look->active) && !armed){
         int bounds[6];if(tr2_actor_bounds(l,a,bounds)){int offset=(bounds[4]+bounds[5])/2;
             c->target.x+=tr2_asr(mul(offset,tr2_sin(a->yaw)),14);c->target.z+=tr2_asr(mul(offset,tr2_cos(a->yaw)),14);}
     }
     c->target.room=a->room;
     /* CalculateCamera 411d87/411e4b: leaving an item-targeted fixed shot
        resets target height and uses MoveCamera divisor one for this tick. */
-    const Tr2World *world=l->world;
     int cut=world && world->camera_fixed_target;
     if(cut)c->target.y=y-(armed || (look && look->active)?256:0);
     else if(armed || (look && look->active))c->target.y+=tr2_asr(y-256-c->target.y,2);
@@ -297,16 +317,22 @@ void tr2_camera_weapon_tick(const Tr2Level *l,const Tr2Actor *a,Tr2Camera *c,con
         if(a->gun_status==4 && g->weapon<=3){head.yaw=g->torso_yaw;head.pitch=g->torso_pitch;}
         c->speed=cut?1:8;tr2_camera_combat(l,a,c,g,&head);return;
     }
-    c->distance=1536;c->speed=12;c->angle=0;c->elevation=a->control.current==24?-8190:0;
-    int state=a->control.current;
-    /* ExtraLaraControl4 / 0x4288d0 uses chase defaults with these angles. */
-    if(a->extra_animation && state==4){c->angle=14560;c->elevation=-4550;}
-    if(a->extra_animation && state==3){c->angle=29120;c->distance=3072;}
-    if(a->control.water_status==2 || a->control.water_status==4)c->elevation=-4004;
-    if(state==10 || state==30 || state==31)c->elevation=-10920;
+    c->distance=1536;c->speed=10;c->angle=0;c->elevation=0;
+    /* ExtraLaraControl2..6, 4287e0..428910. */
+    if(extra){
+        if(state==2 || state==3){c->angle=29120;c->distance=3072;}
+        else if(state==4){c->angle=14560;c->elevation=-4550;}
+        else if(state==5){c->angle=-4550;c->elevation=-3640;c->distance=3072;}
+        else if(state==6){c->angle=30940;c->elevation=-4550;}
+    }else{
+    if(water==2 || water==4)c->elevation=-4004;
+    if(state==24)c->elevation=-8190;
+    else if(state==25)c->angle=24570;
+    else if(state==10 || state==30 || state==31)c->elevation=-10920;
     else if(state==11)c->angle=15470;
     else if(state==36 || state==37){c->angle=6370;c->elevation=-4550;}
     else if(state==38)c->angle=13650;
+    else if(state==39 || state==67){c->angle=state==39?-23660:23660;c->elevation=-2730;c->distance=1024;}
     else if(state==40 || state==41){c->angle=14560;c->elevation=-4550;c->distance=1024;c->speed=6;}
     /* Key and puzzle use share 428520. Both retain the normal chase
        movement divisor (10, restored by CalculateCamera at 411ee2). */
@@ -318,8 +344,9 @@ void tr2_camera_weapon_tick(const Tr2Level *l,const Tr2Actor *a,Tr2Camera *c,con
     else if(state==59)c->angle=-8190;
     else if(state==61)c->elevation=-8190;
     else if(state==70)c->angle=12740;
-    if(cut)c->speed=1;
-    if(world && (uint32_t)world->vehicle<world->count && world->objects[world->vehicle].id==14){c->elevation=-3640;c->distance=2048;c->angle=0;}
+    }
+    if(cut || initializing)c->speed=1;
+    if(vehicle==14){c->elevation=-3640;c->distance=2048;c->angle=0;}
     int chunky=a->control.current==24?0:1;Tr2Height h;if(!heights(l,&c->target,chunky,&h))return;if(h.floor<c->target.y)chunky=0;
     tr2_camera_chase(l,a,c,chunky);
 }

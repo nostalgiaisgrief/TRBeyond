@@ -51,6 +51,21 @@ int tr2_world_object_height(const Tr2Level *l,int index,int x,int y,int z,Tr2Hei
             if(ceiling>h->ceiling){h->ceiling=ceiling;return 2;}
             return 0;
         }
+        /* DrawBridgeFloor/Ceiling 435700/435740, footprint 435640.
+           The lowered span occupies the two tiles in front of the hinge;
+           the hinge tile itself is not part of this floor callback. */
+        if(o->id==63){
+            int dx=tr2_asr(x,10)-tr2_asr(a->x,10),dz=tr2_asr(z,10)-tr2_asr(a->z,10);
+            int inside=(a->yaw==0 && !dx && (dz==-1 || dz==-2)) ||
+                (a->yaw==-32768 && !dx && (dz==1 || dz==2)) ||
+                (a->yaw==16384 && !dz && (dx==-1 || dx==-2)) ||
+                (a->yaw==-16384 && !dz && (dx==1 || dx==2));
+            if(inside && a->control.current==1){
+                if(y<=a->y)h->floor=a->y;
+                else{h->ceiling=a->y+256;return 1;}
+            }
+            return 0;
+        }
         if(o->id==114 || o->id==115){
             int dx=tr2_asr(x,10)-tr2_asr(a->x,10),dz=tr2_asr(z,10)-tr2_asr(a->z,10);
             int inside=(!dx && !dz) || (a->yaw==0 && !dx && dz==1) || (a->yaw==-32768 && !dx && dz==-1) ||

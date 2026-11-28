@@ -404,7 +404,10 @@ static void dead_contact(TombPlaytest *p){
         TombContact c={0};TombTerrain terrain;TombStaticContact statics;
         c.old_x=a->x;c.old_y=a->y;c.old_z=a->z;c.facing=a->yaw;
         c.positive_limit=384;c.negative_limit=-384;c.ceiling_limit=0;
-        if(tomb_world_contact(p->level,a,&c,762,400,a->y,p->animation.sine_quarter,0,&terrain,&statics)) {
+        int ok=p->objects?
+            tomb_active_contact(p->level,a,&c,762,400,a->y,p->animation.sine_quarter,0,p->level->items,p->level->item_count,&terrain,&statics):
+            tomb_world_contact(p->level,a,&c,762,400,a->y,p->animation.sine_quarter,0,&terrain,&statics);
+        if(ok) {
             a->x+=c.shift_x;a->y+=c.shift_y;a->z+=c.shift_z;
             if(c.floor!=-32512)a->y+=c.floor;
         }
@@ -465,14 +468,14 @@ static int playtest_tick(TombPlaytest *p,uint32_t input) {
        even after lethal damage. An airborne hit must not invoke the grounded
        death collision and snap Lara to a floor far below her. */
     int state=p->lara.actor.current;
-    /* Jump entry and landing frames can have gravity cleared while still
-       needing their own state transition/collision. Do not replace their
-       landing goal with death before they can reach the standing state. */
-    int airborne_death=p->lara.health<=0 && !p->lara.water_status && state!=8 &&
-        ((p->lara.actor.flags&8) || state==3 || state==9 || state==11 ||
-         state==15 || (state>=25 && state<=29));
-    if((p->lara.health<=0 && !airborne_death) || p->lara.actor.current==8)return death_tick(p);
-    if(airborne_death){++p->dead_ticks;p->lara.air=-1;}
+    /* Every land action keeps its DOS handler after lethal damage: walking
+       must transition through stop, and hanging must release into a fall.
+       Only an actual death state uses corpse collision. */
+    if(state==8 || (p->lara.health<=0 && (p->lara.water_status || state==46)))return death_tick(p);
+    if(p->lara.health<=0){
+        ++p->dead_ticks;p->lara.air=-1;p->gym.camera=0;
+        if(p->gym.current_track){p->gym.current_track=0;p->gym.audio_serial++;}
+    }
     if(p->shooter.mode==TOMB_MODE_FPS && p->fps.mantle_ticks)return fps_mantle_tick(p);
     TombLaraStart saved=p->lara;
     TombActor before=p->lara.actor, *a=&p->lara.actor;
@@ -652,9 +655,9 @@ static int playtest_tick(TombPlaytest *p,uint32_t input) {
         p->deferred_cd_track=old_cd_track;p->deferred_camera=old_camera;p->deferred_camera_flags=old_camera_flags; p->animation.weapon_status=old_weapon;
         return 0;
     }
+    p->animation.move_angle=air_collision?p->air.move_angle:p->collision.walk.move_angle; m->lean=p->collision.lean;
     if(p->lara.health<=0){p->status="Lara died";return 1;}
     gym_tick(p);
-    p->animation.move_angle=air_collision?p->air.move_angle:p->collision.walk.move_angle; m->lean=p->collision.lean;
     return 1;
 }
 
@@ -769,7 +772,7 @@ static int fps_switches(TombPlaytest *p,int pressed){
         /* Lara animations 63/64/129 own these sounds in Original mode.
            FPS skips those poses, so successful interaction supplies the event. */
         int activation_sound=o->object==56?61:o->actor.current==1?38:57;
-        o->active=1;o->actor.flags=(o->actor.flags&~6u)|3;
+        o->active=1;o->actor.flags=(o->actor.flags&~6u)|3;tomb_world_activate(w,(size_t)best);
         TombPose first,pose;
         if(!tomb_object_pose(p->visual,&o->actor,&first))return 0;
         for(int n=0;n<120;n++){
@@ -803,17 +806,9 @@ int tomb_playtest_player_tick(TombPlaytest *p,uint32_t input,int advance_world) 
     p->sound_count=0;
     p->camera_request=tomb_camera_control(p->lara.actor.current,p->lara.water_status,p->lara.pitch);
     if(p->objects)tomb_objects_camera_begin(p->objects);
-    if(advance_world && p->objects && (!tomb_late_world_tick(p) || !tomb_midas_tick(p) || !tomb_folly_tick(p) || !tomb_atlantean_spawners_tick(p->objects,&p->animation,&p->lara.actor))){p->blocked=1;p->status="Folly object service unavailable";return 0;}
+    if(advance_world && p->objects && !tomb_world_tick(p)){p->blocked=1;p->status="World controller unavailable";return 0;}
     TombCameraRequest object_camera=p->camera_request;
-    int lava_camera=p->lara.health<=0 && object_camera.distance==3072 && object_camera.item_target>=0;
-    if(advance_world && p->objects && !tomb_peru_hazards(p->objects,&p->animation,&p->lara.actor,&p->lara.health)){p->blocked=1;p->status="Peru object service unavailable";return 0;}
-    if(advance_world && p->objects && !tomb_hazards_tick(p->objects,&p->animation,&p->lara.actor,&p->lara.health)) {p->blocked=1;p->status="Hazard service unavailable";return 0;}
-    if(advance_world && p->objects && !tomb_objects_tick(p->objects,&p->animation)) {
-        p->blocked=1;p->status="Object animation unavailable";return 0;
-    }
-    if(advance_world && p->objects && !tomb_enemies_tick(p->objects,&p->animation,&p->lara)) {
-        p->blocked=1;p->status="Enemy service unavailable";return 0;
-    }
+    int lava_camera=p->lara.health<=0 && object_camera.flags==3 && object_camera.fixed_index<0 && object_camera.item_target>0;
     int ok;
     if(invincible)p->lara.health=(int16_t)protected_health;
     if(p->objects && (p->objects->peru->scion_item>=0 || p->lara.actor.current==50 || p->lara.actor.current==51)){
@@ -914,10 +909,10 @@ int tomb_playtest_player_tick(TombPlaytest *p,uint32_t input,int advance_world) 
         if(!ok){p->blocked=1;p->status="Object service unavailable";}
     }
     if(ok && !p->shooter.mode && p->lara.health>0 && p->objects && !p->objects->camera.active && p->objects->camera.target>=0 && !(p->camera_request.flags&(TOMB_CAMERA_LOOK|TOMB_CAMERA_COMBAT))){
-        TombObject *o=p->objects->items+p->objects->camera.target;TombActor target=o->actor;TombModel model;TombPose lp,tp;
+        TombObject *o=p->objects->items+p->objects->camera.target;TombActor target=o->actor;TombModel model;int16_t lb[6],tb[6];
         if(tomb_visual_model(p->visual,o->object,&model) && model.animation<p->level->animation_count){
             if(!tomb_object_supported(o->object)){target.animation=(int16_t)model.animation;target.frame=p->level->animations[model.animation].first_frame;}
-            if(tomb_object_pose(p->visual,&p->lara.actor,&lp) && tomb_object_pose(p->visual,&target,&tp) && tomb_camera_interest(&p->lara.actor,lp.bounds,&target,tp.bounds,&p->lara.head_yaw,&p->lara.head_pitch)){
+            if(tomb_visual_item_bounds(p->visual,0,&p->lara.actor,lb) && tomb_visual_item_bounds(p->visual,o->object,&target,tb) && tomb_camera_interest(&p->lara.actor,lb,&target,tb,&p->lara.head_yaw,&p->lara.head_pitch)){
                 p->lara.torso_yaw=p->lara.head_yaw;p->lara.torso_pitch=p->lara.head_pitch;o->actor.flags|=64;
                 p->camera_request=(TombCameraRequest){1536,TOMB_CAMERA_LOOK,4,tomb_word(2*p->lara.head_yaw),tomb_word(2*p->lara.head_pitch),p->lara.pitch,-1,0};
             }
