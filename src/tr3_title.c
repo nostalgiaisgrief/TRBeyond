@@ -38,6 +38,11 @@ static Tr3LightCache visual_cache[1024];
 static unsigned visual_cache_tick[1024];
 static Tr3LightState visual_cached_light[1024];
 static int play_audio,selection_ticks,home_phase,home_half_tick;
+static int save_screen,save_installing,passport_page,save_available;
+static void save_scan(void);
+static void save_open(int saving);
+static void save_tick(unsigned buttons);
+static void save_draw(void);
 /* Inventory states 7/8/11/10/9/12/2/13 in the owned PC EXE.
    Home (147) uses the default option handler 4877c3: no auto-confirm. */
 enum {TITLE_IDLE,TITLE_SELECTING,TITLE_SELECTED,TITLE_RETURNING,TITLE_CANCEL,TITLE_CLOSING};
@@ -45,27 +50,36 @@ static int title_action,title_clock,title_confirmed,loading_presented;
 static int loading_clock,loading_clock_reset;
 static GLuint loading_picture;
 static int option_index,inventory_age,inventory_turn,inventory_direction;
-static int16_t inventory_spin[12];
+static int16_t inventory_spin[32];
 static int inventory_selected,inventory_select_age,record_scroll;
 static Tr3SoundOptions sound_options={10,10,0};
 static int sound_screen,sound_age,sound_repeat;
 static unsigned sound_held;
-enum {HOME_TITLE,HOME_LOAD_FADE_IN,HOME_LOADING,HOME_LOAD_FADE_OUT,HOME_PLAY,HOME_INVENTORY,HOME_OPTIONS,HOME_PASSPORT,HOME_RECORDS,HOME_KEYS,HOME_FAILED};
+enum {HOME_TITLE,HOME_LOAD_FADE_IN,HOME_LOADING,HOME_LOAD_FADE_OUT,HOME_CINEMATIC,HOME_STATISTICS,HOME_PLAY,HOME_INVENTORY,HOME_OPTIONS,HOME_PASSPORT,HOME_RECORDS,HOME_KEYS,HOME_FAILED};
+static Tr3Statistics ending_statistics;
+static Tr3Carry ending_carry;
+static int carry_pending,cinematic_frame,cinematic_half,cinematic_lens[2],ending_released;
 /* Original inventory descriptors 4c5e70, 4c5ec0, 4c6500..4c6730. */
 static const Tr3TitleItem home_inventory_items[]={
  {146,4352,-1536,0,0,-170,320},{185,3200,2848,0,0,38,352},{203,3200,0,0,0,0,296},
  {228,7200,-4352,0,0,0,256},{229,7200,-4352,0,0,0,256},{230,7200,-4352,0,0,0,256},{231,7200,-4352,0,0,0,256},
- {209,7200,-4352,0,0,0,256},{210,7200,-4352,0,0,0,256},{211,7200,-4352,0,0,0,256},{212,7200,-4352,0,0,0,256}};
-static int home_inventory_list(int keys,int entries[12]){
- int count=0;for(int i=keys?3:0;i<(keys?11:3);i++)if(tr3_home_inventory_count(&home,home_inventory_items[i].object))entries[count++]=i;return count;
+ {209,7200,-4352,0,0,0,256},{210,7200,-4352,0,0,0,256},{211,7200,-4352,0,0,0,256},{212,7200,-4352,0,0,0,256},{201,4032,-7296,0,-4096,0,216},{202,3616,-8160,0,-4096,0,352},
+ {186,3200,5120,0,0,0,228},
+ {194,3200,-3808,0,0,0,296},{195,3200,-3808,0,0,0,296},{196,3200,-3808,0,0,0,296},
+ {197,3200,-3808,0,0,0,296},{198,3200,-3808,0,0,0,296},{199,3200,-3808,0,0,0,296},{200,3200,-3808,0,0,0,296}};
+static int home_inventory_list(int keys,int entries[32]){
+ int count=0;for(int i=keys?3:0;i<(keys?11:3);i++)if(tr3_home_inventory_count(&home,home_inventory_items[i].object))entries[count++]=i;if(!keys)for(int i=11;i<21;i++)if(tr3_home_inventory_count(&home,home_inventory_items[i].object))entries[count++]=i;return count;
 }
 static void home_inventory_open(int phase){home_phase=phase;inventory_age=0;option_index=inventory_turn=inventory_selected=inventory_select_age=0;memset(inventory_spin,0,sizeof inventory_spin);}
 static SDL_AudioStream *music;
 static Uint8 *music_pcm;
 static int music_size;
+static int music_loop=1;
+static unsigned music_track;
 static int audio_initialized;
 static Tr3TitleRing title_ring;
 static int16_t title_spin[5];
+#include "tr3_controls.h"
 static const char *const title_names[]={"Game","Controls","Sound","Detail Levels","Lara's Home"};
 
 static int asset_path(char path[MAX_PATH],const char *name){
@@ -189,6 +203,12 @@ static void rotate_frame(const uint8_t **cursor,const uint8_t *end){
     glRotatef(y*(360.f/1024),0,1,0);glRotatef(x*(360.f/1024),1,0,0);glRotatef(z*(360.f/1024),0,0,1);
 }
 typedef GLfloat JointMatrix[16];
+static int monkey_pose[3],shiva_pose[5];
+static unsigned pose_mesh(const uint8_t *m,const uint8_t *meshes,unsigned i){
+    if(m==tr3_model(level,70) && !((unsigned)shiva_pose[0]&(1u<<i))){const uint8_t *alt=tr3_model(level,122);if(alt && i<tr3_u16(alt+4))return tr3_u16(alt+6)+i;}
+    if(m==tr3_model(level,71) && !(monkey_pose[2]&(1u<<i))){const uint8_t *alt=tr3_model(level,(unsigned)monkey_pose[1]);if(alt && i<tr3_u16(alt+4))return tr3_u16(alt+6)+i;}
+    return tr3_u16(meshes+6)+i;
+}
 static void pose_tree(const uint8_t *m,const uint8_t *meshes,const uint8_t *frame,
                       const uint8_t *end,unsigned mask,JointMatrix *joints){
     glPushMatrix();
@@ -204,12 +224,15 @@ static void pose_tree(const uint8_t *m,const uint8_t *meshes,const uint8_t *fram
             glTranslated(tr3_i32(bone+4),tr3_i32(bone+8),tr3_i32(bone+12));
         }
         rotate_frame(&frame,end);
+        if(m==tr3_model(level,70) && (i==7 || i==26)){int k=i==7?1:3;glRotatef(shiva_pose[k]*(360.f/65536),0,1,0);glRotatef(shiva_pose[k+1]*(360.f/65536),1,0,0);}
+        if(m==tr3_model(level,28) && i==22)glRotatef(monkey_pose[0]*(360.f/65536),0,1,0);
+        if(m==tr3_model(level,71) && i==1)glRotatef(monkey_pose[0]*(360.f/65536),0,0,1);
         if(m==tr3_model(level,0) && home_phase>=HOME_LOAD_FADE_OUT && (i==7 || i==14)){
             glRotatef((i==7?home.torso_yaw:home.head_yaw)*(360.f/65536),0,1,0);
             glRotatef((i==7?home.torso_pitch:home.head_pitch)*(360.f/65536),1,0,0);
         }
         if(joints)glGetFloatv(GL_MODELVIEW_MATRIX,joints[i]);
-        else if(i>=32 || (mask&(1u<<i)))draw_mesh(tr3_u16(meshes+6)+i);
+        else if(i>=32 || (mask&(1u<<i)))draw_mesh(pose_mesh(m,meshes,i));
     }
     while(stack){glPopMatrix();stack--;}glPopMatrix();
 }
@@ -248,7 +271,7 @@ static void draw_pose(int id,int skin,int animation,int frame_number,unsigned ma
     JointMatrix joints[POSE_JOINTS];
     lara_pose_between(m,frame,stride,(GLfloat)fraction/rate,joints);
     for(unsigned i=0;i<tr3_u16(m+4);i++)if(i>=32 || (mask&(1u<<i))){
-        glPushMatrix();glMultMatrixf(joints[i]);draw_mesh(tr3_u16(meshes+6)+i);glPopMatrix();
+        glPushMatrix();glMultMatrixf(joints[i]);draw_mesh(pose_mesh(m,meshes,i));glPopMatrix();
     }
 }
 static void init_geometry(void){
@@ -329,6 +352,7 @@ fail:
     tr3_title_close(style);return 0;
 }
 static void play_wad(unsigned cue){
+    music_track=cue;
     char path[MAX_PATH];unsigned char entry[8];
     FILE *f;
     if(cue>=130 || !asset_path(path,"audio/cdaudio.wad"))return;
@@ -359,7 +383,15 @@ static void play_wad(unsigned cue){
     }
     fclose(f);
 }
+static void music_tick(void){
+    if(!music)return;
+    if(music_loop){if(SDL_GetAudioStreamQueued(music)<music_size/2)SDL_PutAudioStreamData(music,music_pcm,music_size);}
+    else if(SDL_GetAudioStreamQueued(music)==0 && SDL_GetAudioStreamAvailable(music)==0 && home_phase>=HOME_PLAY){
+        int ambient=tr3_home_music(&home,1);if(ambient){play_wad((unsigned)ambient);music_loop=1;}
+    }
+}
 static void start_music(void){
+    music_loop=1;
     char path[MAX_PATH];unsigned char header[340];
     if(!asset_path(path,"data/tombpc.dat"))return;
     FILE *f=fopen(path,"rb");if(!f)return;
@@ -367,6 +399,7 @@ static void start_music(void){
     if(ok && tr3_u32(header)==3)play_wad(tr3_u16(header+338));
 }
 #include "tr3_home_sound.h"
+#include "tr3_new_game.h"
 int tr3_title_begin(int play_music){
     TombLauncherStyle style={0};char path[MAX_PATH];
     if(!tr3_title_style(&style))return 0;
@@ -377,7 +410,10 @@ int tr3_title_begin(int play_music){
     play_audio=play_music;selection_ticks=0;home_phase=HOME_TITLE;
     title_action=TITLE_IDLE;title_clock=title_confirmed=loading_presented=0;
     loading_clock=loading_clock_reset=0;
-    sound_screen=sound_age=sound_repeat=0;sound_held=0;
+    sound_screen=sound_age=sound_repeat=0;sound_held=0;c_load();
+    if(!campaign_catalog())return 0;
+    save_scan();
+    ng_page=ng_age=title_quit=start_level=carry_pending=save_screen=passport_page=0;
     sound_options=(Tr3SoundOptions){10,10,0};
     if(play_audio){
         unsigned m=GetPrivateProfileIntA("Sound","Music",10,tr3_config_path),e=GetPrivateProfileIntA("Sound","Effects",10,tr3_config_path);
@@ -400,7 +436,11 @@ void tr3_title_end(void){
 }
 #include "tr3_home_render.h"
 void tr3_title_tick(unsigned buttons){
-    if(home_phase==HOME_FAILED)return;
+    if(home_phase==HOME_FAILED || c_paused)return;
+    if(save_screen){save_tick(buttons);music_tick();return;}
+    if(home_phase==HOME_CINEMATIC || home_phase==HOME_STATISTICS){ending_tick(buttons);music_tick();return;}
+    if(ng_page){ng_tick(buttons);music_tick();return;}
+    if(c_screen){c_tick(buttons);music_tick();return;}
     if(sound_screen){
         if(sound_age<16){sound_age++;if(home_phase>=HOME_PLAY)inventory_select_age=sound_age;return;}
         if(buttons&(TOMB_RING_BACK|TOMB_RING_SELECT)){
@@ -415,7 +455,7 @@ void tr3_title_tick(unsigned buttons){
             home_sound_set_volume();sound_options_save();
             play_home_effect(115,home_phase>=HOME_PLAY?home.room:0,home.x,home.y,home.z);
         }
-        if(music && SDL_GetAudioStreamQueued(music)<music_size/2)SDL_PutAudioStreamData(music,music_pcm,music_size);
+        music_tick();
         return;
     }
     if(home_phase>=HOME_LOAD_FADE_IN && home_phase<=HOME_LOAD_FADE_OUT){
@@ -435,21 +475,21 @@ void tr3_title_tick(unsigned buttons){
     if(home_phase>=HOME_PLAY){
         if(inventory_age<32)inventory_age++;
         if(inventory_selected && inventory_select_age<16)inventory_select_age++;
-        int entries[12],ring_count=(home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS)?home_inventory_list(home_phase==HOME_KEYS,entries):4;
+        int entries[32],ring_count=(home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS)?home_inventory_list(home_phase==HOME_KEYS,entries):4;
         if(ring_count<1)ring_count=1;
         for(int i=0;i<ring_count;i++)if(i==option_index && !inventory_turn && !inventory_selected)inventory_spin[i]=(int16_t)(inventory_spin[i]+256);
         if(inventory_turn && !--inventory_turn)option_index=(option_index+inventory_direction+ring_count)%ring_count;
         if(buttons&TOMB_RING_BACK){
             if(home_phase==HOME_RECORDS){home_phase=HOME_INVENTORY;inventory_selected=inventory_select_age=0;}
             else if(home_phase==HOME_PASSPORT){home_phase=HOME_OPTIONS;inventory_age=32;inventory_selected=inventory_select_age=0;}
-            else if(home_phase==HOME_PLAY)home_inventory_open(HOME_INVENTORY);
+            else if(home_phase==HOME_PLAY){if(home.health<=0){home_phase=HOME_PASSPORT;passport_page=0;inventory_age=32;}else home_inventory_open(HOME_INVENTORY);}
             else {home_phase=HOME_PLAY;tr3_home_inventory_cancel(&home);}
             return;
         }
         if(inventory_age<32 || inventory_turn)return;
         if(home_phase==HOME_INVENTORY || home_phase==HOME_KEYS){
             if(buttons&32){home_inventory_open(home_phase==HOME_KEYS?HOME_INVENTORY:HOME_OPTIONS);}
-            else if((buttons&16) && home_phase==HOME_INVENTORY){int keys[12];if(home_inventory_list(1,keys))home_inventory_open(HOME_KEYS);}
+            else if((buttons&16) && home_phase==HOME_INVENTORY){int keys[32];if(home_inventory_list(1,keys))home_inventory_open(HOME_KEYS);}
             else if((buttons&(TOMB_RING_LEFT|TOMB_RING_RIGHT)) && ring_count>1){inventory_direction=buttons&TOMB_RING_LEFT?1:-1;inventory_turn=24;}
             else if(buttons&TOMB_RING_SELECT){
                 int object=home_inventory_items[entries[option_index]].object;
@@ -469,30 +509,34 @@ void tr3_title_tick(unsigned buttons){
             else if(buttons&(TOMB_RING_LEFT|TOMB_RING_RIGHT)){
                 inventory_direction=buttons&TOMB_RING_LEFT?1:-1;inventory_turn=24;
             }else if(buttons&TOMB_RING_SELECT){
-                if(option_index==0){home_phase=HOME_PASSPORT;inventory_selected=1;inventory_select_age=0;}
+                if(option_index==0){home_phase=HOME_PASSPORT;passport_page=1;inventory_selected=1;inventory_select_age=0;}
+                else if(option_index==1){c_open();inventory_selected=1;inventory_select_age=0;}
                 else if(option_index==2){sound_screen=1;sound_age=sound_repeat=0;sound_options.row=0;inventory_selected=1;inventory_select_age=0;}
             }
-        }else if(home_phase==HOME_PASSPORT && (buttons&TOMB_RING_SELECT)){
-            tr3_title_end();
-            if(!tr3_title_begin(play_audio))home_phase=HOME_FAILED;
+        }else if(home_phase==HOME_PASSPORT){
+            if((buttons&TOMB_RING_LEFT) && passport_page>0)passport_page--;
+            if((buttons&TOMB_RING_RIGHT) && passport_page<2)passport_page++;
+            if(buttons&TOMB_RING_SELECT){
+                if(passport_page<2)save_open(passport_page==1);
+                else{tr3_title_end();if(!tr3_title_begin(play_audio))home_phase=HOME_FAILED;}
+            }
         }
         return;
     }
-    if(music && SDL_GetAudioStreamQueued(music)<music_size/2)
-        SDL_PutAudioStreamData(music,music_pcm,music_size);
+    music_tick();
     if(title_action!=TITLE_IDLE){
         /* 4358ad: align to the descriptor yaw in 1024-unit steps, including
            its low-bit mask. Do not unwind to the old idle angle on cancel. */
-        if(title_action<=TITLE_CANCEL && title_spin[4]){
-            int delta=-title_spin[4];
-            title_spin[4]=(int16_t)((title_spin[4]+(delta>0 && delta<32768?1024:-1024))&0xfc00);
-        }else if(title_action==TITLE_CLOSING)title_spin[4]=(int16_t)(title_spin[4]+256);
+        if(title_action<=TITLE_CANCEL && title_spin[title_ring.current]){
+            int delta=-title_spin[title_ring.current];
+            title_spin[title_ring.current]=(int16_t)((title_spin[title_ring.current]+(delta>0 && delta<32768?1024:-1024))&0xfc00);
+        }else if(title_action==TITLE_CLOSING)title_spin[title_ring.current]=(int16_t)(title_spin[title_ring.current]+256);
         switch(title_action){
         case TITLE_SELECTING:
             if(++selection_ticks==16)title_action=TITLE_SELECTED;
             break;
         case TITLE_SELECTED:
-            if(title_spin[4])break;
+            if(title_spin[title_ring.current])break;
             if(buttons&(TOMB_RING_BACK|TOMB_RING_SELECT)){
                 title_confirmed=!(buttons&TOMB_RING_BACK);
                 title_action=TITLE_RETURNING;
@@ -518,7 +562,7 @@ void tr3_title_tick(unsigned buttons){
                 if(music){SDL_DestroyAudioStream(music);music=NULL;}
                 SDL_free(music_pcm);music_pcm=NULL;music_size=0;
                 char path[MAX_PATH];
-                if(asset_path(path,"pix/house.bmp"))loading_picture=load_picture_texture(path);
+                if(asset_path(path,campaign_levels[start_level].picture))loading_picture=load_picture_texture(path);
                 home_phase=loading_picture?HOME_LOAD_FADE_IN:HOME_FAILED;
                 loading_presented=loading_clock=0;
             }
@@ -526,11 +570,13 @@ void tr3_title_tick(unsigned buttons){
         }
         return;
     }
+    if(title_ring.current==0 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){ng_open();play_home_effect_flags(111,-1,0,0,0,2);return;}
+    if(title_ring.current==1 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){c_open();return;}
     if(title_ring.current==2 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){
         sound_screen=1;sound_age=sound_repeat=0;sound_options.row=0;return;
     }
     if(title_ring.current==4 && !title_ring.opening && !title_ring.remaining && (buttons&TOMB_RING_SELECT)){
-        selection_ticks=0;title_action=TITLE_SELECTING;
+        start_level=0;selection_ticks=0;title_action=TITLE_SELECTING;
         play_home_effect_flags(109,-1,0,0,0,2);return;
     }
     if(!title_ring.opening && !title_ring.remaining && (buttons&(TOMB_RING_LEFT|TOMB_RING_RIGHT)))
@@ -545,8 +591,11 @@ void tr3_title_tick(unsigned buttons){
     }
 }
 void tr3_title_draw(int w,int h){
+    if(save_screen){int screen=save_screen;save_screen=0;tr3_title_draw(w,h);save_screen=screen;save_draw();return;}
     if(home_phase==HOME_FAILED)return;
-    if(home_phase>=HOME_PLAY){home_draw(w,h);return;}
+    if(home_phase==HOME_CINEMATIC){home_draw(w,h);return;}
+    if(home_phase==HOME_STATISTICS){ending_draw();return;}
+    if(home_phase>=HOME_PLAY){home_draw(w,h);if(c_paused){glDisable(GL_DEPTH_TEST);glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();home_menu_panel(200,40,230);home_menu_text("Paused",240,0);}return;}
     int overlay=home_phase==HOME_LOAD_FADE_OUT;
     if(overlay)home_draw(w,h);
     int cw=w,ch=h;
@@ -590,24 +639,25 @@ void tr3_title_draw(int w,int h){
     for(int i=0;i<5;i++){
         glPushMatrix();glRotated(i*13107*360./65536.,0,1,0);glTranslated(title_ring.radius,0,0);
         glRotated(90,0,1,0);
-        double selected=i==4?fmin(1.,selection_ticks/16.):i==2 && sound_screen?sound_age/16.:0;
+        double selected=i==4 && title_ring.current==4?fmin(1.,selection_ticks/16.):i==2 && sound_screen?sound_age/16.:i==1 && c_screen?c_age/16.:i==0 && ng_page?ng_age/16.:i==0 && title_ring.current==0?fmin(1.,selection_ticks/16.):0;
         glRotated(selected*tr3_title_items[i].pt_select*360./65536.,1,0,0);
         glTranslated(0,selected*tr3_title_items[i].ytrans,selected*tr3_title_items[i].ztrans);
         glRotated((i==4?title_spin[i]:(1-selected)*title_spin[i])*360./65536.,0,1,0);
         glRotated(selected*tr3_title_items[i].x_select*360./65536.,1,0,0);
         glRotated(tr3_title_items[i].x_idle*360./65536.,1,0,0);
-        draw_pose(tr3_title_items[i].object,tr3_title_items[i].object,-1,-1,~0u);glPopMatrix();
+        draw_pose(tr3_title_items[i].object,tr3_title_items[i].object,-1,-1,~0u);
+        glPopMatrix();
     }
-    if(!sound_screen && !title_ring.opening && !title_ring.remaining && title_action<TITLE_RETURNING){
+    if(!sound_screen && !c_screen && !ng_page && !title_ring.opening && !title_ring.remaining && title_action<TITLE_RETURNING){
         glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
         glMatrixMode(GL_MODELVIEW);glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
         glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
         home_menu_text(title_names[title_ring.current],432,0);
     }
-    if(sound_screen && sound_age==16){
+    if((sound_screen && sound_age==16) || (c_screen && c_age==16) || ng_page){
         glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);
         glMatrixMode(GL_MODELVIEW);glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
-        sound_options_draw();
+        if(ng_page)ng_draw();else if(c_screen)c_draw();else sound_options_draw();
     }
 }
 void tr3_title_presented(int frame_ticks){
@@ -712,3 +762,7 @@ int tr3_title_home_test(int w,int h){
     fprintf(stderr,"PASS TR3B transition: audio enabled, music stop, title/loading GPU crossfade, visible load, integer-alpha Home overlay, elapsed-time fade, live simulation/movement, inventory blocked only during overlay, texture release\n");
     return glGetError()==GL_NO_ERROR;
 }
+
+#include "tr3_controls_test.h"
+
+#include "tr3_new_game_test.h"

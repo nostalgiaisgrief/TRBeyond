@@ -1,6 +1,7 @@
 /* Home uses TR3 portal clipping and the original room/object drawing passes. */
 #include "tr3_visibility.h"
 #include "tr3_object_bounds.h"
+#include "tr3_object_draw.h"
 #include "tr3_home_hair.h"
 #include "tr3_home_hud.h"
 #include "tr3_home_effects.h"
@@ -58,12 +59,12 @@ static void home_records_draw(void){
     Tr3RecordRow rows[24];int count=tr3_course_records(&c,rows);
     for(int i=0;i<7 && record_scroll+i<count;i++)home_menu_text(rows[record_scroll+i].text,312+i*18,rows[record_scroll+i].colour);
 }
-static int home_enter(void){
-    char path[MAX_PATH],error[200];
-    if(!asset_path(path,"data/house.tr2"))return 0;
-    Tr3Level *next=tr3_load(path,error,sizeof error);
-    Tr3Home initial;
-    if(!next || !tr3_home_init(&initial,next) || !tr3_home_enable_world(&initial)){tr3_free(next);return 0;}
+static const char *home_inventory_name(int object){
+ static const char *const ammo[]={"Shotgun Shells","Desert Eagle Clips","Uzi Clips","Harpoons","MP5 Clips","Rockets","Grenades"};
+ if(object>=194 && object<=200)return ammo[object-194];
+ switch(object){case 146:return "Stopwatch";case 185:return "Pistols";case 186:return "Shotgun";case 203:return "Flares";case 228:return "Racetrack Key";case 231:return start_level==1?"Indra Key":"Key";case 201:return "Small Medipack";case 202:return "Large Medipack";default:return "Item";}
+}
+static int home_install(Tr3Level *next,Tr3Home initial){
     /* The loading picture outlives the title level and its audio/resources.
        Keep this texture until the post-load fade has finished. */
     GLuint picture=loading_picture;loading_picture=0;
@@ -83,23 +84,27 @@ static int home_enter(void){
     if(!load_movement_effects())return 0;
     home_half_tick=0;home_phase=HOME_PLAY;
     visual_tick=0;memset(visual_cache,0,sizeof visual_cache);memset(visual_cache_tick,255,sizeof visual_cache_tick);
-    memset(&home_hair,0,sizeof home_hair);home_hair_update();
+    memset(&home_hair,0,sizeof home_hair);if(!save_installing)home_hair_update();
     home_health_time=40;home_last_health=home.health;
-    home_records_load();
-    home_effects_init();
+    if(start_level==0 && !save_installing)home_records_load();
+    home_effects_restoring=save_installing;home_effects_init();home_effects_restoring=0;
+    if(play_audio && tr3_home_music(&home,0)){play_wad((unsigned)tr3_home_music(&home,0));music_loop=1;}
     return 1;
 }
+#include "tr3_jungle_ending.h"
+#include "tr3_save_menu.h"
 int tr3_home_failed(void){return home_phase==HOME_FAILED;}
 void tr3_home_input(unsigned keys){
     static unsigned pending_actions;
-    int playing=home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT;
+    int playing=!save_screen && !c_paused && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT);
     if(playing)pending_actions|=keys&(32u|TR3_FLARE);else pending_actions=0;
     sound_held=((keys&TR3_LEFT)?4:0)|((keys&TR3_RIGHT)?8:0);
-    if(playing && !sound_screen && (home_half_tick^=1)){tr3_home_step(&home,keys|pending_actions);pending_actions=0;visual_tick++;home_effects_tick();home_hud_tick();home_audio_step();
-        if(tr3_home_completed(&home)){home_records_save();int audio=play_audio;tr3_title_end();if(!tr3_title_begin(audio))home_phase=HOME_FAILED;return;}
+    if(playing && !sound_screen && !c_screen && (home_half_tick^=1)){int previous_health=home.health;tr3_home_set_perspective(&home,(int)((visual_height?visual_height:480)/(2*tan(80*PI/360)*.75)));tr3_home_step(&home,keys|pending_actions);
+        if(c_pad && c_vibration && home.health<previous_health)SDL_RumbleGamepad(c_pad,18000,28000,120);pending_actions=0;visual_tick++;home_effects_tick();home_hud_tick();home_audio_step();
+        if(tr3_home_completed(&home)){home_finish();return;}
         if(tr3_home_inventory_requested(&home)){
             if(home_phase==HOME_LOAD_FADE_OUT)tr3_home_inventory_cancel(&home);
-            else{int entries[12];if(home_inventory_list(1,entries))home_inventory_open(HOME_KEYS);else tr3_home_inventory_cancel(&home);}
+            else{int entries[32];if(home_inventory_list(1,entries))home_inventory_open(HOME_KEYS);else tr3_home_inventory_cancel(&home);}
         }
     }
 }
@@ -171,20 +176,26 @@ static void home_room_items(unsigned id){
         int object=item?item->object:tr3_u16(p);
         int room=item?(item->other_room>=0?item->other_room:item->room):tr3_u16(p+2);
         if((int)i==level->lara || room!=(int)id || (item?(item->status==3 || (object==160 && item->status==2)):(tr3_u16(p+22)&0x100)!=0))continue;
-        if(object==339){home_fish_draw(i);continue;}
+        if(object==338 || object==339){home_fish_draw(i);continue;}
+        if(!tr3_object_draws_mesh(object))continue;
         const uint8_t *m=tr3_model(level,(unsigned)object);
         if(m && tr3_i16(m+4)>0){
             int x=item?item->x:tr3_i32(p+4),y=item?item->y:tr3_i32(p+8),z=item?item->z:tr3_i32(p+12),yaw=item?item->yaw:tr3_i16(p+16);
-            if(item && (object==360 || object==361)){
+            if(item && (object==70 || object==69 || object==28 || object==71 || object==360 || object==361)){
                 const uint8_t *a=level->animations.data+32*item->animation;int rate=a[4]?a[4]:1;
                 const uint8_t *b=level->frames.data+tr3_u32(a)+((item->frame-tr3_i16(a+16))/rate)*a[5]*2;
                 Tr3Home at=home;at.room=room;int floor=tr3_home_floor(&at,x,y,z);
-                if(floor!=-32512){glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT);home_actor_shadow(b,64,x,floor,z,yaw);glPopAttrib();}
+                if(floor!=-32512){glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT);home_actor_shadow(b,(object==70 || object==69 || object==28 || object==71)?128:64,x,floor,z,yaw);glPopAttrib();}
             }
             visual_item_light(i,room,x,y,z,p?tr3_i16(p+18):-1);
             glPushMatrix();glTranslated(x,y,z);glRotated(yaw*360./65536,0,1,0);
             if(item){glRotated(item->pitch*360./65536,1,0,0);glRotated(item->roll*360./65536,0,0,1);}
-            draw_pose(object,object,item?item->animation:-1,item?item->frame:-1,~0u);
+            if(object==70)tr3_home_shiva_pose(&home,i,shiva_pose);
+            monkey_pose[0]=0;monkey_pose[1]=123;monkey_pose[2]=-1;
+            if(object==71 || object==28)tr3_home_monkey_pose(&home,i,monkey_pose);
+            if(object==90){/* DrawDart 476a30: a 96-unit brown line, not its editor mesh. */
+                glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_LINE_BIT);glDisable(GL_TEXTURE_2D);glDisable(GL_LIGHTING);glDisable(GL_BLEND);glColor3ub(120,60,20);glLineWidth(1);glBegin(GL_LINES);glVertex3i(0,0,0);glVertex3i(0,0,-96);glEnd();glPopAttrib();
+            }else draw_pose(object,object,item?item->animation:-1,item?item->frame:-1,~0u);
             if(object==179 && item && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)){
                 double model[16];int32_t fixed[12];glGetDoublev(GL_MODELVIEW_MATRIX,model);
                 for(int row=0;row<3;row++)for(int col=0;col<4;col++)fixed[row*4+col]=(int32_t)llround(model[col*4+row]*16384*(row?-1:1));
@@ -232,9 +243,10 @@ static void home_draw(int w,int h){
     glViewport(0,0,w,h);glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,1);glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glEnable(GL_DEPTH_TEST);glDisable(GL_BLEND);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();
-    double top=16*tan(80*PI/360)*.75;
+    double top=16*tan(home_phase==HOME_CINEMATIC?cinematic_lens[0]*PI/65536:80*PI/360)*.75;
     glFrustum(-top*w/h,top*w/h,-top,top,16,20480);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+    if(home_phase==HOME_CINEMATIC)glRotated(-cinematic_lens[1]*360./65536.,0,0,1);
     double dx=home.target[0]-home.eye[0],dy=home.target[1]-home.eye[1],dz=home.target[2]-home.eye[2];
     glRotated(atan2(dy,hypot(dx,dz))*180/PI,1,0,0);glScaled(1,-1,-1);
     glRotated(-atan2(dx,dz)*180/PI,0,1,0);glTranslated(-home.eye[0],-home.eye[1],-home.eye[2]);
@@ -259,27 +271,32 @@ static void home_draw(int w,int h){
         TombScreenRect r=home_bounds[i];
         if(r.right>r.left && r.top>r.bottom)home_room_items(i);
     }
-    home_shadow();
+    if(home_phase!=HOME_CINEMATIC)home_shadow();
     int torso[12];tr3_home_visual_joint(&home,7,0,torso);int lx=torso[3]>>14,ly=torso[7]>>14,lz=torso[11]>>14;
     int light_room=tr3_home_visual_room(&home,lx,ly,lz);if(light_room<0)light_room=home.room;
     visual_item_light((unsigned)level->lara,light_room,lx,ly,lz,-1);
     int gun[9],flare_pose[4];tr3_home_gun_pose(&home,0,gun);int flaring=tr3_home_flare_pose(&home,flare_pose);
-    const uint8_t *pistols=tr3_model(level,1),*skin=tr3_model(level,315);
+    int rifle=tr3_home_gun_type(&home)==4;
+    const uint8_t *shotgun=tr3_model(level,3),*pistols=tr3_model(level,1),*skin=tr3_model(level,315);
     const uint8_t *flare_model=tr3_model(level,10);
     if(((gun[8] && pistols) || flaring) && skin){
         for(int i=0;i<15;i++){
             int joint[12];tr3_home_visual_joint(&home,i,0,joint);GLfloat matrix[16]={0};matrix[15]=1;
             for(int row=0;row<3;row++)for(int col=0;col<4;col++)matrix[col*4+row]=joint[row*4+col]/16384.f;
             int weapon=gun[8] && ((i==10 && (gun[7]&2)) || (i==13 && (gun[7]&1)) || (i==1 && !(gun[7]&1)) || (i==4 && !(gun[7]&2)));
-            const uint8_t *mesh=flaring && flare_pose[3] && i==13 && flare_model?flare_model:weapon?pistols:skin;
+            if(rifle)weapon=gun[8] && (i==1 || i==4);
+            const uint8_t *mesh=rifle && i==10 && gun[7] && shotgun?shotgun:flaring && flare_pose[3] && i==13 && flare_model?flare_model:weapon?pistols:skin;
             glPushMatrix();glMultMatrixf(matrix);draw_mesh(tr3_u16(mesh+6)+i);glPopMatrix();
         }
     }else{
-        glPushMatrix();glTranslated(home.x,home.y,home.z);glRotated(home.yaw*360./65536.,0,1,0);glRotated(home.pitch*360./65536.,1,0,0);glRotated(home.roll*360./65536.,0,0,1);draw_pose(0,315,home.animation,home.frame,~0u);glPopMatrix();
+        int animation=home.animation,frame=home.frame;tr3_home_hit_pose(&home,&animation,&frame);
+        glPushMatrix();glTranslated(home.x,home.y,home.z);glRotated(home.yaw*360./65536.,0,1,0);glRotated(home.pitch*360./65536.,1,0,0);glRotated(home.roll*360./65536.,0,0,1);draw_pose(0,315,animation,frame,~0u);glPopMatrix();
     }
     /* DrawGunFlash 429a30: pistol offset (0,150,40), X=-16380,
        roll from the shared four-unit visual phase, mesh object 300. */
-    const uint8_t *flash=tr3_model(level,300);
+    int back[12],back_mesh=tr3_home_back_gun(&home,back);
+    if(back_mesh){GLfloat matrix[16]={0};matrix[15]=1;for(int row=0;row<3;row++)for(int col=0;col<4;col++)matrix[col*4+row]=back[row*4+col]/16384.f;glPushMatrix();glMultMatrixf(matrix);draw_mesh((unsigned)back_mesh);glPopMatrix();}
+    const uint8_t *flash=rifle?NULL:tr3_model(level,300);
     for(int arm=0;flash && arm<2;arm++){
         int pose[9];tr3_home_gun_pose(&home,arm,pose);if(!pose[6])continue;
         int joint[12];tr3_home_visual_joint(&home,arm?10:13,0,joint);GLfloat matrix[16]={0};matrix[15]=1;
@@ -303,7 +320,7 @@ static void home_draw(int w,int h){
         double pitch=atan2(-96-camera_y,598)-1024*2*PI/65536.;
         glRotated(pitch*180/PI,1,0,0);glScaled(-1,-1,1);glTranslated(0,-camera_y,-radius-598);
         double rotation=inventory_turn?inventory_direction*(24-inventory_turn)/24.:0;
-        int entries[12];int items=home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS;
+        int entries[32];int items=home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS;
         int count=items?home_inventory_list(home_phase==HOME_KEYS,entries):4;
         glRotated(-90-(count?360./count:0)*(option_index+rotation)+180*(1-open),0,1,0);
         for(int i=0;i<count;i++){
@@ -328,11 +345,12 @@ static void home_draw(int w,int h){
             glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
             glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
             glColor3f(1,1,1);
-            const char *name=sound_screen?"":home_phase==HOME_RECORDS?"":items && count?(home_inventory_items[entries[option_index]].object==146?"Stopwatch":home_inventory_items[entries[option_index]].object==185?"Pistols":home_inventory_items[entries[option_index]].object==203?"Flares":home_inventory_items[entries[option_index]].object==228?"Racetrack Key":"Item"):home_phase==HOME_OPTIONS?title_names[option_index]:"Exit to Title";
+            const char *name=(sound_screen || c_screen)?"":home_phase==HOME_RECORDS?"":items && count?home_inventory_name(home_inventory_items[entries[option_index]].object):home_phase==HOME_OPTIONS?title_names[option_index]:passport_page==0?"Load Game":passport_page==1?"Save Game":"Exit to Title";
             home_menu_text(name,420,0);
             if(items && count && home_phase!=HOME_RECORDS){int object=home_inventory_items[entries[option_index]].object;if(object==203 || tr3_home_inventory_count(&home,object)>1){char quantity[24];snprintf(quantity,sizeof quantity,"%d",tr3_home_inventory_count(&home,object));home_menu_text(quantity,396,0);}}
             if(home_phase==HOME_RECORDS && inventory_select_age==16)home_records_draw();
             if(sound_screen && sound_age==16)sound_options_draw();
+            if(c_screen && c_age==16)c_draw();
         }
     }
 }
@@ -346,11 +364,38 @@ static int home_test_enter(void){
     for(int t=0;t<110 && home_phase!=HOME_PLAY;t++){
         tr3_title_draw(640,480);glFinish();tr3_title_presented(1);tr3_title_tick(0);
     }
-    return home_phase==HOME_PLAY && home.room==55 && home.x==26112 && home.z==20992 &&
+    int ok=home_phase==HOME_PLAY && home.room==55 && home.x==26112 && home.z==20992 &&
            home.y==256 && home.yaw==16384 && home.frame==185;
+    if(!ok)fprintf(stderr,"Home test entry: phase %d room %d xyz %d %d %d yaw %d frame %d\n",home_phase,home.room,home.x,home.y,home.z,home.yaw,home.frame);
+    return ok;
 }
 int tr3_home_visual_test(int scene,int w,int h){
     if(!home_test_enter())return 0;
+    if(scene==36){
+        const int indices[]={29,48,51};
+        size_t bytes=(size_t)w*h*3;unsigned char *pixels=malloc(bytes*2);
+        if(!pixels)return 0;
+        glPixelStorei(GL_PACK_ALIGNMENT,1);
+        for(unsigned k=0;k<sizeof indices/sizeof *indices;k++){
+            Tr3HomeItem *p=(Tr3HomeItem *)tr3_home_item(&home,indices[k]);
+            if(!p || (p->object!=304 && p->object!=357)){free(pixels);return 0;}
+            home.x=p->x;home.y=p->y;home.z=p->z;home.room=p->room;
+            home.eye[0]=p->x+600;home.eye[1]=p->y-400;home.eye[2]=p->z+800;
+            home.target[0]=p->x;home.target[1]=p->y-128;home.target[2]=p->z;home.camera_room=p->room;
+            int status=p->status;
+            home_draw(w,h);glFinish();glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,pixels);
+            p->status=3;
+            home_draw(w,h);glFinish();glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,pixels+bytes);
+            p->status=status;
+            if(memcmp(pixels,pixels+bytes,bytes)){
+                fprintf(stderr,"Unexpected helper mesh visible: item %d object %d\n",indices[k],p->object);
+                free(pixels);glPixelStorei(GL_PACK_ALIGNMENT,4);return 0;
+            }
+        }
+        free(pixels);glPixelStorei(GL_PACK_ALIGNMENT,4);
+        fprintf(stderr,"PASS TR3B helper visibility: front entrance and aquarium marker pixels match hidden-marker reference; item status retained\n");
+        return glGetError()==GL_NO_ERROR;
+    }
     if(scene==35){
         Tr3Home initial=home;
         for(int side=0;side<2;side++){
@@ -925,16 +970,18 @@ static int home_angled_jump_tests(void){
 static int home_control_sound_tests(void){
     if(!tr3_home_init(&home,level))return 0;
     int x=home.x,z=home.z,yaw=home.yaw;
+    /* The first controller tick establishes the look-permitted flag. */
+    tr3_home_step(&home,0);
     for(int i=0;i<40;i++)tr3_home_step(&home,TR3_LOOK|TR3_FORWARD|TR3_LEFT);
-    if(home.x!=x || home.z!=z || home.yaw!=yaw || home.head_yaw!=-8008 || home.head_pitch!=-6552)return 0;
+    if(home.x!=x || home.z!=z || home.yaw!=yaw || home.head_yaw!=-8008 || home.head_pitch!=-6552){fprintf(stderr,"Home look limits %d %d state %d anim %d water %d\n",home.head_yaw,home.head_pitch,home.state,home.animation,home.water);return 0;}
     for(int i=0;i<70;i++)tr3_home_step(&home,0);
     if(home.head_yaw || home.head_pitch || home.torso_yaw || home.torso_pitch)return 0;
     if(!tr3_home_init(&home,level))return 0;
     home.x=15872;home.y=2816;home.z=31000;home.room=45;home.yaw=0;
     for(int i=0;i<40;i++)tr3_home_step(&home,TR3_CROUCH);
     for(int i=0;i<100;i++)tr3_home_step(&home,TR3_CROUCH|TR3_FORWARD);
-    if(home.z!=31543 || home.state!=80)return 0;
-    int loaded=load_movement_effects();if(!loaded)return 0;
+    if(home.z!=31543 || home.state!=80){fprintf(stderr,"Home crawl route z %d state %d\n",home.z,home.state);return 0;}
+    int loaded=load_movement_effects();if(!loaded){fprintf(stderr,"Home movement sound loading failed\n");return 0;}
     SDL_AudioSpec output={SDL_AUDIO_F32,2,48000};
     for(unsigned id=0;id<370;id++)for(unsigned j=0;j<home_effects[id].count;j++){
         HomeSample *sample=home_effects[id].samples+j;
@@ -991,7 +1038,7 @@ int tr3_home_route_test(int w,int h){
         JointMatrix joints[LARA_JOINTS];
         lara_pose_between(tr3_model(level,0),level->frames.data+tr3_u32(a),2*a[5],1.f/a[4],joints);
         for(int axis=0;axis<3;axis++)
-            if(fabs(joints[3][12+axis]-foot[i][axis+1])>1.1)return 0;
+            if(fabs(joints[3][12+axis]-foot[i][axis+1])>1.1){fprintf(stderr,"Home foot pose %d axis %d measured %.2f expected %d\n",foot[i][0],axis,joints[3][12+axis],foot[i][axis+1]);return 0;}
     }
     /* Hand joint origins at displayed intermediate dive and climb frames. */
     const int hand[][5]={{158,3,-221,-621,176},{97,15,-91,-705,65},
@@ -1011,7 +1058,14 @@ int tr3_home_route_test(int w,int h){
     if(!home_course_test(w,h) || !tr3_home_init(&home,level))return 0;
     /* Per-tick traces from tomb3.exe 43e800 and 4198fc on the owned HOUSE.TR2. */
     const HomeInputSpan walk[]={{0,2},{129,485},{0,48},{4,26},{0,48},{129,250}};
-    if(home_trace(walk,sizeof walk/sizeof *walk)!=0x88b13202u || !home_cue_seen || home.room!=9)return 0;
+    /* Music is now dispatched by the real floor-trigger interpreter. Exercise
+       it with the world enabled, separately from the static movement oracle. */
+    if(!tr3_home_enable_world(&home))return 0;
+    home_trace(walk,sizeof walk/sizeof *walk);
+    if(!home_cue_seen || home.room!=9){fprintf(stderr,"Home live music route cue %d room %d\n",home_cue_seen,home.room);return 0;}
+    if(!tr3_home_init(&home,level))return 0;
+    uint32_t walk_hash=home_trace(walk,sizeof walk/sizeof *walk);
+    if(walk_hash!=0x88b13202u || !home_cue_seen || home.room!=9){fprintf(stderr,"Home walk hash %08x cue %d room %d\n",walk_hash,home_cue_seen,home.room);return 0;}
     tr3_title_draw(w,h);
     tr3_title_tick(TOMB_RING_BACK);if(home_phase!=HOME_INVENTORY)return 0;
     for(int i=0;i<32;i++)tr3_title_tick(0);
@@ -1020,7 +1074,7 @@ int tr3_home_route_test(int w,int h){
     tr3_title_tick(TOMB_RING_SELECT);if(home_phase!=HOME_PASSPORT)return 0;
     for(int i=0;i<32;i++)tr3_title_tick(0);
     tr3_title_draw(w,h);
-    tr3_title_tick(TOMB_RING_SELECT);if(home_phase!=HOME_TITLE)return 0;
+    tr3_title_tick(TOMB_RING_RIGHT);tr3_title_tick(TOMB_RING_SELECT);if(home_phase!=HOME_TITLE)return 0;
     if(!home_test_enter())return 0;
     if(!tr3_home_init(&home,level))return 0;
     tr3_title_draw(w,h);

@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <GL/gl.h>
+#include "shooter_crosshair.h"
 #include <math.h>
 #include <limits.h>
 #include <stdio.h>
@@ -89,6 +90,7 @@ static int play_cutscene(int);
 static int play_cutscene_sequence(int,int);
 static double accumulator=0,camera_alpha=1;
 static int running=1, paused=0, animation=11, width=960, height=720;
+static int return_to_game_selection;
 static double orbit=0, distance=1536, elapsed=0, camera_hold=0;
 static TombFollowCamera camera;
 static int camera_bounce;
@@ -1708,9 +1710,7 @@ static void overlay(void) {
         glDisable(GL_ALPHA_TEST);glDisable(GL_TEXTURE_2D);
     }
     if(overlay_pass!=1 && play.shooter.mode && !tomb_shooter_lock_on(&play) && play.pistols.drawn && play.lara.health>0 && !inventory_open && !title_mode && !complete){
-        float x=width*.5f,y=height*.5f;glDisable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);
-        glColor3f(0,0,0);glLineWidth(3);glBegin(GL_LINES);glVertex2f(x-7,y);glVertex2f(x+7,y);glVertex2f(x,y-7);glVertex2f(x,y+7);glEnd();
-        glColor3f(1,1,1);glLineWidth(1);glBegin(GL_LINES);glVertex2f(x-6,y);glVertex2f(x+6,y);glVertex2f(x,y-6);glVertex2f(x,y+6);glEnd();
+        tomb_shooter_crosshair(width,height);
     }
     glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glEnable(GL_DEPTH_TEST);
     visual=game_visual;tiles=game_tiles;font_tiles=game_font;
@@ -2035,7 +2035,6 @@ static LRESULT CALLBACK window_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         fullscreen_enter_held=0;held_keys[VK_RETURN]=0;return 0;
     }
 
-    if(msg==WM_CREATE){RAWINPUTDEVICE raw={1,2,0,w};RegisterRawInputDevices(&raw,1,sizeof raw);}
     if(msg==WM_INPUT){
         RAWINPUT raw;UINT bytes=sizeof raw;
         if(GetRawInputData((HRAWINPUT)lp,RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==sizeof raw && raw.header.dwType==RIM_TYPEMOUSE && mouse_captured && mouse_camera_active && !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE))tomb_shooter_mouse(&play,raw.data.mouse.lLastX,raw.data.mouse.lLastY);
@@ -2176,7 +2175,22 @@ static int tr2_main(int argc,char **argv){
  char *test_args[]={"TombRaiderBeyond","--tr2-test"};
  if(getenv("TRB_LAUNCHER_HANDOFF_TEST")){argc=2;argv=test_args;}
 #endif
- int result=tr2_menu_run(&host,argc,argv);pad_close();return result;
+ int result=tr2_menu_run(&host,argc,argv);pad_close();
+ if(result==TR2_MENU_RETURN_TO_SELECTOR){
+  /* Match TR1B: release the game window and restart at the selector with
+     fresh globals, without forwarding direct-game or test arguments. */
+  launcher_window_close();
+  char executable[MAX_PATH],command[MAX_PATH+4];
+  DWORD length=GetModuleFileNameA(NULL,executable,sizeof executable);
+  STARTUPINFOA startup={0};PROCESS_INFORMATION process={0};startup.cb=sizeof startup;
+  if(!length || length>=sizeof executable)return 1;
+  snprintf(command,sizeof command,"\"%s\"",executable);
+  if(!CreateProcessA(executable,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process)){
+   fprintf(stderr,"Could not return to game selection: Windows error %lu\n",(unsigned long)GetLastError());return 1;
+  }
+  CloseHandle(process.hThread);CloseHandle(process.hProcess);return 0;
+ }
+ return result;
 }
 static int tr1_main(int argc,char **argv) {
     pad_defaults();
@@ -2401,6 +2415,12 @@ static int tr1_main(int argc,char **argv) {
     if(window)SetWindowLongPtrA(window,GWLP_WNDPROC,(LONG_PTR)window_proc);
     else window=CreateWindowA(wc.lpszClassName,"Tomb Raider Beyond",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,initial_window.right-initial_window.left,initial_window.bottom-initial_window.top,NULL,NULL,instance,NULL);
     if(!window) return 1;
+    /* The launcher window already received WM_CREATE before this procedure
+       was installed. Register on TR1 entry for both reused and new windows. */
+    RAWINPUTDEVICE raw_mouse={1,2,0,window};
+    if(!RegisterRawInputDevices(&raw_mouse,1,sizeof raw_mouse)){
+        fprintf(stderr,"TR1 mouse input registration failed: Windows error %lu\n",(unsigned long)GetLastError());return 1;
+    }
     if(window_input_test) {
         HCURSOR saved_cursor=GetCursor();
         int cursor_ok=1;
@@ -2771,6 +2791,16 @@ static int tr1_main(int argc,char **argv) {
         int passed=window==launcher_window.window && context==launcher_window.context && dc==launcher_window.dc
             && level && visual && title_mode && inventory_open && sound_output && ring_sound_output
             && (WNDPROC)GetWindowLongPtrA(window,GWLP_WNDPROC)==window_proc;
+        UINT device_count=0;int mouse_registered=0;
+        if(GetRegisteredRawInputDevices(NULL,&device_count,sizeof(RAWINPUTDEVICE))!=UINT_MAX && device_count){
+            RAWINPUTDEVICE *devices=calloc(device_count,sizeof *devices);
+            if(devices){
+                UINT read=GetRegisteredRawInputDevices(devices,&device_count,sizeof *devices);
+                if(read!=UINT_MAX)for(UINT j=0;j<read;j++)if(devices[j].usUsagePage==1 && devices[j].usUsage==2 && devices[j].hwndTarget==window)mouse_registered=1;
+                free(devices);
+            }
+        }
+        passed=passed && mouse_registered;
         if(passed)passed=draw_frame_composite(1);
         fprintf(stderr,"Launcher to TR1 handoff: %s\n",passed?"PASS":"FAIL");
         return passed?0:2;
@@ -2919,6 +2949,7 @@ static int tr1_main(int argc,char **argv) {
     if(jaw_log){fclose(jaw_log);jaw_log=NULL;}
     KillTimer(window,1);
     if(coop_mode || menu_session)coop_lan_close();
+    int return_in_vr=xr.instance!=XR_NULL_HANDLE;
     lightning_reset();pad_close();xr_close();mouse_release();render_reset();frontend_free();audio_stop();
     tomb_sound_output_close(ring_sound_output);tomb_sound_output_close(sound_output);tomb_sound_bank_free(&sound_bank);
     glDeleteTextures((GLsizei)visual->tile_count,font_tiles);free(font_tiles);glDeleteTextures((GLsizei)(visual->tile_count*2+2),tiles); free(tiles);
@@ -2927,6 +2958,19 @@ static int tr1_main(int argc,char **argv) {
     light_DeleteProgram(shade_program);
     wglMakeCurrent(NULL,NULL); wglDeleteContext(context); ReleaseDC(window,dc); DestroyWindow(window);memset(&launcher_window,0,sizeof launcher_window);
     free(room_rects);tomb_objects_free(&objects);tomb_visual_free(visual); tomb_level_free(level);
+    if(ok && return_to_game_selection){
+        /* Re-enter through the launcher with fresh game globals. Do not carry
+           direct-level/test arguments into the game-selection session. */
+        char executable[MAX_PATH],command[MAX_PATH+16];
+        DWORD length=GetModuleFileNameA(NULL,executable,sizeof executable);
+        STARTUPINFOA startup={0};PROCESS_INFORMATION process={0};startup.cb=sizeof startup;
+        if(!length || length>=sizeof executable)return 1;
+        snprintf(command,sizeof command,"\"%s\"%s",executable,return_in_vr?" --vr":"");
+        if(!CreateProcessA(executable,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process)){
+            fprintf(stderr,"Could not return to game selection: Windows error %lu\n",(unsigned long)GetLastError());return 1;
+        }
+        CloseHandle(process.hThread);CloseHandle(process.hProcess);
+    }
     return ok?0:1;
 }
 
@@ -2934,9 +2978,11 @@ static int tr1_main(int argc,char **argv) {
 #include "tr3_home.h"
 static int tr3_available(void){return tr3_title_available(install_root);}
 static int tr3_main(int argc,char **argv){
+    int new_game_test=argc>=2 && !strcmp(argv[1],"--tr3-new-game-test");
+    int controls_test=argc>=2 && !strcmp(argv[1],"--tr3-controls-test");
     int title_home_test=argc>=2 && !strcmp(argv[1],"--tr3-title-home-test");
     int home_test=argc>=2 && !strcmp(argv[1],"--tr3-home-test");
-    int hidden=title_home_test || home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
+    int hidden=new_game_test || controls_test || title_home_test || home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
     xr_close();
     if(!tr3_title_begin(!hidden || title_home_test)){
         if(hidden)return 1;
@@ -2947,62 +2993,47 @@ static int tr3_main(int argc,char **argv){
         for(int i=0;i<32;i++)tr3_title_tick(0);
         tr3_title_draw(width,height);
         int ok=!IsWindowVisible(launcher_window.window) && glGetError()==GL_NO_ERROR;
+        if(new_game_test)ok=tr3_new_game_test(width,height,argc==6?atoi(argv[5]):-1) && ok;
+        if(controls_test)ok=tr3_controls_test(width,height) && ok;
         if(title_home_test)ok=tr3_title_home_test(width,height) && ok;
         if(home_test)ok=(argc==6?tr3_home_visual_test(atoi(argv[5]),width,height):tr3_home_route_test(width,height)) && ok;
         if((argc==4 || argc==6) && ok)ok=capture(argv[3]);
         tr3_title_end();return ok?0:1;
     }
-    pad_init();
-    unsigned previous=launcher_pad(),pending=0;int tr3_draw_down=0,tr3_draw_pending=0,tr3_flare_down=0,tr3_flare_pending=0;
+    pad_init();launcher_game_key=tr3_controls_key;
+    unsigned pending=0,tr3_pending_actions=0;
     LARGE_INTEGER freq,start,now;QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&start);
     double accumulator=0;launcher_input=0;
     while(!launcher_quit){
         MSG msg;while(PeekMessageA(&msg,NULL,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageA(&msg);}
-        unsigned buttons=launcher_pad();
-        if(GetActiveWindow()==launcher_window.window)pending|=launcher_input|(buttons&~previous);
-        previous=buttons;launcher_input=0;
+        unsigned held=0;
+        int tr3_focused=GetActiveWindow()==launcher_window.window;
+        pending|=tr3_controls_poll(tr3_focused,&held);
+        if(!tr3_focused)pending=tr3_pending_actions=0;
+        tr3_pending_actions|=held&(32u|TR3_FLARE);held|=tr3_pending_actions;launcher_input=0;
         QueryPerformanceCounter(&now);
         accumulator+=fmin(.25,(double)(now.QuadPart-start.QuadPart)/freq.QuadPart);start=now;
-        unsigned held=0;
-        if(GetActiveWindow()==launcher_window.window){
-            if((GetAsyncKeyState(VK_UP)&0x8000) || (buttons&16))held|=TR3_FORWARD;
-            if((GetAsyncKeyState(VK_DOWN)&0x8000) || (buttons&32))held|=TR3_BACK;
-            if((GetAsyncKeyState(VK_LEFT)&0x8000) || (buttons&TOMB_RING_LEFT))held|=TR3_LEFT;
-            if((GetAsyncKeyState(VK_RIGHT)&0x8000) || (buttons&TOMB_RING_RIGHT))held|=TR3_RIGHT;
-            if(GetAsyncKeyState(VK_SHIFT)&0x8000)held|=TR3_WALK;
-            if(GetAsyncKeyState(VK_MENU)&0x8000)held|=TR3_JUMP;
-            if(GetAsyncKeyState(VK_END)&0x8000)held|=TR3_ROLL;
-            if((GetAsyncKeyState(VK_INSERT)|GetAsyncKeyState(VK_NUMPAD0))&0x8000)held|=TR3_LOOK;
-            if(GetAsyncKeyState(VK_DELETE)&0x8000)held|=TR3_STEP_LEFT;
-            if(GetAsyncKeyState(VK_NEXT)&0x8000)held|=TR3_STEP_RIGHT;
-            if((GetAsyncKeyState(VK_OEM_PERIOD)|GetAsyncKeyState(VK_DECIMAL))&0x8000)held|=TR3_CROUCH;
-            if((GetAsyncKeyState(VK_OEM_2)|GetAsyncKeyState(VK_NUMPAD1))&0x8000)held|=TR3_SPRINT;
-            if(GetAsyncKeyState(VK_CONTROL)&0x8000)held|=TR3_ACTION;
-            int draw=(GetAsyncKeyState(VK_SPACE)&0x8000)!=0;if(draw && !tr3_draw_down)tr3_draw_pending=1;tr3_draw_down=draw;
-            int flare=(GetAsyncKeyState(VK_OEM_COMMA)&0x8000)!=0;if(flare && !tr3_flare_down)tr3_flare_pending=1;tr3_flare_down=flare;
-        }
-        if(tr3_draw_pending)held|=32;
-        if(tr3_flare_pending)held|=TR3_FLARE;
         int frame_ticks=0;
         while(accumulator>=1./60){
             tr3_title_tick(pending);
+            if(tr3_title_quit_requested())launcher_quit=1;
             if(tr3_title_clock_reset()){
                 /* Synchronous disk/audio/GL preparation is not gameplay time. */
                 QueryPerformanceCounter(&start);accumulator=0;pending=0;
-                tr3_draw_pending=tr3_flare_pending=0;frame_ticks=0;break;
+                tr3_pending_actions=0;frame_ticks=0;break;
             }
-            tr3_home_input(held);held&=~(32u|TR3_FLARE);tr3_draw_pending=tr3_flare_pending=0;pending=0;accumulator-=1./60;frame_ticks++;
+            tr3_home_input(held);held&=~(32u|TR3_FLARE);tr3_pending_actions=0;pending=0;accumulator-=1./60;frame_ticks++;
         }
         if(tr3_home_failed()){
-            MessageBoxA(launcher_window.window,"Could not load the Tomb Raider III Home or title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
-            pad_close();tr3_title_end();return 1;
+            MessageBoxA(launcher_window.window,"Could not load the selected Tomb Raider III level or title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
+            launcher_game_key=NULL;tr3_controls_close();pad_close();tr3_title_end();return 1;
         }
         RECT client;GetClientRect(launcher_window.window,&client);tr3_title_draw(client.right,client.bottom);
         SwapBuffers(launcher_window.dc);
         tr3_title_presented(frame_ticks);
         MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     }
-    pad_close();tr3_title_end();return 0;
+    launcher_game_key=NULL;tr3_controls_close();pad_close();tr3_title_end();return 0;
 }
 /* Register game entry points here. Disabled entries have no engine dependency. */
 static const TombLauncherGame launcher_games[]={
@@ -3013,7 +3044,7 @@ static const TombLauncherGame launcher_games[]={
  {"TR5","Tomb Raider Chronicles",NULL,NULL,NULL,NULL}
 };
 int main(int argc,char **argv){
- if(argc>=2 && (!strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test") || !strcmp(argv[1],"--tr3-title-home-test"))){
+ if(argc>=2 && (!strcmp(argv[1],"--tr3-new-game-test") || !strcmp(argv[1],"--tr3-controls-test") || !strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test") || !strcmp(argv[1],"--tr3-title-home-test"))){
   if(argc!=2 && !(argc==4 && !strcmp(argv[2],"--capture")) && !(argc==6 && !strcmp(argv[2],"--capture") && !strcmp(argv[4],"--scene")))return 1;
   source_root_init();tr2_menu_root(install_root);
   int selected=launcher_run(launcher_games,5,0,NULL,1);

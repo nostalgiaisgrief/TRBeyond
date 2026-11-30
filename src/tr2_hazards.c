@@ -1,3 +1,4 @@
+#include "tr2_shooter.h"
 #include "tr2_world.h"
 #include <string.h>
 #include <stdlib.h>
@@ -305,6 +306,7 @@ int tr2_player_harpoon_fire(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
             Tr2Actor *target=&w->objects[w->combat->target].pose;int bounds[6];
             if(tr2_best_bounds(l,target,bounds)){Tr2Position aim;int16_t angles[2];tr2_weapon_target(bounds,target,&aim);tr2_weapon_angles(aim.x-bolt->x,aim.y-bolt->y,aim.z-bolt->z,angles);bolt->yaw=angles[0];bolt->pitch=angles[1];}
         }
+        tr2_tps_projectile_aim(l,bolt);
         bolt->fall_speed=tr2_word(tr2_asr(-150*tr2_sin(bolt->pitch),14));bolt->speed=tr2_word(tr2_asr(150*tr2_cos(bolt->pitch),14));
         if(!(l->custom.options&TR2_INFINITE_AMMO))w->combat->ammo[7]--;w->combat->shots++;return 1;
     }
@@ -350,6 +352,7 @@ int tr2_grenade_fire(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
         Tr2Object *o=w->hazards->darts+i;memset(o,0,sizeof *o);o->id=248;o->active=o->status=1;
         Tr2Actor *g=&o->pose;g->x=p[0];g->y=p[1];g->z=p[2];g->room=a->room;
         tr2_set_animation(assets,g,tr2_u16(m+16),0);g->pitch=tr2_word(a->pitch+w->combat->arms[0].aim.pitch);g->yaw=tr2_word(a->yaw+w->combat->arms[0].aim.yaw);g->speed=200;
+        tr2_tps_projectile_aim(l,g);
         tr2_grenade_activate(w,i);
         if(!(l->custom.options&TR2_INFINITE_AMMO))w->combat->ammo[6]--;w->combat->shots++;return 1;
     }
@@ -525,8 +528,3 @@ void tr2_hazards_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a){
         else if(f->object==233){f->x+=tr2_asr(f->speed*tr2_sin(f->yaw),14);f->z+=tr2_asr(f->speed*tr2_cos(f->yaw),14);if(++f->counter==4){f->counter=0;if(--f->mesh<=-frames(l,233))f->active=0;}}
     }
 }
-
-
-
-
-

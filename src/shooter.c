@@ -4,6 +4,7 @@
 #include "enemies.h"
 #include "object_contact.h"
 #include "fixed.h"
+#include "shooter_common.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -47,31 +48,20 @@ static int ray_clear(const TombLevel *l,TombCameraPoint *p){
        h.floor==-32512 || h.ceiling==-32512 || p->y>=h.floor || p->y<=h.ceiling)return 0;
     p->room=(int16_t)ref.room;return 1;
 }
-static TombCameraPoint ray_point(TombCameraPoint from,const double d[3],double t,int room){
-    return (TombCameraPoint){(int32_t)floor(from.x+d[0]*t),(int32_t)floor(from.y+d[1]*t),
-        (int32_t)floor(from.z+d[2]*t),(int16_t)room};
+static int common_room(void *ctx,TpsPoint *point){
+ const TombPlaytest *p=ctx;TombSectorRef ref;if(!tomb_find_sector(p->level,point->x,point->y,point->z,point->room,&ref))return 0;point->room=ref.room;return 1;
 }
-void tomb_shooter_world_ray(const TombPlaytest *p,TombCameraPoint from,TombCameraPoint *to){
-    /* Sample actual sloped heights along the unchanged ray, then refine the
-       first contact. DOS LOS's horizontal endpoint plane is unsuitable here. */
-    double delta[3]={to->x-from.x,to->y-from.y,to->z-from.z};
-    double distance=sqrt(delta[0]*delta[0]+delta[1]*delta[1]+delta[2]*delta[2]);
-    if(distance<1)return;
-    double direction[3]={delta[0]/distance,delta[1]/distance,delta[2]/distance};
-    TombCameraPoint clear=from;
-    if(!ray_clear(p->level,&clear)){*to=from;return;}
-    for(double lo=0;lo<distance;){
-        double hi=fmin(lo+8,distance);
-        TombCameraPoint next=ray_point(from,direction,hi,clear.room);
-        if(!ray_clear(p->level,&next)){
-            while(hi-lo>0.125){double mid=(hi+lo)*0.5;next=ray_point(from,direction,mid,clear.room);
-                if(ray_clear(p->level,&next)){lo=mid;clear=next;}else hi=mid;}
-            *to=ray_point(from,direction,hi,clear.room);break;
-        }
-        clear=next;to->room=clear.room;lo=hi;
-    }
-    double dx=to->x-from.x,dy=to->y-from.y,dz=to->z-from.z,len=sqrt(dx*dx+dy*dy+dz*dz);if(len<1)return;
-    double d[3]={dx/len,dy/len,dz/len},best=len;
+static int common_clear(void *ctx,TpsPoint *point){
+ const TombPlaytest *p=ctx;TombCameraPoint q={point->x,point->y,point->z,(int16_t)point->room};int ok=ray_clear(p->level,&q);point->room=q.room;return ok;
+}
+static int common_heights(void *ctx,TpsPoint *point,int *floor,int *ceiling){
+ const TombPlaytest *p=ctx;TombSectorRef ref;TombHeights h;
+ if(!tomb_find_sector(p->level,point->x,point->y,point->z,point->room,&ref))return 0;
+ int ok=p->level->items?tomb_item_heights(p->level,ref,point->x,point->y,point->z,0,p->level->items,p->level->item_count,&h):tomb_static_heights(p->level,ref,point->x,point->z,0,&h);
+ if(!ok)return 0;point->room=ref.room;*floor=h.floor;*ceiling=h.ceiling;return 1;
+}
+static double common_boxes(void *ctx,TpsPoint point,const double *d,double best){
+ const TombPlaytest *p=ctx;TombCameraPoint from={point.x,point.y,point.z,(int16_t)point.room};
     for(size_t r=0;r<p->level->room_count;r++){
         int inactive=0;for(size_t i=0;i<p->level->room_count;i++)if(p->level->rooms[i].alternate==(int)r){inactive=1;break;}if(inactive)continue;
         const TombRoom *room=p->level->rooms+r;
@@ -87,7 +77,11 @@ void tomb_shooter_world_ray(const TombPlaytest *p,TombCameraPoint from,TombCamer
         const TombObject *o=p->objects->items+i;if((o->actor.flags&6)==6 || (o->object!=48 && o->object!=50 && o->object!=51))continue;
         TombPose pose;if(tomb_object_pose(p->visual,&o->actor,&pose))best=box_ray(from,d,o->actor.x,o->actor.y,o->actor.z,o->actor.yaw,pose.bounds,best);
     }
-    if(best<len){to->x=from.x+(int32_t)(d[0]*best);to->y=from.y+(int32_t)(d[1]*best);to->z=from.z+(int32_t)(d[2]*best);TombSectorRef ref;if(tomb_find_sector(p->level,to->x,to->y,to->z,from.room,&ref))to->room=(int16_t)ref.room;}
+ return best;
+}
+static TpsGeometry common_geometry(const TombPlaytest *p){return (TpsGeometry){(void *)p,common_clear,common_heights,common_room,common_boxes};}
+void tomb_shooter_world_ray(const TombPlaytest *p,TombCameraPoint from,TombCameraPoint *to){
+ TpsGeometry g=common_geometry(p);TpsPoint origin={from.x,from.y,from.z,from.room},end={to->x,to->y,to->z,to->room};tps_world_ray(&g,origin,&end);*to=(TombCameraPoint){end.x,end.y,end.z,(int16_t)end.room};
 }
 void tomb_shooter_start(TombPlaytest *p,int mode){
     tomb_shooter_set_lock_on(p,0);
@@ -237,6 +231,19 @@ uint32_t tomb_shooter_input(TombPlaytest *p,uint32_t raw){
     }
     return shooter_input(p,raw,0);
 }
+static void common_animation(void *ctx,TpsMotion *m,int index){
+ TombPlaytest *p=ctx;const TombAnim *v=p->level->animations+index;
+ m->animation=index;m->frame=v->first_frame;m->current=m->goal=v->state;
+}
+static uint32_t common_input(TombPlaytest *p,uint32_t raw,int jump,int pressed){
+ TombActor *a=&p->lara.actor;TombShooter *s=&p->shooter;
+ TpsMotion m={a->animation,a->frame,a->current,a->goal,a->flags,a->yaw,p->lara.pitch,a->speed,a->fall_speed,p->animation.move_angle,p->lara.water_status,0};
+ TpsInput in={s->yaw,s->pitch,s->aim_held,p->pistols.drawn,tomb_shooter_lock_on(p),jump,pressed,p->tps_slope_jump,stick.active && stick.owner==p,stick.x,stick.z};
+ uint32_t out=tps_motion(&m,&in,raw,common_animation,p);
+ a->animation=m.animation;a->frame=m.frame;a->current=m.current;a->goal=m.goal;a->flags=m.flags;a->yaw=m.yaw;p->lara.pitch=m.pitch;a->speed=m.speed;a->fall_speed=m.fall_speed;p->lara.water_status=m.water;
+ if(p->animation.move_angle!=m.move_angle && (m.flags&8))p->air.move_angle=m.move_angle;
+ p->animation.move_angle=m.move_angle;return out;
+}
 static uint32_t shooter_input(TombPlaytest *p,uint32_t raw,int fps){
     TombShooter *s=&p->shooter;TombActor *a=&p->lara.actor;
     if(!s->mode)return raw;
@@ -249,6 +256,7 @@ static uint32_t shooter_input(TombPlaytest *p,uint32_t raw,int fps){
     int16_t heading=tomb_word(s->yaw+stick_angle(p,x,z));
     if(p->lara.health<=0)return 0;
     p->movement.turn_rate=0;
+    if(!fps)return common_input(p,raw,jump,pressed);
     /* Heavy landings own movement until their recovery pose completes. */
     if(!fps && a->animation==24 && !(a->flags&8))return 0;
     if(!fps && (a->current==24 || a->current==32))return out|(jump?16:0);
@@ -404,6 +412,8 @@ void tomb_shooter_view(const TombPlaytest *p,const double pos[3],double eye[3],d
     tomb_shooter_view_blend(p,pos,p->fps.block_view,eye,target,room);
 }
 void tomb_shooter_view_blend(const TombPlaytest *p,const double pos[3],double block_view,double eye[3],double target[3],int *room){
+ if(p->shooter.mode==TOMB_MODE_SHOOTER){const TombActor *a=&p->lara.actor;double actor[3]={a->x,a->y,a->z};TpsGeometry g=common_geometry(p);tps_view(&g,pos,actor,a->room,a->yaw,a->current,p->lara.water_status!=0,p->shooter.yaw,p->shooter.pitch,eye,target,room);return;}
+
     double yaw=p->shooter.yaw*(6.283185307179586/65536),pitch=p->shooter.pitch*(6.283185307179586/65536);
     double direction[3]={sin(yaw)*cos(pitch),-sin(pitch),cos(yaw)*cos(pitch)};
     TombCameraPoint pivot={(int32_t)pos[0],(int32_t)pos[1]-(p->lara.water_status?220:850),(int32_t)pos[2],p->lara.actor.room};
@@ -496,8 +506,7 @@ void tomb_shooter_target(TombPlaytest *p){
     int yaw=tomb_word(angles[0]-a->yaw),pitch=angles[1];TombPistols *g=&p->pistols;
     /* Sentinel suppresses DOS free fire for an arm outside its aim cone. */
     g->target=-2;g->target_yaw=(int16_t)yaw;g->target_pitch=(int16_t)pitch;
-    if(p->weapon_type==4)g->left.lock=g->right.lock=abs(yaw)<=14560 && abs(pitch)<=11830;
-    else {g->left.lock=yaw>=-30940 && yaw<=10920 && abs(pitch)<=14560;g->right.lock=yaw>=-10920 && yaw<=30940 && abs(pitch)<=14560;}
+    g->left.lock=tps_arm_lock(0,p->weapon_type==4,0,yaw,pitch);g->right.lock=tps_arm_lock(1,p->weapon_type==4,0,yaw,pitch);
     if(g->left.lock){g->left.yaw=(int16_t)yaw;g->left.pitch=(int16_t)pitch;}
     if(g->right.lock){g->right.yaw=(int16_t)yaw;g->right.pitch=(int16_t)pitch;}
 }

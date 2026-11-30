@@ -35,7 +35,7 @@ static int tr3_escape_box(const Tr3Level *l,const Tr3NavActor *a,const Tr3NavAct
 }
 /* GetCreatureMood 414c10 and CreatureMood 414e50, violent=1 used by
    both original Winston controllers. Other creature policies are separate. */
-static void tr3_winston_mood(const Tr3Level *l,Tr3Lot *lot,Tr3NavNode *nodes,int flip,const Tr3NavActor *a,const Tr3NavActor *enemy,int *mood,int zone,int enemy_zone,uint32_t *seed,int out[3]){
+static void tr3_creature_mood_policy(const Tr3Level *l,Tr3Lot *lot,Tr3NavNode *nodes,int flip,const Tr3NavActor *a,const Tr3NavActor *enemy,int *mood,int zone,int enemy_zone,uint32_t *seed,int out[3],int force_escape){
     if((unsigned)a->box<l->boxes.count && nodes[a->box].search==(uint16_t)(lot->search|32768))lot->required=2047;
     if(*mood!=1 && lot->required!=2047 && !tr3_valid_box(l,lot,flip,a,zone,lot->target)){
         if(zone==enemy_zone)*mood=0;lot->required=2047;
@@ -48,6 +48,7 @@ static void tr3_winston_mood(const Tr3Level *l,Tr3Lot *lot,Tr3NavNode *nodes,int
     case 2:if(zone==enemy_zone)*mood=1;break;
     } }
     if(old!=*mood){if(old==1)tr3_choose_box(l,lot,lot->target,seed);lot->required=2047;}
+    if(force_escape)*mood=2;
     if(*mood==1 && enemy){lot->x=enemy->x;lot->y=enemy->y;lot->z=enemy->z;lot->required=(int16_t)enemy->box;}
     else if(*mood==0){
         int box=nodes[(tr3_nav_random(seed)*lot->zone_count)>>15].zone_box;
@@ -69,5 +70,8 @@ static void tr3_winston_mood(const Tr3Level *l,Tr3Lot *lot,Tr3NavNode *nodes,int
     }
     if(lot->target==2047)tr3_choose_box(l,lot,a->box,seed);
     tr3_nav_target(l,lot,nodes,flip,a->box,a->x,a->y,a->z,seed,out);
+}
+static void tr3_winston_mood(const Tr3Level *l,Tr3Lot *lot,Tr3NavNode *nodes,int flip,const Tr3NavActor *a,const Tr3NavActor *enemy,int *mood,int zone,int enemy_zone,uint32_t *seed,int out[3]){
+    tr3_creature_mood_policy(l,lot,nodes,flip,a,enemy,mood,zone,enemy_zone,seed,out,0);
 }
 #endif

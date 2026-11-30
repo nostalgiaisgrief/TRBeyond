@@ -11,16 +11,63 @@
 #include "tr3_active_list.h"
 #include "tr3_effect_slots.h"
 #include "tr3_fish.h"
+#include "tr3_campaign_start.h"
+#include "tr3_flip.h"
+#include "tr3_music.h"
+#include "tr3_ammo.h"
 
-typedef struct {Tr3Lot lot;Tr3NavNode *nodes;int index,enabled,mood,max_turn,flags,target[3];} HomeCreature;
+#define HOME_CREATURES 32
+typedef struct {Tr3Lot lot;Tr3NavNode *nodes;int index,enabled,mood,max_turn,flags,target[3];int enemy,carried,ai,hurt,alerted,reached,patrol,head;} HomeCreature;
+static void world_monkey_control(Tr3Home *h,int index);
+static void world_temple_trap(Tr3Home *h,Tr3HomeItem *p);
+static void world_dart_control(Tr3Home *h,Tr3HomeItem *p);
+static void world_shiva_control(Tr3Home *h,int index);
+static void world_cobra_control(Tr3Home *h,int index);
+static void world_tiger_control(Tr3Home *h,int index);
+static void world_activate_enemy(Tr3Home *h,Tr3HomeItem *p);
+static void world_fish_control(Tr3Home *h,Tr3HomeItem *p);
+static void world_crystal(Tr3Home *h,Tr3HomeItem *p);
+static void world_spike_wall(Tr3Home *h,Tr3HomeItem *p);
+static void world_rolling_ball(Tr3Home *h,Tr3HomeItem *p);
 static inline void world_creatures(Tr3Home *h);
 static void world_creature_control(Tr3Home *h,int i);
 static void world_zipline_control(Tr3Home *h,Tr3HomeItem *p);
 static void world_blocks_init(Tr3Home *h);
+static void world_flip(Tr3Home *h);
+static void world_block_floor_set(Tr3Home *h,Tr3HomeItem *p,int present);
 static void world_block_control(Tr3Home *h,Tr3HomeItem *p);
 static void world_flare_control(Tr3Home *h,Tr3HomeItem *p);
-typedef struct {int enabled,completed;int camera_pose[5];int camera_defer,fixed_active,fixed_index,fixed_last,fixed_timer,fixed_target,fixed_was,fixed_return;uint16_t fixed_flags[1024];unsigned count;const uint8_t *original_boxes;uint8_t track_flags[128];int pad_latched,targets_reset;Tr3Course course;HomeCreature creatures[2];uint32_t control_random,draw_random;Tr3Quad quad;Tr3QuadInput quad_input;int quad_index,quad_exhaust;Tr3Pistols pistols;Tr3GunShell shells[TR3_EFFECT_COUNT];uint8_t shell_alive[TR3_EFFECT_COUNT];Tr3Flare flare;int flare_count,flare_light_count,flare_lights[32][7];int inventory[8],inventory_choice,inventory_request,inventory_keys,inventory_denial[3];int pistols_owned,gun_smoke[2],gun_light[7],impact_count;Tr3Spark impacts[32];int audio_count;Tr3HomeSound audio[32];Tr3HomeSoundSink sound_sink;void *sound_user;Tr3ActiveList active;Tr3EffectSlots effects;Tr3FishSchool fish;Tr3HomeItem items[];} HomeWorld;
+typedef struct {Tr3Statistics statistics;int hit_direction,hit_frame,hit_duck;int enabled,completed,flipped,current_sink,current_velocity[2];unsigned flip_flags[1024],secrets;int camera_pose[5];int camera_bounce,camera_perspective;int camera_defer,fixed_active,fixed_index,fixed_last,fixed_timer,fixed_target,fixed_was,fixed_return;uint16_t fixed_flags[1024];unsigned count;const uint8_t *original_boxes;Tr3Music music;int campaign_level;int pad_latched,targets_reset;Tr3Course course;HomeCreature creatures[HOME_CREATURES];int lot_slots[5],nonlot_slots[12];int item_ai[TR3_ACTIVE_CAPACITY];uint32_t control_random,draw_random;Tr3Quad quad;Tr3QuadInput quad_input;int quad_index,quad_exhaust;Tr3Pistols pistols;int gun_type,gun_request,rifle_live,rifle_mesh;Tr3HomeItem rifle;Tr3Arsenal arsenal;Tr3GunShell shells[TR3_EFFECT_COUNT];uint8_t shell_alive[TR3_EFFECT_COUNT];Tr3Flare flare;int flare_count,flare_light_count,flare_lights[32][7];int inventory[8],inventory_choice,inventory_request,inventory_keys,inventory_denial[3];int pistols_owned,small_medipacks,large_medipacks,save_crystals,pistol_ammo,gun_smoke[2],gun_light[7],impact_count;Tr3Spark impacts[32];int audio_count;Tr3HomeSound audio[32];Tr3HomeSoundSink sound_sink;void *sound_user;Tr3ActiveList active;Tr3EffectSlots effects;Tr3FishSchool fish;int fish_cooldown,shiva_effect_joint,shiva_lara_extra;Tr3HomeItem items[];} HomeWorld;
+void tr3_home_start_jungle(Tr3Home *h){
+ HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;
+ w->campaign_level=1;w->music.ambient=34;w->music.ambient_playing=1;
+ unsigned char start[51];tr3_jungle_start_info(start);
+ w->pistols_owned=(start[23]&2)!=0;w->pistol_ammo=tr3_u16(start);
+ w->small_medipacks=start[16];w->large_medipacks=start[17];w->flare_count=start[19];w->save_crystals=start[20];
+}
+void tr3_home_set_perspective(Tr3Home *h,int perspective){HomeWorld *w=h->level->home_world;if(w)w->camera_perspective=perspective;}
 int tr3_home_completed(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled && w->completed;}
+void tr3_home_statistics(const Tr3Home *h,Tr3Statistics *out){HomeWorld *w=h->level->home_world;memset(out,0,sizeof *out);if(w){*out=w->statistics;out->secrets=(uint8_t)w->secrets;}}
+int tr3_home_hit_pose(const Tr3Home *h,int *animation,int *frame){
+ HomeWorld *w=h->level->home_world;if(!w || !w->enabled || w->hit_direction<0)return 0;
+ static const int standing[]={125,127,126,128},crouched[]={294,295,293,296};
+ int duck=w->hit_duck; /* Lara flag 0x400, distinct from low-ceiling flag 0x20. */
+ int id=(duck?crouched:standing)[w->hit_direction&3];if((unsigned)id>=h->level->animations.count)return 0;
+ const uint8_t *a=h->level->animations.data+32*id;*animation=id;*frame=tr3_i16(a+16)+w->hit_frame*a[4];return 1;
+}
+void tr3_home_carry(const Tr3Home *h,Tr3Carry *out){
+ HomeWorld *w=h->level->home_world;memset(out,0,sizeof *out);if(!w)return;
+ out->pistols=w->pistols_owned;out->gun=w->gun_type?w->gun_type:1;out->small=(uint8_t)w->small_medipacks;out->large=(uint8_t)w->large_medipacks;out->flares=(uint8_t)w->flare_count;out->crystals=(uint8_t)w->save_crystals;
+ for(int i=0;i<7;i++){out->owned[i]=w->arsenal.owned[i];out->ammo[i]=(uint16_t)w->arsenal.ammo[i];out->boxes[i]=w->arsenal.boxes[i];}
+}
+void tr3_home_restore_carry(Tr3Home *h,const Tr3Carry *in,int campaign){
+ HomeWorld *w=h->level->home_world;if(!w)return;
+ w->campaign_level=campaign;w->music.ambient=34;w->music.ambient_playing=1;
+ w->pistols_owned=in->pistols;w->pistol_ammo=1000;w->gun_type=in->gun;
+ w->small_medipacks=in->small;w->large_medipacks=in->large;w->flare_count=in->flares;w->save_crystals=in->crystals;
+ for(int i=0;i<7;i++){w->arsenal.owned[i]=in->owned[i];w->arsenal.ammo[i]=in->ammo[i];w->arsenal.boxes[i]=in->boxes[i];}
+ for(unsigned i=0;i<w->count;i++){Tr3HomeItem *p=w->items+i;if(p->object>=161 && p->object<=167 && in->owned[p->object-161])p->object+=8;}
+}
 static int world_vehicle(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled?w->course.vehicle:-1;}
 uint32_t *tr3_home_sound_random(Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled?&w->control_random:&h->sound_random;}
 uint32_t *tr3_home_draw_random(Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled?&w->draw_random:&h->draw_random;}
@@ -33,6 +80,8 @@ static void world_audio_event(HomeWorld *w,Tr3HomeSound event){
     if(w->audio_count<32)w->audio[w->audio_count++]=event;
 }
 static void world_sound(Tr3Home *h,int id,int room,int x,int y,int z,unsigned flags){world_audio_event(h->level->home_world,(Tr3HomeSound){id,room,x,y,z,flags});}
+/* Negative event IDs encode StopSoundEffect, without consuming sound RNG. */
+static void world_sound_stop(Tr3Home *h,int id){world_sound(h,-id-1,-1,0,0,0,0);}
 int tr3_home_world_sounds(const Tr3Home *h,const Tr3HomeSound **out){HomeWorld *w=h->level->home_world;*out=w?w->audio:NULL;return w && w->enabled?w->audio_count:0;}
 /* Initial room lists are populated by head insertion. ItemNewRoom inserts
    moved items at the head too; retain that order for CreatureCreature. */
@@ -49,7 +98,7 @@ static void world_activate(HomeWorld *w,Tr3HomeItem *p){
 static void world_deactivate(HomeWorld *w,Tr3HomeItem *p){p->active=0;tr3_active_remove(&w->active,(int)(p-w->items));}
 int tr3_home_course(const Tr3Home *h,Tr3CourseSnapshot *out){HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return 0;memcpy(out,&w->course,sizeof *out);return 1;}
 void tr3_home_set_records(Tr3Home *h,const unsigned records[2][10]){HomeWorld *w=h->level->home_world;if(w && w->enabled)memcpy(w->course.records,records,sizeof w->course.records);}
-static int world_switch(int object){return object==118 || object==128 || object==129;}
+static int world_switch(int object){return object==118 || object==128 || object==129 || object==130;}
 static int world_door(int object){return object>=131 && object<=138;}
 const Tr3HomeItem *tr3_home_item(const Tr3Home *h,unsigned index){
     HomeWorld *w=h->level->home_world;
@@ -101,15 +150,16 @@ static unsigned world_capacity(const Tr3Level *l){return l->items.count<256?256:
 int tr3_home_enable_world(Tr3Home *h){
     Tr3Level *l=h->level;
     if(world_capacity(l)>TR3_ACTIVE_CAPACITY)return 0;
-    if(!l->home_world)l->home_world=calloc(1,sizeof(HomeWorld)+world_capacity(l)*sizeof(Tr3HomeItem)+2*(l->boxes.count+1)*sizeof(Tr3NavNode)+l->boxes.count*8);
+    if(!l->home_world)l->home_world=calloc(1,sizeof(HomeWorld)+world_capacity(l)*sizeof(Tr3HomeItem)+HOME_CREATURES*(l->boxes.count+1)*sizeof(Tr3NavNode)+l->boxes.count*8);
     HomeWorld *w=l->home_world;if(!w)return 0;
+    if(w->flipped)world_flip(h);
     const uint8_t *original_boxes=w->original_boxes?w->original_boxes:l->boxes.data;
     memset(w,0,sizeof(HomeWorld)+world_capacity(l)*sizeof(Tr3HomeItem));w->original_boxes=original_boxes;
-    uint8_t *boxes=(uint8_t *)((Tr3NavNode *)(w->items+world_capacity(l))+2*(l->boxes.count+1));memcpy(boxes,original_boxes,l->boxes.count*8);l->boxes.data=boxes;w->count=l->items.count;w->enabled=1;
+    uint8_t *boxes=(uint8_t *)((Tr3NavNode *)(w->items+world_capacity(l))+HOME_CREATURES*(l->boxes.count+1));memcpy(boxes,original_boxes,l->boxes.count*8);l->boxes.data=boxes;w->count=l->items.count;w->enabled=1;
     w->control_random=w->draw_random=0xd371f947u;tr3_active_init(&w->active);tr3_effect_slots_init(&w->effects);
     w->sound_sink=h->sound_sink;w->sound_user=h->sound_user;
-    for(int i=0;i<2;i++){w->creatures[i].index=-1;w->creatures[i].nodes=(Tr3NavNode *)(w->items+world_capacity(l))+i*(l->boxes.count+1);}
-    w->course.vehicle=w->quad_index=-1;
+    for(int i=0;i<HOME_CREATURES;i++){w->creatures[i].index=-1;w->creatures[i].enemy=-1;w->creatures[i].carried=-1;w->creatures[i].nodes=(Tr3NavNode *)(w->items+world_capacity(l))+i*(l->boxes.count+1);}
+    w->course.vehicle=w->quad_index=-1;w->hit_direction=-1;
     w->pistols.target=-1;w->inventory_choice=-1;w->fixed_index=w->fixed_last=w->fixed_target=-1;
     for(unsigned i=0;i<l->cameras.count && i<1024;i++)w->fixed_flags[i]=tr3_u16(l->cameras.data+16*i+14);
     for(unsigned i=0;i<w->count;i++){
@@ -123,6 +173,14 @@ int tr3_home_enable_world(Tr3Home *h){
         const uint8_t *a=l->animations.data+32*p->animation;
         p->frame=tr3_u16(a+16);p->state=p->goal=tr3_u16(a+6);
         if(p->object==30)p->health=8;
+        if(p->object==71){
+            p->yaw=(int16_t)(p->yaw+((tr3_nav_random(&w->control_random)-16384)>>1));p->health=8;p->animation+=2;p->frame=tr3_i16(l->animations.data+32*p->animation+16);p->state=p->goal=6;p->status=3;
+            for(int n=2;n<HOME_CREATURES;n++)if(w->creatures[n].index<0){w->creatures[n].index=(int)i;break;}
+        }
+        if(p->object==28){p->health=24;p->status=3;for(int n=2;n<HOME_CREATURES;n++)if(w->creatures[n].index<0){w->creatures[n].index=(int)i;break;}}
+        if(p->object==70){p->health=100;p->animation+=14;p->frame=tr3_i16(l->animations.data+32*p->animation+16);p->state=p->goal=4;for(int n=2;n<HOME_CREATURES;n++)if(w->creatures[n].index<0){w->creatures[n].index=(int)i;break;}}
+        if(p->object==69){p->yaw=(int16_t)(p->yaw+((tr3_nav_random(&w->control_random)-16384)>>1));p->health=-16384;p->item_flags[2]=8;p->animation+=2;p->frame=tr3_i16(l->animations.data+32*p->animation+16)+45;p->state=p->goal=3;p->status=3;for(int n=2;n<HOME_CREATURES;n++)if(w->creatures[n].index<0){w->creatures[n].index=(int)i;break;}}
+        if(p->object==111){p->animation+=2;p->frame=tr3_i16(l->animations.data+32*p->animation+16);p->state=1;}
         if(p->object==16){w->quad_index=(int)i;w->quad.momentum_yaw=(int16_t)p->yaw;}
         if(p->object==360 || p->object==361){p->health=20;w->creatures[p->object-360].index=(int)i;}
         if(p->flags&0x100){p->status=3;p->flags&=~0x100;}
@@ -141,7 +199,19 @@ int tr3_home_enable_world(Tr3Home *h){
             world_door_open(l,p,0);
         }
     }
+    for(unsigned i=0;i<w->count;i++){Tr3HomeItem *p=w->items+i;if(p->object==180 && p->status!=3)world_activate(w,p);if(p->object==88){const uint8_t *s=world_sector(l,p->room,p->x,p->z);if(s)p->floor=(int8_t)s[5]*256;}}
     world_blocks_init(h);
+    /* GetAIObjects 466590: markers on an intelligent item's X/Z in the
+       same room supply AI bits and route identifier, then leave the room. */
+    for(int n=2;n<HOME_CREATURES;n++)if(w->creatures[n].index>=0){
+        HomeCreature *c=w->creatures+n;Tr3HomeItem *p=w->items+c->index;c->ai=0;
+        for(unsigned j=w->count;j-->0;){Tr3HomeItem *q=w->items+j;
+            if(q->object<74 || q->object>=79 || q->room!=p->room || q->x!=p->x || q->z!=p->z)continue;
+            c->ai|=1<<(q->object-74);p->item_flags[3]=q->yaw;q->status=3;q->room=255;world_deactivate(w,q);
+        }
+    }
+    for(int n=2;n<HOME_CREATURES;n++){HomeCreature *c=w->creatures+n;if(c->index<0 || w->items[c->index].object!=70)continue;Tr3HomeItem *p=w->items+c->index;
+        for(unsigned j=0;j<w->count;j++){Tr3HomeItem *q=w->items+j;if((q->object==205 || q->object==206) && q->room==p->room && q->x==p->x && q->z==p->z){c->carried=(int)j;q->room=255;world_link_room(w,q);}}}
     return 1;
 }
 static int world_block_floor(const Tr3Level *l,const uint8_t *s,int floor){
@@ -240,7 +310,10 @@ static void world_animate(const Tr3Level *l,Tr3HomeItem *p){
         unsigned op=tr3_u16(l->commands.data+2*command++),words=op==1?3:(op==2 || op==5 || op==6)?2:0;
         if(command+words>l->commands.count)break;
         const uint8_t *args=l->commands.data+2*command;command+=words;
-        if(op==5 && tr3_i16(args)==p->frame && audio && audio->enabled && (unsigned)p->room<l->room_count){
+        if(op==5 && tr3_i16(args)==p->frame && audio && audio->enabled && p->room==255){
+            unsigned sound=tr3_u16(args+2)&0x3fff;
+            world_audio_event(audio,(Tr3HomeSound){sound,-1,p->x,p->y,p->z,sound==9?2u:0u});
+        }else if(op==5 && tr3_i16(args)==p->frame && audio && audio->enabled && (unsigned)p->room<l->room_count){
             unsigned sound=tr3_u16(args+2),condition=sound&0xc000;
             if(!condition || condition==((l->rooms[p->room].flags&1)?0x8000u:0x4000u))
                 world_audio_event(audio,(Tr3HomeSound){sound&0x3fff,p->room,p->x,p->y,p->z,0});
@@ -280,6 +353,15 @@ static unsigned world_target(Tr3Home *h,Tr3HomeItem *p){
     if(events&TR3_TARGET_ANIMATE)world_animate(h->level,p);
     return events;
 }
+static void world_cleanup(Tr3Home *h){
+    HomeWorld *w=h->level->home_world;
+    /* KillAllCurrentItems 42d9a0 preserves Lara, her extra object and doors. */
+    {for(unsigned i=0;i<w->count;i++){Tr3HomeItem *p=w->items+i;if(p->active && p->object!=0 && p->object!=10 && !world_door(p->object) && !(p->flags&0x4000)){p->status=3;p->flags|=0x8000;world_deactivate(w,p);}}
+        for(int i=0;i<8;i++)w->fish.shoal[i].on=0;
+        memset(w->shell_alive,0,sizeof w->shell_alive);
+        if(h->frame_sink)h->frame_sink(h->sound_user,h,TR3_FRAME_CLEANUP,0,&w->control_random);
+    }
+}
 static void world_control(Tr3Home *h){
     h->switch_track=0;
     HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;
@@ -291,11 +373,22 @@ static void world_control(Tr3Home *h){
     if(w->course.lap_time>0)w->course.lap_time--;
     for(int index=w->active.head,next;index!=-1;index=next){
         next=w->active.next[index];Tr3HomeItem *p=w->items+index;
+        if(!p->active)continue;
+        if(p->object==24){world_cleanup(h);continue;}
+        if(p->object==71){world_monkey_control(h,index);continue;}
+        if(p->object==70){world_shiva_control(h,index);continue;}
+        if(p->object==69){world_cobra_control(h,index);continue;}
+        if(p->object==28){world_tiger_control(h,index);continue;}
+        if(p->object==107 || p->object==111 || p->object==116){world_temple_trap(h,p);continue;}
+        if(p->object==90 || p->object==91){world_dart_control(h,p);continue;}
+        if(p->object==180){world_crystal(h,p);continue;}
+        if(p->object==114){world_spike_wall(h,p);continue;}
+        if(p->object==88){world_rolling_ball(h,p);continue;}
         if(p->object==360 || p->object==361){world_creature_control(h,p->object-360);continue;}
         if(p->object==179){world_flare_control(h,p);continue;}
         if(p->object==127){world_zipline_control(h,p);continue;}
         if(p->object>=97 && p->object<=100){world_block_control(h,p);continue;}
-        if(p->object==339){if(world_active(p) && (unsigned)p->health<7)fish_tick(&w->fish,p->health,&w->control_random);continue;}
+        if(p->object==338 || p->object==339){if(world_active(p))world_fish_control(h,p);continue;}
         if(p->object==30){world_target(h,p);continue;}
         if(p->object>=349 && p->object<=353){if(world_active(p))world_animate(h->level,p);continue;}
         if(p->object==357){
@@ -313,7 +406,7 @@ static void world_control(Tr3Home *h){
         }else if(world_door(p->object)){
             if(world_active(p)){if(p->state==0)p->goal=1;else world_door_open(h->level,p,1);}
             else{if(p->state==1)p->goal=0;else world_door_open(h->level,p,0);}
-        }else if(p->object==319 || p->object==330 || p->object==331 || p->object==336){
+        }else if(p->object==305 || p->object==319 || p->object==330 || p->object==331 || p->object==333 || p->object==336){
             p->visual_active=world_active(p);
             if(h->frame_sink)h->frame_sink(h->sound_user,h,TR3_FRAME_ITEM,index,&w->control_random);
             continue;
@@ -321,6 +414,7 @@ static void world_control(Tr3Home *h){
         else continue;
         world_animate(h->level,p);
     }
+
 
 }
 static int world_switch_trigger(HomeWorld *w,Tr3HomeItem *p,int timer){
@@ -334,7 +428,7 @@ static void world_collisions(Tr3Home *h,unsigned keys){
     if(!w || !w->enabled || !(keys&TR3_ACTION) || h->hands_busy || h->gravity || h->state!=2 || h->animation!=103)return;
     for(unsigned i=0;i<w->count;i++){
         Tr3HomeItem *p=w->items+i;
-        if(!world_switch(p->object) || p->status || (p->flags&0x100) || h->y!=p->y)continue;
+        if(p->object==130 || !world_switch(p->object) || p->status || (p->flags&0x100) || h->y!=p->y)continue;
         if(abs((int16_t)(h->yaw-p->yaw))>5460 || abs(h->pitch)>1820 || abs(h->roll)>1820)continue;
         int dx=h->x-p->x,dz=h->z-p->z;
         if(abs(dx)>1024 || abs(dz)>1024)continue;
@@ -352,6 +446,7 @@ static void world_collisions(Tr3Home *h,unsigned keys){
         p->goal=on?0:1;world_activate(w,p);world_animate(h->level,p);return;
     }
 }
+#include "tr3_home_flip.h"
 static void world_triggers_kind(Tr3Home *h,int room,int heavy){
     HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;
     int pad_latched=w->pad_latched;if(!heavy)w->pad_latched=0;
@@ -364,7 +459,7 @@ static void world_triggers_kind(Tr3Home *h,int room,int heavy){
         if(kind==4){
             if(at>=l->floors.count)return;
             unsigned flags=tr3_u16(l->floors.data+2*at++),type=(cmd>>8)&63;
-            int timer=flags&255,allowed=heavy?type==5:(type==0 || type==9),switch_off=0;
+            int flip=0,timer=flags&255,allowed=heavy?type==5:(type==0 || type==9),switch_off=0;
             if(heavy && type!=5)return;
             /* TestTriggers 421685 and the Lara controller's 43e989 tail:
                contact remains latched across adjacent pad sectors, including
@@ -399,24 +494,24 @@ static void world_triggers_kind(Tr3Home *h,int room,int heavy){
                         if(!(p->flags&0x80)){
                             p->timer=timer==1?1:timer*30;
                             p->flags&=~0x7e00;
-                            if(p->object==339 && (unsigned)p->health<8)w->fish.shoal[p->health].on=0;
+                            if((p->object==338 || p->object==339) && (unsigned)p->health<8)w->fish.shoal[p->health].on=0;
                             if(flags&0x100)p->flags|=0x80;
                         }
                     }else if(!(p->flags&(type==2?0x40:0x100))){
-                        if(p->object==339){p->health=timer&7;fish_setup(&w->fish,p->health);timer=0;}
+                        if(p->object==338 || p->object==339){p->health=timer&7;fish_setup_level(&w->fish,p->health,w->campaign_level);timer=0;}
                         p->timer=timer==1?1:timer*30;
                         if(type==2){p->flags^=flags&0x3e00;if(flags&0x100)p->flags|=0x40;}
                         else p->flags|=flags&0x3e00;
-                        if((p->flags&0x3e00)==0x3e00){if(flags&0x100)p->flags|=0x100;world_activate(w,p);}
+                        if((p->flags&0x3e00)==0x3e00){if(flags&0x100)p->flags|=0x100;world_activate_enemy(h,p);}
                     }
                 }
-                /* Home switch CD cues, original 423140. Ordinary training
-                   floor cues remain handled by the existing Home audio path. */
-                if(op==8 && type==2 && allowed && target>1 && target<128){
-                    unsigned mask=(flags>>8)&63;
-                    if(target==2 || (w->track_flags[target]&mask)!=mask){
-                        w->track_flags[target]|=(uint8_t)mask;h->switch_track=(int)target;
-                    }
+                if(op==8 && allowed){int cue=tr3_music_trigger(&w->music,(int)target,flags,!w->campaign_level);if(cue)h->switch_track=cue;}
+                if(op==2 && allowed && target<l->cameras.count)w->current_sink=(int)target+1;
+                if(allowed && op>=3 && op<=5)flip|=tr3_flip_request(w->flip_flags+target,w->flipped,(int)op,(int)type,flags);
+                if(op==10 && allowed && target<8 && !(w->secrets&(1u<<target))){w->secrets|=1u<<target;w->music.ambient_playing=0;h->switch_track=122;}
+                if(op==11 && allowed)for(unsigned i=0;i<w->count;i++){
+                    Tr3HomeItem *p=w->items+i;
+                    if((p->object==28 || p->object==71 || p->object==69 || p->object==70) && p->status==2 && (tr3_u16(l->items.data+24*i+22)&0x8000)){p->status=3;p->flags|=0x8000;world_deactivate(w,p);}
                 }
                 /* FinishLevel 421c68; Home gameflow returns to title at 483a10. */
                 if(op==7 && allowed)w->completed=1;
@@ -435,6 +530,7 @@ static void world_triggers_kind(Tr3Home *h,int room,int heavy){
                 if(op==6 && target<w->count && w->fixed_active)w->fixed_target=(int)target;
                 if(action&32768)break;
             }
+            if(flip)world_flip(h);
         }else if(kind==1 || kind==2 || kind==3 || (kind>=7 && kind<=18))at++;
         if(cmd&32768)break;
     }
@@ -448,8 +544,8 @@ void *tr3_home_effect_records(Tr3Home *h){HomeWorld *w=h->level->home_world;retu
 int tr3_home_fish(const Tr3Home *h,unsigned index,Tr3FishTriangle out[24]){
     HomeWorld *w=h->level->home_world;if(!w || !w->enabled || index>=w->count)return 0;
     const Tr3HomeItem *p=w->items+index;int n=p->health;
-    if(p->object!=339 || !p->active || (unsigned)n>=7 || !w->fish.shoal[n].on)return 0;
-    int sprite=-1;for(unsigned i=0;i<h->level->sequences.count;i++){const uint8_t *v=h->level->sequences.data+8*i;if(tr3_u32(v)==296)sprite=tr3_i16(v+6)+11;}
+    if((p->object!=338 && p->object!=339) || !p->active || (unsigned)n>=7 || !w->fish.shoal[n].on)return 0;
+    int sprite=-1;for(unsigned i=0;i<h->level->sequences.count;i++){const uint8_t *v=h->level->sequences.data+8*i;if(tr3_u32(v)==296)sprite=tr3_i16(v+6)+(p->object==338?10:11);}
     for(int i=0;i<24;i++){
         const Tr3Fish *f=w->fish.fish+8+24*n+i;Tr3FishTriangle *t=out+i;
         int angle=((tr3_visual_trig[f->swim*128]>>5)+f->angle-2048)&4095,size=(tr3_visual_trig[i*128]>>5)+192;
@@ -461,3 +557,6 @@ int tr3_home_fish(const Tr3Home *h,unsigned index,Tr3FishTriangle out[24]){
     }
     return 24;
 }
+
+int tr3_home_music(Tr3Home *h,int resume){HomeWorld *w=h->level->home_world;if(!w)return 0;if(resume)w->music.ambient_playing=1;return w->music.ambient;}
+int tr3_home_flipped(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->flipped;}

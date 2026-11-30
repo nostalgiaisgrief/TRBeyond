@@ -133,6 +133,7 @@ static void play_home_effect_flags(unsigned sound,int room,int x,int y,int z,uns
 static void play_home_effect(unsigned sound,int room,int x,int y,int z){play_home_effect_flags(sound,room,x,y,z,0);}
 static void home_sound_event(void *user,const Tr3HomeSound *e,uint32_t *random){
     (void)user;(void)random;
+    if(e->sound<0){for(unsigned i=0;i<32;i++)if(home_voices[i].sound==-e->sound-1)home_voice_stop(home_voices+i);return;}
     play_home_effect_flags((unsigned)e->sound,e->room,e->x,e->y,e->z,e->flags);
 }
 static void home_sound_finish_scene(void){
@@ -159,23 +160,14 @@ static int load_movement_effects(void){
     return loaded;
 }
 static void home_audio_step(void){
-    if(home.switch_track && play_audio)play_wad(home.switch_track);
-    const Tr3Room *room=level->rooms+home.room;
-    int x=(home.x-room->x)>>10,z=(home.z-room->z)>>10;
-    if(!home_cue_seen && (unsigned)x<room->nx && (unsigned)z<room->nz){
-        unsigned index=tr3_u16(room->sectors.data+8*(x*room->nz+z));
-        if(index && index+3<=level->floors.count){
-            const uint8_t *trigger=level->floors.data+index*2;
-            if(tr3_u16(trigger)==0x8004 && tr3_u16(trigger+2)==0x3f00 && tr3_u16(trigger+4)==0xa065){
-                home_cue_seen=1;if(play_audio)play_wad(101);
-            }
-        }
-    }
+    if(home.switch_track==101)home_cue_seen=1;
+    if(home.switch_track && play_audio){play_wad(home.switch_track);music_loop=(home.switch_track>=26 && home.switch_track<=36) || (home.switch_track>=73 && home.switch_track<=78) || home.switch_track==117;}
+    music_tick();
     /* SoundEffects 42e200: Home has three placed ambience sources. Its
        unflipped map uses flag 128 (all three also carry the flipped flag). */
     for(unsigned i=0;i<level->sounds.count;i++){
         const uint8_t *p=level->sounds.data+16*i;
-        if(tr3_u16(p+14)&128)play_home_effect(tr3_u16(p+12),home.room,tr3_i32(p),tr3_i32(p+4),tr3_i32(p+8));
+        if(tr3_u16(p+14)&(tr3_home_flipped(&home)?64:128))play_home_effect(tr3_u16(p+12),home.room,tr3_i32(p),tr3_i32(p+4),tr3_i32(p+8));
     }
     home_sound_finish_scene();
 }

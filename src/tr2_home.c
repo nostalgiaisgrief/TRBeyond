@@ -1,9 +1,11 @@
+#include "tr2_shooter.h"
 #include "tr2_transparency.h"
 /* TR2 Home integration. Behaviour authority: PC/Tomb2.exe fd9c91d1... .
  * The abandoned viewer supplies renderer research, not application/menu policy. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include "shooter_crosshair.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,7 +116,7 @@ int tr2_level_use(int item,int request){
 int tr2_quick_weapon(int item){
     if(!level || world.cinematic_active || actor.extra_animation || actor.control.health<=0)return 0;
     if(!tr2_level_use(item,0))return 0;
-    quick_draw=!actor.gun_status && world.combat->weapon==world.combat->requested;
+    quick_draw=!tr2_shooter.mode && !actor.gun_status && world.combat->weapon==world.combat->requested;
     return 1;
 }
 void tr2_level_sunset(int enabled){level->sunset=enabled;}
@@ -246,6 +248,7 @@ static Tr2World render_light_world;
 static Tr2Hazards render_light_hazards;
 static Tr2DynamicLight render_lights[2][10];
 static int render_light_count[2];
+static double tps_anchor_track[2][3];
 static void render_capture(int advance_hair);
 static void update_eye(void);
 static size_t render_darts(void){return 1+world.count;}
@@ -1499,7 +1502,7 @@ static void render(void){
     outside_visible=0;
     if(tr2_model(level,254))for(uint32_t i=0;i<level->room_count;i++)if(visible[i] && (level->rooms[i].flags&8)){outside_visible=1;break;}
     for(uint32_t i=0;i<level->room_count;i++)if(level->rooms[i].alternate>=0)alternate[level->rooms[i].alternate]=1;
-    Tr2Sector view_sector;camera_water=tr2_find_sector(level,(int)eye[0],(int)eye[1],(int)eye[2],camera.position.room,&view_sector) && (level->rooms[view_sector.room].flags&1);
+    Tr2Sector view_sector;camera_water=tr2_find_sector(level,(int)eye[0],(int)eye[1],(int)eye[2],(tr2_tps_active(level)?render_camera_room:camera.position.room),&view_sector) && (level->rooms[view_sector.room].flags&1);
     /* Original 0x418aec removes camera translation before drawing object 254. */
     glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);
     object_light(-1,0,0,0,0);
@@ -1685,6 +1688,11 @@ static void update_eye(void){
     target[0]=previous->target.x+t*(camera.target.x-previous->target.x);target[1]=previous->target.y+t*(camera.target.y-previous->target.y);target[2]=previous->target.z+t*(camera.target.z-previous->target.z);
     render_camera_room=camera.position.room;Tr2Sector sector;
     if(tr2_find_sector(level,(int)eye[0],(int)eye[1],(int)eye[2],previous->position.room,&sector))render_camera_room=sector.room;
+    if(tr2_tps_active(level)){
+        double pos[3];tr2_tps_anchor(level,&actor,pos);
+        if(render_entries && render_tick)for(int j=0;j<3;j++)pos[j]=tps_anchor_track[0][j]+t*(tps_anchor_track[1][j]-tps_anchor_track[0][j]);
+        tr2_tps_view(level,&actor,pos,eye,target,&render_camera_room);view_roll=0;
+    }
     double dx=target[0]-eye[0],dy=target[1]-eye[1],dz=target[2]-eye[2];
     heading=atan2(dx,dz);pitch=atan2(dy,sqrt(dx*dx+dz*dz));
 }
@@ -1778,7 +1786,7 @@ static int open_session(const char *root,const char *filename,int level_index,co
         *fresh.start_combat=*fresh.combat;
     }
     if(slot && !tr2_load_save(slot,candidate,&fresh,&start,&supply,&totals)){tr2_world_free(&fresh);tr2_free(candidate);return 0;}
-    tr2_home_close();session_level=level_index;prior_totals=totals;campaign_home_exit=0;level=candidate;world=fresh;actor=start;water=supply;cutscene=cinema;cut_pistol_hands=0;level->world=&world;world.lara=&actor;
+    tr2_home_close();session_level=level_index;prior_totals=totals;campaign_home_exit=0;level=candidate;world=fresh;actor=start;water=supply;cutscene=cinema;cut_pistol_hands=0;level->world=&world;world.lara=&actor;if(!slot)tr2_tps_level(&actor);
     if(!cinema)tr2_no_enemies_apply(level,&world);
     cut_lara_swapped=0;campaign_home_exit=level->custom.campaign_home;autosave_due=0;autosave_inventory(1);
     const char *basename=strrchr(filename,'/');basename=basename?basename+1:filename;
@@ -1855,8 +1863,9 @@ void tr2_home_update(double seconds,uint32_t input){
         }
         unsigned finishes=world.assault_scores.total;
         uint32_t pressed=input&~previous_input;previous_input=input;
-        input=tr2_swim_toggle(level,&actor,&water,&look,input);
-        uint32_t movement=tr2_world_look_input(&world,&actor,&look,(input&~(0x80000u|32u))|(pressed&(0x80000u|32u)));
+        if(!tr2_shooter.mode)input=tr2_swim_toggle(level,&actor,&water,&look,input);
+        uint32_t movement=(input&~(0x80000u|32u))|(pressed&(0x80000u|32u));
+        if(tr2_shooter.mode)movement=tr2_tps_input(level,&actor,movement);else movement=tr2_world_look_input(&world,&actor,&look,movement);
         actor.event_count=0;
         /* ExtraLaraControl 428830 resets the death counter before AnimateLara. */
         int hold_creature_death=actor.extra_animation && (actor.control.current==2 || actor.control.current==3) &&
@@ -1871,12 +1880,22 @@ void tr2_home_update(double seconds,uint32_t input){
         for(int e=0;e<early_events;e++){early_kinds[e]=actor.event_kind[e];early_values[e]=actor.event_value[e];}
         actor.event_count=0;
         int previous_water_status=actor.control.water_status;
+        Tr2Actor before_move=actor;
         tr2_player_tick(level,&actor,&water,movement);
+        if(tr2_tps_active(level) && !actor.control.water_status && world.vehicle<0){
+            if(!(before_move.control.flags&8) && (before_move.control.current==0 || before_move.control.current==1) &&
+               (actor.control.flags&8) && actor.control.current==3 && (movement&TR2_ACTION) && !actor.gun_status){
+                actor.yaw=tr2_word(actor.yaw+32768);tr2_set_animation(level,&actor,95,0);actor.control.current=actor.control.goal=11;actor.speed=2;actor.move_angle=actor.yaw;tr2_shooter.drop_yaw=32768;
+            }
+            if(!(actor.control.flags&8) && (actor.control.animation==53 || actor.control.animation==54)){
+                tr2_set_animation(level,&actor,11,0);actor.control.current=actor.control.goal=2;actor.speed=0;
+            }
+        }
         for(int e=0;e<early_events && actor.event_count<16;e++){int n=actor.event_count++;actor.event_kind[n]=early_kinds[e];actor.event_value[n]=early_values[e];}
         /* LaraControl 43049c calls StopSoundEffect(30) on above-water to
            underwater entry, before the splash. Do not let the scream finish. */
         if(tr2_invincible(level,&actor) || (previous_water_status==0 && actor.control.water_status==1))tr2_audio_stop_effect(30);
-        tr2_world_view_tick(level,&world,&actor,movement,&look);
+        tr2_world_view_tick(level,&world,&actor,movement|((tr2_tps_active(level) && tr2_shooter.aim_held)?input&TR2_ACTION:0),&look);
         if(protected_health && actor.control.health<protected_health)actor.control.health=(int16_t)protected_health;
         autosave_inventory(0);
         if(level->custom.switch_pending && !actor.extra_animation && actor.control.current!=40 && actor.control.current!=41){
@@ -1893,7 +1912,17 @@ void tr2_home_update(double seconds,uint32_t input){
             death_return=tr2_home_death_ready(death_ticks,input);
         }
         if(world.assault_scores.total!=finishes)scores_save();
-        tr2_world_camera(level,&world,&actor,&camera,&look);tr2_flip_effect_tick(&world,&actor,camera.target.y);
+        tr2_world_camera(level,&world,&actor,&camera,&look);tr2_tps_camera(level,&actor,&camera);
+        if(tr2_tps_active(level)){
+            world.ai_camera[0]=camera.position.x;world.ai_camera[1]=camera.position.y;world.ai_camera[2]=camera.position.z;
+            memset(&look,0,sizeof look);
+            if(!actor.gun_status && !actor.control.water_status && actor.control.current==2){
+                int yaw=tr2_word(tr2_shooter.yaw-actor.yaw)/2,pitch=tr2_shooter.pitch/2;
+                look.yaw=look.torso_yaw=(int16_t)(yaw< -8008?-8008:yaw>8008?8008:yaw);
+                look.pitch=look.torso_pitch=(int16_t)(pitch< -4004?-4004:pitch>7644?7644:pitch);
+            }
+        }
+        tr2_flip_effect_tick(&world,&actor,camera.target.y);
         tr2_audio_tick(level,&actor,&world);
         simulation_ticks++;hair_random=hair_random*0x41c64e6du+12345;light_phase=(int)((hair_random>>16)&31);render_capture(1);
         accumulator-=1.0/30;
@@ -1976,6 +2005,9 @@ void tr2_home_render(int w,int h){
         int hud_width=(int)lround((double)w*HUD_HEIGHT/h);
         if(hud_width<1)hud_width=1;
         sprite_hud(hud_width);status_bars(hud_width,(simulation_ticks/6)%2==0,0);
+        if(tr2_tps_active(level) && !tr2_tps_lock_on() && !world.finished && world.vehicle<0 && actor.gun_status==4){
+            tomb_shooter_crosshair(w,h);
+        }
         int weapon=world.combat->weapon;
         if(actor.gun_status==4 && weapon>=2 && weapon<=7)
             tr2_draw_ammo(level,textures,hud_width,HUD_HEIGHT,world.combat->ammo[weapon]/(weapon==4?6:1));
@@ -2829,3 +2861,62 @@ int tr2_wall_exit_test(void){
 
 
 
+/* TPS integration checks use real TR2 level data and the normal simulation. */
+int tr2_home_tps_test(void){
+ if(!level || !world.combat)return 0;
+ Tr2Actor start=actor;int ok=1;tr2_shooter.mode=1;tr2_tps_level(&actor);tr2_tps_stick(0,0,0);
+ for(int i=0;i<20;i++)tr2_home_update(1.0/30,TR2_FORWARD);
+ ok=actor.x!=start.x || actor.z!=start.z;fprintf(stderr,"TPS movement: %s state=%d\n",ok?"PASS":"FAIL",actor.control.current);
+ actor=start;tr2_tps_level(&actor);tr2_tps_mouse(100,30);int yaw=tr2_shooter.yaw;
+ tr2_home_update(1.0/30,0);ok=ok && tr2_shooter.yaw==yaw;
+ tr2_home_update(1.0/30,TR2_FORWARD|TR2_JUMP);ok=ok && (actor.control.flags&8);
+ fprintf(stderr,"TPS camera and moving jump: %s\n",ok?"PASS":"FAIL");
+ actor=start;
+ for(int row=0;row<7;row++){
+  int gun=tr2_inventory_weapon(tr2_weapon_items[row]);tr2_level_give(tr2_weapon_items[row]);
+  actor=start;actor.gun_status=0;world.combat->weapon=world.combat->requested=gun;world.combat->meshes=world.combat->rifle_active=0;
+  world.combat->ammo[gun]=100;tr2_tps_level(&actor);
+  for(int n=0;n<100 && actor.gun_status!=4;n++)tr2_home_update(1.0/30,TR2_TPS_AIM);
+  int drawn=actor.gun_status==4,shots=world.combat->shots;
+  int tracked=1;
+  for(int n=0;n<12;n++){
+   tr2_shooter.yaw=tr2_word(actor.yaw+(n%3-1)*4000);tr2_shooter.pitch=(n%4-2)*2000;
+   int16_t expected[2];tr2_tps_aim(level,&actor,expected);tr2_target_info(level,&world,&actor);
+   for(int arm=0;arm<2;arm++)if(world.combat->arms[arm].aim.locked && (world.combat->arms[arm].aim.yaw!=expected[0] || world.combat->arms[arm].aim.pitch!=expected[1]))tracked=0;
+   double anchor[3],e[3],t[3];int room;tr2_tps_anchor(level,&actor,anchor);anchor[1]-=128;tr2_tps_view(level,&actor,anchor,e,t,&room);
+   int16_t after[2];tr2_tps_aim(level,&actor,after);if(after[0]!=expected[0] || after[1]!=expected[1])tracked=0;
+  }
+  ok=ok && tracked;fprintf(stderr,"TPS weapon %d immediate aim and render independence: %s\n",gun,tracked?"PASS":"FAIL");tr2_tps_level(&actor);
+
+  for(int n=0;n<100 && shots==world.combat->shots;n++)tr2_home_update(1.0/30,TR2_TPS_AIM|TR2_ACTION);
+  int fired=world.combat->shots>shots;
+  for(int n=0;n<100 && actor.gun_status;n++)tr2_home_update(1.0/30,0);
+  int holstered=actor.gun_status==0;ok=ok && drawn && fired && holstered;
+  fprintf(stderr,"TPS weapon %d draw/fire/release: %d/%d/%d\n",gun,drawn,fired,holstered);
+ }
+ actor=start;tr2_tps_level(&actor);
+ int cameras=1;for(int yaw=-32768;yaw<32768;yaw+=2048)for(int pitch=-10000;pitch<=10000;pitch+=5000){
+  tr2_shooter.yaw=yaw;tr2_shooter.pitch=pitch;Tr2Camera view={0};tr2_tps_camera(level,&actor,&view);
+  Tr2Height h;Tr2Sector sector;if(!tr2_query(level,view.position.x,view.position.y,view.position.z,view.position.room,&h,&sector) || view.position.y>=h.floor || view.position.y<=h.ceiling || sector.room!=view.position.room)cameras=0;
+ }
+ ok=ok && cameras;fprintf(stderr,"TPS camera 160 angle samples in open geometry: %s\n",cameras?"PASS":"FAIL");tr2_tps_level(&actor);
+ actor.control.current=56;tr2_tps_stick(1,1,1);uint32_t local=tr2_tps_input(level,&actor,0);
+ ok=ok && (local&(TR2_RIGHT|TR2_FORWARD))==(TR2_RIGHT|TR2_FORWARD);tr2_tps_stick(0,0,0);
+ actor=start;actor.control.water_status=1;tr2_tps_input(level,&actor,TR2_JUMP);ok=ok && actor.pitch>0;
+ actor.control.current=41;int locked_yaw=actor.yaw;tr2_tps_input(level,&actor,TR2_RIGHT);ok=ok && actor.yaw==locked_yaw;
+ fprintf(stderr,"TPS ladder analogue directions, swim ascent and interaction ownership: %s\n",ok?"PASS":"FAIL");
+ actor=start;tr2_tps_level(&actor);tr2_shooter.yaw=1234;
+ const char *save="build/tr2-tps-roundtrip.sav";
+ int saved=tr2_level_save(save,1);tr2_shooter.mode=0;
+ int loaded=saved && tr2_load_save(save,level,&world,&actor,&water,&prior_totals);
+ ok=ok && loaded && tr2_shooter.mode==1 && tr2_shooter.yaw==1234 && tr2_slot_mode(save)==1;
+ fprintf(stderr,"TPS mode/camera save roundtrip: %s\n",ok?"PASS":"FAIL");
+ /* A v9 snapshot differs only by the new trailing TPS extension. */
+ FILE *file=fopen(save,"rb");if(file){uint32_t h[9];if(fread(h,sizeof h,1,file)==1){unsigned size=h[2]-sizeof(Tr2Shooter);unsigned char *data=malloc(size);int valid=data && fread(data,1,size,file)==size;fclose(file);file=NULL;
+  if(valid){h[1]=9;h[2]=size;h[3]=2166136261u;for(unsigned i=0;i<size;i++)h[3]=(h[3]^data[i])*16777619u;file=fopen(save,"wb");valid=file && fwrite(h,sizeof h,1,file)==1 && fwrite(data,1,size,file)==size;if(file)fclose(file);file=NULL;}
+  free(data);ok=valid && tr2_load_save(save,level,&world,&actor,&water,&prior_totals) && tr2_shooter.mode==0 && ok;
+ }else ok=0;if(file)fclose(file);}else ok=0;
+ DeleteFileA(save);fprintf(stderr,"TPS backward-compatible v9 load defaults to Original: %s\n",ok?"PASS":"FAIL");tr2_shooter.mode=1;tr2_tps_level(&actor);
+ tr2_home_interpolation_reset();tr2_home_render(width,height);
+ return ok && glGetError()==GL_NO_ERROR;
+}

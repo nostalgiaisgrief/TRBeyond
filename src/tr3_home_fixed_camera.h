@@ -15,6 +15,7 @@ static int home_fixed_camera(Tr3Home *h){
     }
     const uint8_t *p=h->level->cameras.data+16*w->fixed_index;
     for(int i=0;i<3;i++)h->eye[i]=tr3_i32(p+4*i);
+    tr3_camera_bounce(h->eye,h->target,&w->camera_bounce,&w->control_random);
     HomeCameraPoint eye={h->eye[0],h->eye[1],h->eye[2],tr3_i16(p+12)};
     Sector s=camera_sector(h,eye);h->camera_room=s.room>=0?s.room:eye.room;
     if(w->fixed_timer && !--w->fixed_timer)w->fixed_timer=-1;

@@ -99,8 +99,102 @@ done:
  if(texture)glDeleteTextures(1,&texture);tomb_movie_close(&movie);
  glViewport(0,0,width,height);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);SwapBuffers(host->dc);return ok;
 }
-static void menu_reset(void){ring_history=0;death_passport=passport_shortcut=0;lock_ring=0;if(home_session)inventory_refresh();new_game_page=PASSPORT;game_ring=ring_switch=switch_pitch=flare_pick=0;memset(ring_memory,0,sizeof ring_memory);memset(ring_items,0,sizeof ring_items);title_selection=title_page=title_choice=return_item=return_frame=turning=turn_ticks=ring_exit=ring_held_key=0;title_angle=ring_open=ring_fraction=0;control_capture=-1;running=1;}
+static void menu_reset(void){return_to_selector=0;ring_history=0;death_passport=passport_shortcut=0;lock_ring=0;if(home_session)inventory_refresh();new_game_page=PASSPORT;game_ring=ring_switch=switch_pitch=flare_pick=0;memset(ring_memory,0,sizeof ring_memory);memset(ring_items,0,sizeof ring_items);title_selection=title_page=title_choice=return_item=return_frame=turning=turn_ticks=ring_exit=ring_held_key=0;title_angle=ring_open=ring_fraction=0;control_capture=-1;running=1;}
 static void test_settle(void){ring_held_key=0;for(int i=0;i<240;i++)menu_tick(1.0/60);}
+static int selector_return_test(void){
+ menu_reset();test_settle();title_key(VK_RETURN);test_settle();
+ title_key(VK_RIGHT);test_settle();title_key(VK_RIGHT);test_settle();
+ title_key(VK_RETURN);test_settle();
+ int ok=!running && return_to_selector;
+ menu_reset();SendMessageA(host->window,WM_CLOSE,0,0);ok=ok && !running && !return_to_selector;
+ menu_reset();SendMessageA(host->window,WM_SYSKEYDOWN,VK_F4,0);ok=ok && !running && !return_to_selector;
+ fprintf(stderr,"TR2 title Quit returns to selector; window close and Alt+F4 exit: %s\n",ok?"PASS":"FAIL");
+ return ok;
+}
+static int controls_virtual_pad_test(void){
+ SDL_VirtualJoystickDesc desc;SDL_INIT_INTERFACE(&desc);
+ desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;desc.naxes=SDL_GAMEPAD_AXIS_COUNT;desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
+ desc.axis_mask=(1u<<SDL_GAMEPAD_AXIS_COUNT)-1;desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1;desc.name="TR2 controls regression";
+ SDL_JoystickID id=SDL_AttachVirtualJoystick(&desc);if(!id)return 0;
+ SDL_Joystick *joystick=SDL_OpenJoystick(id);if(!joystick){SDL_DetachVirtualJoystick(id);return 0;}
+ control_pad_close();control_pad=SDL_OpenGamepad(id);int ok=control_pad!=NULL;
+ control_pad_poll(1,1);
+ SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_SOUTH,true);
+ uint64_t pressed=control_pad_poll(1,1);ok=ok && control_pad_action(pressed,TR2_PAD_ACTION) && control_pad_input()==TR2_ACTION;
+ ok=ok && !control_pad_poll(1,1); /* Held buttons are not new presses. */
+ control_pad_poll(0,-1);ok=ok && !control_pad_input();
+ control_pad_poll(1,1);ok=ok && !control_pad_input(); /* Release required after focus returns. */
+ SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_SOUTH,false);control_pad_poll(1,1);
+ SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,32767);control_pad_poll(1,1);ok=ok && !control_pad_input();
+ SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_DPAD_LEFT,true);
+ SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,32767);control_pad_poll(1,1);ok=ok && control_pad_input()==TR2_STEP_LEFT;
+ control_pad_poll(1,2);ok=ok && !control_pad_input(); /* Opening a menu blocks held game inputs. */
+ SDL_CloseJoystick(joystick);SDL_DetachVirtualJoystick(id);control_pad_poll(1,2);ok=ok && !control_pad && !control_pad_input();
+ control_pad_close();return ok;
+}
+static int original_controls_test(void){
+ char saved_path[MAX_PATH];memcpy(saved_path,config_path,sizeof saved_path);
+ GetFullPathNameA("build/tr2-controls-test.ini",MAX_PATH,config_path,NULL);DeleteFileA(config_path);
+ WritePrivateProfileStringA("Controls","Key0","87",config_path);
+ control_settings(0);
+ int ok=!memcmp(control_keys,control_defaults,sizeof control_keys) && !memcmp(control_pad_keys,control_pad_defaults,sizeof control_pad_keys) && control_vibration;
+ ok=ok && controls_bind(0,'W') && control_matches(0,'W') && !control_matches(0,VK_UP);
+ ok=ok && controls_bind(1,'W') && control_keys[0]==VK_DOWN && control_keys[1]=='W';
+ ok=ok && !controls_bind(0,'P') && !controls_bind(0,VK_RETURN);
+ ok=ok && control_menu_direction(0,VK_UP) && control_menu_direction(0,VK_NUMPAD8) && !control_menu_direction(0,'W');
+ control_pad_bind(TR2_PAD_ACTION,SDL_GAMEPAD_BUTTON_WEST);
+ ok=ok && control_pad_keys[TR2_PAD_JUMP]==SDL_GAMEPAD_BUTTON_SOUTH;
+ control_layout=1;control_vibration=0;control_settings(1);
+ control_layout=0;control_vibration=1;memset(control_pad_keys,0,sizeof control_pad_keys);control_settings(0);
+ ok=ok && control_layout==1 && !control_vibration && control_keys[1]=='W' && control_pad_keys[TR2_PAD_ACTION]==SDL_GAMEPAD_BUTTON_WEST;
+ memcpy(control_pad_keys,control_pad_defaults,sizeof control_pad_keys);
+ const uint32_t expected[]={TR2_FORWARD,TR2_BACK,TR2_LEFT,TR2_RIGHT,0,TR2_WALK,TR2_JUMP,TR2_ACTION,32,0x80000,TR2_LOOK,TR2_ROLL,0,0};
+ for(int action=0;action<TR2_PAD_ACTIONS;action++){control_pad_held=UINT64_C(1)<<control_pad_keys[action];ok=ok && control_pad_input()==expected[action];}
+ for(int side=0;side<2;side++){
+  control_pad_held=(UINT64_C(1)<<TR2_PAD_RT)|(UINT64_C(1)<<control_pad_keys[TR2_PAD_LEFT+side]);
+  ok=ok && control_pad_input()==(side?TR2_STEP_RIGHT:TR2_STEP_LEFT);
+ }
+ control_pad_held=0;ok=controls_virtual_pad_test() && ok;memcpy(control_keys,control_defaults,sizeof control_keys);
+ menu_reset();test_settle();title_selection=1;title_angle=2*PI/TITLE_ITEMS;title_key(VK_RETURN);test_settle();
+ ok=ok && title_page==4;
+ control_layout=0;title_choice=1;title_key(VK_RETURN);title_key('W');
+ ok=ok && control_capture<0 && control_keys[0]=='W';
+ title_key(VK_RETURN);title_key(VK_ESCAPE);ok=ok && control_capture<0 && title_page==4;
+ title_choice=0;title_render();ok=capture_image("build/tr2-controls-keyboard.ppm") && ok;
+ title_key(VK_RIGHT);ok=ok && control_layout==1;
+ title_render();ok=capture_image("build/tr2-controls-gamepad.ppm") && ok;
+ for(int row=0;row<15;row++)title_key(VK_DOWN);
+ ok=ok && title_choice==15;title_key(VK_RETURN);ok=ok && control_vibration==1 && control_capture<0;
+ title_render();ok=capture_image("build/tr2-controls-gamepad-bottom.ppm") && ok && glGetError()==GL_NO_ERROR;
+ DeleteFileA(config_path);memcpy(config_path,saved_path,sizeof config_path);
+ fprintf(stderr,"TR2 Original controls: single set, swap, fixed navigation, PS1 pad actions, persistence, capture/cancel, scrolling, vibration: %s\n",ok?"PASS":"FAIL");
+ return ok;
+}
+static int tps_controls_test(void){
+ int ok=1;home_session=home_playing=0;menu_reset();test_settle();title_selection=1;title_angle=2*PI/TITLE_ITEMS;title_key(VK_RETURN);test_settle();controls_mode=1;tps_layout=0;title_choice=0;control_capture=-1;
+ memcpy(tps_keys,tps_key_defaults,sizeof tps_keys);memcpy(tps_pad_keys,tps_pad_defaults,sizeof tps_pad_keys);
+ ok=tps_keys[10]=='F' && tps_keys[13]=='Q' && tps_pad_keys[TR2_PAD_FLARE]==SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+ int original=control_keys[0];title_choice=2;title_key(VK_RETURN);title_key('Z');
+ ok=ok && tps_keys[0]=='Z' && control_keys[0]==original && control_capture<0;
+ memcpy(tps_keys,tps_key_defaults,sizeof tps_keys);title_choice=0;title_render();ok=capture_image("build/tr2-tps-controls-keyboard.ppm") && ok;
+ title_key(VK_RIGHT);ok=ok && tps_layout==1;title_render();ok=capture_image("build/tr2-tps-controls-gamepad.ppm") && ok;
+ title_choice=18;title_render();ok=capture_image("build/tr2-tps-controls-settings.ppm") && ok;
+
+ int previous_screen=campaign_screen;campaign_screen=LOAD_SLOTS;slot_first=slot_cursor=0;
+ for(int i=0;i<=TOMB_MANUAL_SLOTS;i++){slot_levels[i]=i==0?8:i==1?13:-1;slot_modes[i]=i==1;}
+ title_render();ok=capture_image("build/tr2-tps-save-layout.ppm") && ok;campaign_screen=previous_screen;scan_slots();
+ tps_settings(1);tps_keys[10]=0;tps_settings(0);ok=ok && tps_keys[10]=='F';
+ memset(home_keys,0,sizeof home_keys);control_pad_held=0;tr2_shooter.mode=1;
+ home_keys['F']=1;ok=ok && tps_input()==0x80000;home_keys['F']=0;
+ home_keys[VK_RBUTTON]=1;ok=ok && tps_input()==TR2_TPS_AIM;home_keys[VK_RBUTTON]=0;
+ Tr2World *w=(Tr2World *)tr2_level_world();int vehicle=w->vehicle;w->vehicle=0;
+ control_pad_held=UINT64_C(1)<<TR2_PAD_RT;ok=ok && tps_input()==TR2_FORWARD;
+ control_pad_held=UINT64_C(1)<<TR2_PAD_LT;ok=ok && tps_input()==TR2_BACK;
+ control_pad_held=UINT64_C(1)<<SDL_GAMEPAD_BUTTON_WEST;ok=ok && tps_input()==TR2_ACTION;
+ control_pad_held=(UINT64_C(1)<<SDL_GAMEPAD_BUTTON_SOUTH)|(UINT64_C(1)<<SDL_GAMEPAD_BUTTON_DPAD_LEFT);ok=ok && tps_input()==(TR2_JUMP|TR2_LEFT);
+ w->vehicle=vehicle;control_pad_held=0;controls_mode=0;tps_layout=0;title_page=0;home_session=home_playing=1;
+ fprintf(stderr,"TPS controls: independent rebinding, settings, flare/aim, vehicle triggers/fire/dismount: %s\n",ok?"PASS":"FAIL");return ok;
+}
 static int look_state_test(void){
  Tr2Actor lara={0};Tr2Look view={0};lara.control.health=1000;
  uint32_t keys=TR2_LOOK|TR2_LEFT|TR2_FORWARD;
@@ -123,9 +217,9 @@ static int look_state_test(void){
 static int settings_roundtrip_test(void){
  char directory[MAX_PATH],temporary[MAX_PATH],saved_path[MAX_PATH];int saved_keys[14],music=title_music,effects=title_effects,layout=control_layout,framerate=title_framerate,resolution=title_resolution,filtering=title_filtering,force43=title_force43,water_style=title_water_style,distance=title_draw_distance;
  memcpy(saved_path,config_path,sizeof saved_path);memcpy(saved_keys,control_keys,sizeof saved_keys);
- if(!GetTempPathA(MAX_PATH,directory) || !GetTempFileNameA(directory,"tr2",0,temporary))return 0;
+ if(!GetFullPathNameA("build",MAX_PATH,directory,NULL) || !GetTempFileNameA(directory,"tr2",0,temporary))return 0;
  snprintf(config_path,sizeof config_path,"%s",temporary);title_music=3;title_effects=7;control_layout=1;
- memcpy(control_keys,control_alternate,sizeof control_keys);control_keys[0]='W';settings_save();title_music=title_effects=0;control_layout=0;control_keys[0]='Q';settings_load();
+ memcpy(control_keys,control_defaults,sizeof control_keys);control_keys[0]='W';settings_save();title_music=title_effects=0;control_layout=0;control_keys[0]='Q';settings_load();
  int ok=title_music==3 && title_effects==7 && control_layout==1 && control_keys[0]=='W';
  for(int cap=0;cap<3;cap++){title_framerate=cap;settings_save();title_framerate=-1;settings_load();ok=ok && title_framerate==cap;}
  WritePrivateProfileStringA("Display","FramerateLimit",NULL,config_path);title_framerate=-1;settings_load();ok=ok && title_framerate==0;
@@ -311,7 +405,7 @@ static int menu_self_test(void){
   tr2_resolution_extent(1,320,240,&rw,&rh);if(rw!=320 || rh!=240)return 0;
  }
  int saved_keys[14];memcpy(saved_keys,control_keys,sizeof saved_keys);
- if(!controls_bind(0,'W') || !control_matches(0,'W') || !control_matches(0,VK_UP))return 0;
+ if(!controls_bind(0,'W') || !control_matches(0,'W') || control_matches(0,VK_UP))return 0;
  if(!controls_bind(1,VK_UP) || control_matches(0,VK_UP) || !control_matches(1,VK_UP))return 0;
  memcpy(control_keys,saved_keys,sizeof saved_keys);
  /* Num Lock-off keypad Up must bind and release as Num 8, not Up. */
@@ -544,7 +638,7 @@ static int menu_self_test(void){
  title_render();if(!capture_image("build/tr2-details-title.ppm"))return 0;
  title_key(VK_ESCAPE);test_settle();if(title_page)return 0;
  title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();if(title_page!=4)return 0;
- title_key(VK_ESCAPE);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();if(running)return 0;
+ title_key(VK_ESCAPE);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();if(running || !return_to_selector)return 0;
  menu_reset();test_settle();return 1;
 }
 static int presets_test(void){
@@ -607,11 +701,14 @@ done:
 }
 int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  host=platform;int test=0,home_test=0,direct_home=0,skip=0,page=0,source_smoke=0,preset_test=0,water_style_test=0,glow_test=0,background_test=0,watch_test=0;const char *shot=NULL;
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-controls-test")){preset_test=2;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-selector-test")){preset_test=3;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-reflection-test")){watch_test=2;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-blade-turn-test")){watch_test=6;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-inventory-health-test")){watch_test=5;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-static-inventory-test")){watch_test=4;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-mesh-source-test")){watch_test=3;direct_home=1;skip=1;}
+ for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-tps-test")){watch_test=7;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-watch-test")){watch_test=1;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-background-test")){background_test=1;direct_home=1;skip=1;}
  for(int i=1;i<argc;i++)if(!strcmp(argv[i],"--tr2-glow-test")){glow_test=1;direct_home=1;skip=1;}
@@ -626,6 +723,7 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  home_available=level_available[0];
  /* Tests never write to the user's configuration. */
  char saved_config[MAX_PATH];memcpy(saved_config,config_path,sizeof saved_config);if(test || home_test || preset_test || source_test_override>=0)config_path[0]=0;tr2_home_score_path(config_path);
+ RAWINPUTDEVICE raw_mouse={1,2,0,host->window};RegisterRawInputDevices(&raw_mouse,1,sizeof raw_mouse);
  LONG_PTR previous=SetWindowLongPtrA(host->window,GWLP_WNDPROC,(LONG_PTR)title_window);RECT rect;GetClientRect(host->window,&rect);width=rect.right;height=rect.bottom;
  int ok=1;
  /* Off removes only the application cap; desktop presentation stays synced,
@@ -637,12 +735,16 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  if((!skip && !shot) || (shot && page==6))ok=legal_present(test,shot);
  if(ok && !skip && !shot)for(unsigned i=0;i<intro_count && running;i++)if(!movie_play(flow_movies[intro_movies[i]],test)){ok=0;break;}
  if(ok && running){ok=audio_open() && audio_title((int)title_track);}
- if(ok && preset_test){ok=presets_test();running=0;}
+ if(ok && preset_test){ok=preset_test==3?selector_return_test():preset_test==2?original_controls_test():presets_test();running=0;}
  if(ok && test){ok=menu_self_test();fprintf(stderr,"TR2 menu state, disabled options, passport exit, audio and %u intro movies: %s\n",intro_count,ok?"PASS":"FAIL");}
  if(ok && (home_test || direct_home)){
   test_settle();title_key(VK_RIGHT);test_settle();title_key(VK_RETURN);test_settle();
   ok=title_page==5 && page_ready();if(ok){title_key(VK_RETURN);test_settle();ok=pending_transition==1 && home_transition() && home_playing && tr2_home_check(0);}
-  if(ok && watch_test==6){
+  if(ok && watch_test==7){
+   unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/WALL.TR2",1,entry_flags[1],entry_item[1],entry_extra[1],0,0,TR2_INVINCIBLE,weapons);
+   if(ok)ok=tps_controls_test();
+   if(ok)ok=tr2_home_tps_test();if(ok && shot){tr2_home_render(width,height);ok=capture_image(shot);}running=0;
+  }else if(ok && watch_test==6){
    unsigned char weapons[7]={0};ok=tr2_level_start(asset_root,"DATA/MONASTRY.TR2",12,entry_flags[12],entry_item[12],entry_extra[12],0,0,0,weapons);
    if(ok)ok=tr2_home_blade_turn_test();
    fprintf(stderr,"TR2 rolling blade: discrete reversal and smooth following tick: %s\n",ok?"PASS":"FAIL");running=0;
@@ -731,6 +833,17 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
    }
    fprintf(stderr,"TR2 three water styles render: %s\n",ok?"PASS":"FAIL");running=0;
   }else if(ok && home_test){
+   title_key('P');ok=ok && game_paused && !home_input();
+   title_key(VK_ESCAPE);ok=ok && !game_paused && home_playing;
+   open_inventory_ring(OPTION_RING);test_settle();title_selection=1;title_angle=2*PI/ring_count();
+   title_key(VK_RETURN);test_settle();ok=ok && title_page==4 && page_ready();
+   {int saved[14];memcpy(saved,control_keys,sizeof saved);control_layout=0;title_choice=1;
+    title_key(VK_RETURN);title_key('W');ok=ok && control_keys[0]=='W' && !control_matches(0,VK_UP);
+    title_key(VK_ESCAPE);test_settle();title_key(VK_ESCAPE);test_settle();ok=ok && home_transition() && home_playing;
+    memset(home_keys,0,sizeof home_keys);home_keys[VK_UP]=1;ok=ok && !(home_input()&TR2_FORWARD);
+    home_keys['W']=1;ok=ok && (home_input()&TR2_FORWARD);memset(home_keys,0,sizeof home_keys);memcpy(control_keys,saved,sizeof saved);
+   }
+   fprintf(stderr,"TR2 Original in-game rebinding, no fallback, pause/resume: %s\n",ok?"PASS":"FAIL");
    ok=look_state_test() && tr2_home_depth_check(width,height);ok=ok && tr2_home_distance_test();
    if(ok && shot){for(int mode=0;mode<DRAW_DISTANCE_COUNT && ok;mode++){char path[96];tr2_home_draw_distance(mode);tr2_home_render(width,height);snprintf(path,sizeof path,"build/tr2-distance-%d.ppm",mode);ok=capture_image(path);}tr2_home_draw_distance(title_draw_distance);}
    SendMessageA(host->window,WM_KEYDOWN,(WPARAM)control_keys[0],1);
@@ -763,8 +876,8 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
    test_settle();ok=ok && game_ring==1 && ring_count()==5 && ring_id(0)==133;
    if(ok && shot){title_render();ok=capture_image("build/tr2-option-ring.ppm");}
    title_key(VK_LEFT);test_settle();title_key(VK_LEFT);test_settle();title_key(VK_RETURN);test_settle();
-   ok=ok && title_page==7 && page_ready();{int cap=title_framerate;title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_RIGHT);title_key(VK_RETURN);ok=ok && title_choice==2 && title_page==7 && title_framerate==(cap+1)%3;title_key(VK_LEFT);ok=ok && title_framerate==cap;}
-   if(ok && shot){int filtering=title_filtering;title_key(VK_DOWN);ok=title_choice==3;
+   ok=ok && title_page==7 && page_ready();{int cap=title_framerate;title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_DOWN);title_key(VK_RIGHT);title_key(VK_RETURN);ok=ok && title_choice==3 && title_page==7 && title_framerate==(cap+1)%3;title_key(VK_LEFT);ok=ok && title_framerate==cap;}
+   if(ok && shot){int filtering=title_filtering;title_key(VK_DOWN);ok=title_choice==4;
     for(int n=0;n<2 && ok;n++){title_filtering=n;filtering_apply();title_render();char path[96];snprintf(path,sizeof path,"build/tr2-filter-inventory-%d.ppm",n);ok=capture_image(path) && filtering_check();}
     title_filtering=filtering;filtering_apply();title_key(VK_UP);}
    if(ok && shot){int resolution=title_resolution;for(int n=0;n<4 && ok;n++){char path[96];title_resolution=n;title_render();snprintf(path,sizeof path,"build/tr2-resolution-inventory-%d.ppm",n);ok=capture_image(path) && glGetError()==GL_NO_ERROR;}title_resolution=resolution;title_render();ok=ok && capture_image("build/tr2-details-ingame.ppm");}
@@ -848,17 +961,24 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
   int focused=pump();QueryPerformanceCounter(&now);double dt=(double)(now.QuadPart-previous_time.QuadPart)/frequency.QuadPart;previous_time=now;
   if(focused!=active && home_session)tr2_home_interpolation_reset();
   if(focused!=active && audio_device){if(focused)waveOutRestart(audio_device);else waveOutPause(audio_device);}active=focused;
-  if(home_session)tr2_audio_pause(!focused);
+  if(home_session)tr2_audio_pause(!focused || game_paused);
   /* Sleep(1) otherwise rounds to the coarse Windows timer interval and
      undershoots the requested rate. Release the request when uncapped/idle. */
   if(focused && title_framerate && !timer_resolution)timer_resolution=timeBeginPeriod(1)==TIMERR_NOERROR;
   else if((!focused || !title_framerate) && timer_resolution){timeEndPeriod(1);timer_resolution=0;}
   if(focused){
    if(home_playing){
-    if(campaign_screen==PLAY)tr2_home_level_name_tick(dt);
-    tr2_home_update(fmin(dt,.1),home_input());
-    campaign_events();
-    ok=home_transition();if(home_playing)tr2_home_render(width,height);else title_render();
+    if(!game_paused){
+     const Tr2World *before=tr2_level_world();int health=before->lara->control.health,falling=before->lara->control.flags&8,speed=before->lara->fall_speed,shots=before->combat->shots;
+     if(campaign_screen==PLAY)tr2_home_level_name_tick(dt);
+     tr2_home_update(fmin(dt,.1),home_input());
+     if(control_pad && (tr2_shooter.mode?tps_vibration:control_vibration) && campaign_screen==PLAY){const Tr2World *after=tr2_level_world();
+      if(after->lara->control.health<health || (falling && !(after->lara->control.flags&8) && speed>100))SDL_RumbleGamepad(control_pad,40000,24000,180);
+      else if(after->combat->shots!=shots)SDL_RumbleGamepad(control_pad,12000,28000,75);
+     }
+     campaign_events();ok=home_transition();
+    }
+    if(home_playing){tr2_home_render(width,height);if(game_paused){menu_flat();title_text(240,"Paused",0);}}else title_render();
    }
    else{menu_tick(fmin(dt,.1));ok=home_transition();audio_pump();if(home_session){tr2_audio_volume(title_music,title_effects);tr2_audio_pump();}if(home_playing)tr2_home_render(width,height);else title_render();}
    tomb_frame_limit_wait(last_present,title_framerate,tomb_presentation_sync(1));
@@ -868,7 +988,5 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  }
  if(timer_resolution)timeEndPeriod(1);
  if(test || home_test || preset_test || source_test_override>=0)memcpy(config_path,saved_config,sizeof config_path);source_test_override=-1;
- fprintf(stderr,"TR2 GL status: %u\n",(unsigned)glGetError());tr2_home_close();home_session=home_playing=0;audio_close();title_close();SetWindowLongPtrA(host->window,GWLP_WNDPROC,previous);host=NULL;return ok?0:1;
+ fprintf(stderr,"TR2 GL status: %u\n",(unsigned)glGetError());ClipCursor(NULL);control_pad_close();game_paused=0;tr2_home_close();home_session=home_playing=0;audio_close();title_close();SetWindowLongPtrA(host->window,GWLP_WNDPROC,previous);host=NULL;return !ok?1:return_to_selector && !test && !home_test && !preset_test && !shot?TR2_MENU_RETURN_TO_SELECTOR:0;
 }
-
-

@@ -7,13 +7,53 @@ static Sector creature_sector(const Tr3Home *h,int *room,int x,int y,int z){Tr3H
 static void creature_enable(Tr3Home *h,HomeCreature *c){
     Tr3Level *l=h->level;Tr3HomeItem *p=((HomeWorld *)l->home_world)->items+c->index;
     c->lot=(Tr3Lot){.head=2047,.tail=2047,.block=0x4000,.step=256,.drop=-512,.target=2047,.required=2047};c->mood=0;c->max_turn=182;c->flags=0;
-    p->box=creature_box(l,p->room,p->x,p->z);int zone[2]={tr3_nav_zone(l,&c->lot,0,p->box),tr3_nav_zone(l,&c->lot,1,p->box)};
+    /* InitialiseSlot 4532d9: monkey navigation uses the four-click zone. */
+    if(p->object==71){c->lot.step=1024;c->lot.drop=-1024;}
+    if(p->object==70)c->lot.block=0x8000;
+    p->box=creature_box(l,p->room,p->x,p->z);
+    if(p->object==69){c->enabled=1;return;} /* 453740: no navigation-node list. */
+    int zone[2]={tr3_nav_zone(l,&c->lot,0,p->box),tr3_nav_zone(l,&c->lot,1,p->box)};
     memset(c->nodes,0,(l->boxes.count+1)*sizeof *c->nodes);
     for(unsigned i=0;i<l->boxes.count;i++){
         c->nodes[i].exit=c->nodes[i].next=2047;
         if(tr3_nav_zone(l,&c->lot,0,(int)i)==zone[0] || tr3_nav_zone(l,&c->lot,1,(int)i)==zone[1])c->nodes[c->lot.zone_count++].zone_box=(int16_t)i;
     }
     c->enabled=1;
+}
+/* EnableBaddieAI 453000: five LOT slots, replacing only a creature farther
+   from the camera. Storage remains per actor; slot order controls ties. */
+static int creature_enable_jungle(Tr3Home *h,HomeCreature *c,int force){
+    HomeWorld *w=h->level->home_world;if(c->enabled)return 1;
+    int slot=-1,count=w->items[c->index].object==69?12:5;int *slots=count==12?w->nonlot_slots:w->lot_slots;
+    for(int i=0;i<count;i++){
+        int n=slots[i]-1;
+        if(n<0 || !w->creatures[n].enabled){slot=i;break;}
+    }
+    if(slot<0){
+        Tr3HomeItem *p=w->items+c->index;
+        int x=(p->x-h->eye[0])>>8,y=(p->y-h->eye[1])>>8,z=(p->z-h->eye[2])>>8;
+        int distance=force?0:x*x+y*y+z*z;
+        for(int i=0;i<count;i++){
+            p=w->items+w->creatures[slots[i]-1].index;
+            x=(p->x-h->eye[0])>>8;y=(p->y-h->eye[1])>>8;z=(p->z-h->eye[2])>>8;
+            int d=x*x+y*y+z*z;if(d>distance){distance=d;slot=i;}
+        }
+        if(slot<0)return 0;
+        HomeCreature *old=w->creatures+slots[slot]-1;
+        old->enabled=0;w->items[old->index].status=3;
+    }
+    slots[slot]=(int)(c-w->creatures)+1;
+    c->hurt=c->alerted=c->reached=c->patrol=c->head=0;c->enemy=-1;
+    memset(c->target,0,sizeof c->target);creature_enable(h,c);return 1;
+}
+static void world_activate_enemy(Tr3Home *h,Tr3HomeItem *p){
+    HomeWorld *w=h->level->home_world;int status=p->status;
+    if(p->active)return;
+    world_activate(w,p);
+    if(p->object!=28 && p->object!=71 && p->object!=70 && p->object!=69)return;
+    for(int i=2;i<HOME_CREATURES;i++)if(w->creatures[i].index==p-w->items){
+        p->status=creature_enable_jungle(h,w->creatures+i,status==0)?1:3;return;
+    }
 }
 static int creature_bad_floor(const Tr3Home *h,const Tr3Lot *lot,int x,int y,int z,int height,int nextheight,int room){
     creature_sector(h,&room,x,y,z);int box=creature_box(h->level,room,x,z);if((unsigned)box>=h->level->boxes.count)return 1;
@@ -34,7 +74,7 @@ static int creature_avoid(const HomeWorld *w,const Tr3HomeItem *p){
         if(q->room!=p->room || q->room_order<=p->room_order || q->object==0 || q->status!=1 || q->health<=0)continue;
         int dx=abs(q->x-p->x),dz=abs(q->z-p->z);
         /* All living Home actors (targets and both Winstons) have radius 102. */
-        if((dx>dz?dx+(dz>>1):dz+(dx>>1))>=204)continue;
+        if((dx>dz?dx+(dz>>1):dz+(dx>>1))>=((p->object==28 || p->object==70)?341:102)+((q->object==28 || q->object==70)?341:102))continue;
         if(!first || q->room_order>first->room_order)first=q;
     }
     return first?(int16_t)(tr3_angle(first->z-p->z,first->x-p->x)-p->yaw):0;
@@ -50,18 +90,18 @@ static void creature_move(Tr3Home *h,HomeCreature *c,int turn){
     int top=creature_frame_top(h->level,p),sample_y=p->y+top;
     creature_sector(h,&room,ox,sample_y,oz);creature_sector(h,&room,p->x,sample_y,p->z);
     int box=creature_box(h->level,room,p->x,p->z),height=(unsigned)box<h->level->boxes.count?tr3_i16(h->level->boxes.data+8*box+4):oldheight;
-    int next=(unsigned)box<h->level->boxes.count?c->nodes[box].exit:2047;
+    int next=p->object==69?box:(unsigned)box<h->level->boxes.count?c->nodes[box].exit:2047;
     int nextheight=(unsigned)next<h->level->boxes.count?tr3_i16(h->level->boxes.data+8*next+4):height;
-    if(box==2047 || tr3_nav_zone(h->level,lot,0,oldbox)!=tr3_nav_zone(h->level,lot,0,box) || oldheight-height>lot->step || oldheight-height<lot->drop){
+    if(box==2047 || tr3_nav_zone(h->level,lot,((HomeWorld *)h->level->home_world)->flipped,oldbox)!=tr3_nav_zone(h->level,lot,((HomeWorld *)h->level->home_world)->flipped,box) || oldheight-height>lot->step || oldheight-height<lot->drop){
         int tile=p->x>>10;
         if(tile<(ox>>10))p->x=ox&~1023;else if(tile>(ox>>10))p->x=ox|1023;
         /* Original 415ba3 also compares the X tile against old Z. */
         if(tile<(oz>>10))p->z=oz&~1023;else if(tile>(oz>>10))p->z=oz|1023;
         creature_sector(h,&room,p->x,sample_y,p->z);box=creature_box(h->level,room,p->x,p->z);
         if((unsigned)box>=h->level->boxes.count){p->x=ox;p->y=oy;p->z=oz;return;}
-        height=tr3_i16(h->level->boxes.data+8*box+4);next=c->nodes[box].exit;nextheight=(unsigned)next<h->level->boxes.count?tr3_i16(h->level->boxes.data+8*next+4):height;
+        height=tr3_i16(h->level->boxes.data+8*box+4);next=p->object==69?box:c->nodes[box].exit;nextheight=(unsigned)next<h->level->boxes.count?tr3_i16(h->level->boxes.data+8*next+4):height;
     }
-    int x=p->x,z=p->z,fx=x&1023,fz=z&1023,dx=0,dz=0,radius=102,max=1024-radius,yaw=(int16_t)p->yaw;
+    int x=p->x,z=p->z,fx=x&1023,fz=z&1023,dx=0,dz=0,radius=(p->object==28 || p->object==70)?341:102,max=1024-radius,yaw=(int16_t)p->yaw;
 #define BAD(xx,zz,nh) creature_bad_floor(h,lot,(xx),sample_y,(zz),height,(nh),room)
     if(fz<radius){
         if(BAD(x,z-radius,nextheight))dz=radius-fz;
@@ -100,9 +140,9 @@ static void world_creature_control(Tr3Home *h,int i){
         if(!c->enabled)creature_enable(h,c);
         p->box=creature_box(h->level,p->room,p->x,p->z);int enemybox=creature_box(h->level,h->room,h->x,h->z);
         Tr3NavActor a={p->x,p->y,p->z,p->yaw,p->box,p->health,p->hit},enemy={h->x,h->y,h->z,h->yaw,enemybox,h->health,0};
-        int zone=tr3_nav_zone(h->level,&c->lot,0,p->box),ez=tr3_nav_zone(h->level,&c->lot,0,enemybox);
+        int zone=tr3_nav_zone(h->level,&c->lot,((HomeWorld *)h->level->home_world)->flipped,p->box),ez=tr3_nav_zone(h->level,&c->lot,((HomeWorld *)h->level->home_world)->flipped,enemybox);
         if((unsigned)enemybox<h->level->boxes.count && ((tr3_u16(h->level->boxes.data+8*enemybox+6)&c->lot.block) || ((unsigned)p->box<h->level->boxes.count && c->nodes[p->box].search==(uint16_t)(c->lot.search|32768))))ez|=0x4000;
-        tr3_winston_mood(h->level,&c->lot,c->nodes,0,&a,&enemy,&c->mood,zone,ez,&w->control_random,c->target);
+        tr3_winston_mood(h->level,&c->lot,c->nodes,w->flipped,&a,&enemy,&c->mood,zone,ez,&w->control_random,c->target);
         int turn=tr3_creature_turn(p->x,p->z,&p->yaw,p->speed,c->target[0],c->target[2],c->max_turn);
         int move=h->motion_valid?h->motion_angle:h->yaw;
         int dx=h->x-p->x+((14*h->speed*sine(move))>>14),dz=h->z-p->z+((14*h->speed*sine(move+16384))>>14);

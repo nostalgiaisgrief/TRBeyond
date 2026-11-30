@@ -24,6 +24,7 @@ void tr2_level_cut_angle(int angle);
 Tr2CampaignTotals tr2_campaign_totals(void);
 void tr2_level_skip(void);
 int tr2_home_weapon_test(void);
+int tr2_home_tps_test(void);
 int tr2_unarmed_shower_test(void);
 int tr2_level_finished(void);
 int tr2_level_take_autosave(void);

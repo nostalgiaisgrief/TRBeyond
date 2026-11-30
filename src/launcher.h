@@ -34,9 +34,10 @@ static inline TombLauncherSelection tomb_launcher_select(const TombLauncherGame 
 }
 static inline void tomb_launcher_move(TombLauncherSelection *s,int count,int direction){
     if(s->current<0)return;
-    for(int i=1;i<=count;i++){
-        int next=(s->current+direction*i+count)%count;
-        if(s->available&(1u<<next)){s->current=next;return;}
+    /* The index after the games is the always-available Quit action. */
+    for(int i=1;i<=count+1;i++){
+        int next=(s->current+direction*i+count+1)%(count+1);
+        if(next==count || (s->available&(1u<<next))){s->current=next;return;}
     }
 }
 #endif

@@ -1,3 +1,5 @@
+#include "shooter_common.h"
+#include "tr2_shooter.h"
 #include "tr2_world.h"
 #include "gun_power.h"
 #include <limits.h>
@@ -130,7 +132,25 @@ static int enemy(const Tr2Object *o){return o->active && o->status==1 && o->pose
 /* Root LOS leaves this transient list for ObjectOnLOS. Targeting refreshes
    it before each firing tick; missed pellets can replace it within a burst. */
 static int shot_rooms[1024],shot_room_count;
+void tr2_tps_enemy_ray(const Tr2Level *l,const Tr2Position *origin,Tr2Position *hit){
+    Tr2World *w=l->world;double dx=hit->x-origin->x,dy=hit->y-origin->y,dz=hit->z-origin->z;
+    double best=sqrt(dx*dx+dy*dy+dz*dz),range=best;if(range<1)return;
+    int found=-1;Tr2Sphere spheres[64];
+    for(unsigned i=0;i<w->count;i++)if(enemy(w->objects+i)){
+        Tr2Object *o=w->objects+i;int count=tr2_spheres_shot(l,&o->pose,o->id,origin,tr2_shooter.yaw,tr2_shooter.pitch,spheres);
+        for(int j=0;j<count;j++){Tr2Sphere b=spheres[j];double r2=(double)b.radius*b.radius-(double)b.x*b.x-(double)b.y*b.y;if(r2<0)continue;
+            double near=b.z-sqrt(r2);if(near<0)near=b.z+sqrt(r2);if(near>=0 && near<best){best=near;found=(int)i;}}
+    }
+    if(found>=0)*hit=(Tr2Position){origin->x+(int)(dx*best/range),origin->y+(int)(dy*best/range),origin->z+(int)(dz*best/range),w->objects[found].pose.room,0};
+}
+static int tps_target(const Tr2Level *l,Tr2World *w,const Tr2Actor *a){
+    int16_t angles[2];if(!tr2_tps_aim(l,a,angles))return 0;
+    Tr2Combat *g=w->combat;g->target=-1;g->yaw=angles[0];g->pitch=angles[1];
+    for(int i=0;i<2;i++){Tr2ArmAim *arm=&g->arms[i].aim;arm->locked=tps_arm_lock(i,g->weapon>=4,g->weapon==7,angles[0],angles[1]);if(arm->locked){arm->yaw=angles[0];arm->pitch=angles[1];}}
+    return 1;
+}
 void tr2_target_info(const Tr2Level *l,Tr2World *w,const Tr2Actor *a){
+    if(tps_target(l,w,a))return;
     Tr2Combat *g=w->combat;Tr2Position p,origin={a->x,a->y-650,a->z,a->room,0};
     if((uint32_t)g->target>=w->count || !aim_point(l,&w->objects[g->target].pose,&p)){g->arms[0].aim.locked=g->arms[1].aim.locked=0;g->yaw=g->pitch=0;return;}
     int mounted=(uint32_t)w->vehicle<w->count && w->objects[w->vehicle].id==13 && w->objects[w->vehicle].snow.drive.armed;
@@ -143,6 +163,7 @@ void tr2_target_info(const Tr2Level *l,Tr2World *w,const Tr2Actor *a){
     }g->yaw=(int16_t)yaw;g->pitch=(int16_t)pitch;
 }
 void tr2_new_target(const Tr2Level *l,Tr2World *w,const Tr2Actor *a){
+    if(tps_target(l,w,a))return;
     Tr2Combat *g=w->combat;Tr2Position origin={a->x,a->y-650,a->z,a->room,0};int distance=INT_MAX,angle=32767,range=g->weapon==5?12288:8192;g->target=-1;
     for(int slot=0;slot<5;slot++){
         int i=w->creature_slots[slot];if((uint32_t)i>=w->count)continue;
@@ -183,14 +204,22 @@ static int fire_weapon(const Tr2Level *l,Tr2World *w,Tr2Actor *a,const Tr2GunArm
     int pitch=tr2_word(arm->aim.pitch+(random15(w)-16384)*(weapon==4?0:weapon==5?728:1456)/65536),yaw=tr2_word(a->yaw+arm->aim.yaw+(random15(w)-16384)*(weapon==4?0:weapon==5?728:1456)/65536);
     Tr2Position origin={a->x,a->y-(weapon==9?400:weapon>=4?500:650),a->z,a->room,0};Tr2Sphere spheres[64];int distance=8192,hit=-1;
     if((uint32_t)g->target<w->count){Tr2Object *o=w->objects+g->target;int count=tr2_spheres_shot(l,&o->pose,o->id,&origin,yaw,pitch,spheres);hit=tr2_weapon_sphere(spheres,count,&distance);}
+    if(tr2_tps_active(l) && weapon!=9){
+        hit=-1;distance=8192;
+        for(uint32_t i=0;i<w->count;i++)if(enemy(w->objects+i)){
+            Tr2Object *o=w->objects+i;int d=8192,count=tr2_spheres_shot(l,&o->pose,o->id,&origin,yaw,pitch,spheres);
+            if(tr2_weapon_sphere(spheres,count,&d)>=0 && d<distance){distance=d;hit=(int)i;}
+        }
+    }
     if(hit<0)distance=8192;g->shots++;
     int cp=tr2_cos(pitch),forward[3]={tr2_asr(tr2_sin(yaw)*cp,14),-tr2_sin(pitch),tr2_asr(tr2_cos(yaw)*cp,14)};
     Tr2Position p={origin.x+tr2_asr(distance*forward[0],14),origin.y+tr2_asr(distance*forward[1],14),origin.z+tr2_asr(distance*forward[2],14),origin.room,0};
-    int clear=1;if(hit<0)clear=tr2_shot_los(l,&origin,&p,0,shot_rooms,&shot_room_count);
+    int clear=1;if(hit<0 || tr2_tps_active(l))clear=tr2_shot_los(l,&origin,&p,0,shot_rooms,&shot_room_count);
+    if(tr2_tps_active(l) && !clear)hit=-1;
     int object=tr2_object_on_los(l,w,&origin,&p,shot_rooms,shot_room_count);
     if(object>=0 && w->objects[object].id==72)tr2_smash_window(l,w,w->objects+object);
     if(object>=0 && w->objects[object].id==88){tr2_world_activate(w,object);w->objects[object].status=1;}
-    if(hit>=0){Tr2Object *o=w->objects+g->target;g->hits++;w->inventory->kills+=tr2_player_damage(w,o,(weapon==4 || weapon==5 || weapon==9)?3:weapon==2?2:1);p.room=o->pose.room;tr2_blood(w,&p,o->pose.speed,o->pose.yaw);}
+    if(hit>=0){Tr2Object *o=w->objects+(tr2_tps_active(l) && weapon!=9?hit:g->target);g->hits++;w->inventory->kills+=tr2_player_damage(w,o,(weapon==4 || weapon==5 || weapon==9)?3:weapon==2?2:1);p.room=o->pose.room;tr2_blood(w,&p,o->pose.speed,o->pose.yaw);}
     else if(object<0 && !clear)tr2_ricochet(w,&p);
     return 1;
 }
@@ -255,6 +284,7 @@ static void rifle_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input)
         tr2_weapon_aim(&g->arms[0].aim,1820,g->yaw,g->pitch);
         if(g->arms[0].aim.locked){g->torso_yaw=g->arms[0].aim.yaw;g->torso_pitch=g->arms[0].aim.pitch;}
         int frame=r->control.frame-tr2_i16(assets->animations.data+r->control.animation*32+16);
+        if(tr2_tps_active(l) && !tr2_tps_lock_on() && !g->arms[0].aim.locked)input&=~TR2_ACTION;
         int shot=tr2_rifle_state(g,a,input,frame);
         if(shot==7){
             /* Keep the reload phase in the existing saved field: bit 0 is the
@@ -358,6 +388,7 @@ void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t inp
     int locked=g->arms[0].aim.locked+g->arms[1].aim.locked;
     if(locked){g->torso_yaw=(int16_t)(((g->arms[0].aim.locked?g->arms[0].aim.yaw:0)+(g->arms[1].aim.locked?g->arms[1].aim.yaw:0))/(locked*2));g->torso_pitch=(int16_t)(((g->arms[0].aim.locked?g->arms[0].aim.pitch:0)+(g->arms[1].aim.locked?g->arms[1].aim.pitch:0))/(locked*2));}
     int fired=0;for(int i=1;i>=0;i--){int frame=g->arms[i].frame,action=(input&TR2_ACTION)!=0;
+        if(tr2_tps_active(l) && !tr2_tps_lock_on() && !g->arms[i].aim.locked)action=0;
         int shot=tr2_pistol_frame(g->arms+i,action,g->target>=0,g->weapon==3?3:9) && fire(l,w,a,g->arms+i);
         if(shot)g->arms[i].flash=3;int id=tr2_pistol_sound(g,i,frame,action,g->target>=0,shot,fired);if(id>=0)sound(a,id);fired|=shot;
     }

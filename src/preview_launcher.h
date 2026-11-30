@@ -5,6 +5,7 @@ typedef struct LauncherWindow { HWND window;HDC dc;HGLRC context; } LauncherWind
 static LauncherWindow launcher_window;
 static unsigned launcher_input;
 static int launcher_quit;
+static void (*launcher_game_key)(int,unsigned,int);
 static LRESULT CALLBACK launcher_window_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_CLOSE || (msg==WM_SYSKEYDOWN && wp==VK_F4)){launcher_quit=1;return 0;}
     if(msg==WM_SETCURSOR && LOWORD(lp)==HTCLIENT){SetCursor(NULL);return TRUE;}
@@ -13,6 +14,7 @@ static LRESULT CALLBACK launcher_window_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp
     if(msg==WM_KILLFOCUS){launcher_input=0;return 0;}
     if(msg==WM_SYSKEYDOWN && wp==VK_RETURN && (lp&(1L<<29))){if(!(lp&(1L<<30)))toggle_fullscreen(w);return 0;}
     if(msg==WM_SYSCOMMAND && (wp&0xfff0)==SC_KEYMENU)return 0;
+    if(launcher_game_key && (msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN || msg==WM_KEYUP || msg==WM_SYSKEYUP)){launcher_game_key((int)wp,(unsigned)lp,msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN);return 0;}
     if(msg==WM_KEYDOWN){
         if(!(lp&(1L<<30))){
             if(wp==VK_LEFT || wp==VK_NUMPAD4)launcher_input|=TOMB_RING_LEFT;
@@ -73,14 +75,16 @@ static void launcher_draw(const TombLauncherGame *games,int count,const TombLaun
     glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glAlphaFunc(GL_GREATER,.5f);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,w,h,0,-4096,4096);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
     double scale=fmax(.5,fmin(w/640.0,h/480.0));
-    TombDialogEntry entries[32];tomb_dialog_layout(71,selection->current,1,entries);
-    for(int i=0;i<count+2;i++){
+    int selected_row=selection->current==count?count+1:selection->current;
+    TombDialogEntry entries[32];tomb_dialog_layout(71,selected_row,1,entries);
+    for(int i=0;i<count+4;i++){
         entries[i].flags=TOMB_TEXT_CENTRE|TOMB_TEXT_MIDDLE;entries[i].y+=250;
         if(entries[i].panel_width)entries[i].panel_width=i==0?390:i==1?386:378;
     }
-    entries[0].panel_height=40+18*count;
+    entries[0].panel_height=40+18*(count+2);
     launcher_entry(style,entries," ",1,w,h,scale);launcher_entry(style,entries+1,"Select Game",1,w,h,scale);
     for(int i=0;i<count;i++)launcher_entry(style,entries+i+2,games[i].name,selection->available&(1u<<i)?1:.35f,w,h,scale);
+    launcher_entry(style,entries+count+3,"Quit",1,w,h,scale);
 }
 static unsigned launcher_pad(void){
     if(!pad_initialized)return 0;
@@ -133,10 +137,13 @@ static int launcher_run(const TombLauncherGame *games,int count,int vr_requested
         }
         int focused=xr.instance?xr.state==XR_SESSION_STATE_FOCUSED:GetActiveWindow()==launcher_window.window;
         unsigned action=focused?launcher_input|(first?0:buttons&~previous):0;launcher_input=0;previous=buttons;first=0;
-        if(test_tr3)action=!strcmp(games[selection.current].id,"TR3")?TOMB_RING_SELECT:32;
+        if(test_tr3)action=selection.current<count && !strcmp(games[selection.current].id,"TR3")?TOMB_RING_SELECT:32;
         if(action&16)tomb_launcher_move(&selection,count,-1);if(action&32)tomb_launcher_move(&selection,count,1);
         if(action&TOMB_RING_BACK)launcher_quit=1;
-        if(action&TOMB_RING_SELECT)selection.confirmed=1;
+        if(action&TOMB_RING_SELECT){
+            if(selection.current==count)launcher_quit=1;
+            else selection.confirmed=1;
+        }
 #ifdef TOMB_BUILD_TESTS
         if(getenv("TRB_LAUNCHER_HANDOFF_TEST")){
             if(level || visual || sound_output || ring_sound_output){launcher_window_close();return -1;}

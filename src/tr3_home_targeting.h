@@ -17,27 +17,28 @@ static void gun_target_point(const Tr3Level *l,const Tr3HomeItem *p,int out[3]){
 static void gun_target_info(Tr3Home *h){
     HomeWorld *w=h->level->home_world;Tr3Pistols *g=&w->pistols;
     if(g->target<0 || (unsigned)g->target>=w->count){g->arms[0].lock=g->arms[1].lock=g->yaw=g->pitch=0;return;}
-    Tr3HomeItem *p=w->items+g->target;int origin[]={h->x,h->y-650,h->z},point[3],angles[2];gun_target_point(h->level,p,point);
+    Tr3HomeItem *p=w->items+g->target;int origin[]={h->x,h->y-(w->gun_type==4?500:650),h->z},point[3],angles[2];gun_target_point(h->level,p,point);
     gun_angles(point[0]-origin[0],point[1]-origin[1],point[2]-origin[2],angles);g->yaw=(int16_t)(angles[0]-h->yaw);g->pitch=(int16_t)(angles[1]-h->pitch);
     if(!gun_los(h,origin,point,h->room,p->room)){g->arms[0].lock=g->arms[1].lock=0;return;}
     int yaw=g->yaw,pitch=g->pitch;
-    if(yaw>=-10920 && yaw<=10920 && pitch>=-10920 && pitch<=10920){g->arms[0].lock=g->arms[1].lock=1;return;}
+    if(yaw>=-10920 && yaw<=10920 && pitch>=-(w->gun_type==4?10010:10920) && pitch<=(w->gun_type==4?10010:10920)){g->arms[0].lock=g->arms[1].lock=1;return;}
+    if(w->gun_type==4){if(yaw< -14560 || yaw>14560 || pitch< -11830 || pitch>11830)g->arms[0].lock=g->arms[1].lock=0;return;}
     if(yaw< -30940 || yaw>10920 || pitch< -14560 || pitch>14560)g->arms[0].lock=0;
     if(yaw< -10920 || yaw>30940 || pitch< -14560 || pitch>14560)g->arms[1].lock=0;
 }
 static void gun_find_target(Tr3Home *h){
-    HomeWorld *w=h->level->home_world;Tr3Pistols *g=&w->pistols;int best=-1,best_angle=32767,best_distance=INT32_MAX,origin[]={h->x,h->y-650,h->z};
+    HomeWorld *w=h->level->home_world;Tr3Pistols *g=&w->pistols;int best=-1,best_angle=32767,best_distance=INT32_MAX,origin[]={h->x,h->y-(w->gun_type==4?500:650),h->z};
     for(unsigned before=UINT32_MAX;;){
         int i=-1;unsigned newest=0;
         for(unsigned j=0;j<w->count;j++){Tr3HomeItem *p=w->items+j;if(p->active && p->active_order<before && p->active_order>newest){i=(int)j;newest=p->active_order;}}
         if(i<0)break;before=newest;
-        Tr3HomeItem *p=w->items+i;if(p->health<=0 || (p->object!=30 && p->object!=360 && p->object!=361))continue;
+        Tr3HomeItem *p=w->items+i;if(p->health<=0 || (p->object!=70 && p->object!=69 && p->object!=28 && p->object!=71 && p->object!=30 && p->object!=360 && p->object!=361))continue;
         int dx=p->x-origin[0],dy=p->y-origin[1],dz=p->z-origin[2];if(abs(dx)>8192 || abs(dy)>8192 || abs(dz)>8192)continue;
         int distance=dx*dx+dy*dy+dz*dz;if(distance>=8192*8192)continue;
         int point[3],angles[2];gun_target_point(h->level,p,point);if(!gun_los(h,origin,point,h->room,p->room))continue;
         gun_angles(point[0]-origin[0],point[1]-origin[1],point[2]-origin[2],angles);
         int yaw=(int16_t)(angles[0]-h->yaw-h->torso_yaw),pitch=(int16_t)(angles[1]-h->pitch-h->torso_pitch);
-        if(yaw< -10920 || yaw>10920 || pitch< -10920 || pitch>10920)continue;
+        if(yaw< -10920 || yaw>10920 || pitch< -(w->gun_type==4?10010:10920) || pitch>(w->gun_type==4?10010:10920))continue;
         if(abs(yaw)<best_angle+2730 && distance<best_distance){best=i;best_angle=abs(yaw);best_distance=distance;}
     }
     g->target=best;gun_target_info(h);

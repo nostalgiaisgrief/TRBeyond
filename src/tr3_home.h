@@ -2,12 +2,13 @@
 #define TR3_HOME_H
 #include "tr3_level.h"
 #include "tr3_spark_type.h"
+#include "tr3_campaign_state.h"
 typedef struct Tr3CourseSnapshot {int ticks,running,visible,penalty,penalty_time,targets,target_penalty,lap,lap_time,vehicle;unsigned records[2][10];} Tr3CourseSnapshot;
 enum {TR3_FORWARD=1,TR3_BACK=2,TR3_LEFT=4,TR3_RIGHT=8,TR3_JUMP=16,TR3_ACTION=64,TR3_WALK=128,TR3_STEP_LEFT=1024,TR3_STEP_RIGHT=2048};
 enum {TR3_LOOK=512,TR3_ROLL=4096,TR3_FLARE=0x80000,TR3_CROUCH=0x20000000,TR3_SPRINT=0x40000000};
 typedef struct {int sound,room,x,y,z;unsigned flags;} Tr3HomeSound;
 typedef void (*Tr3HomeSoundSink)(void *user,const Tr3HomeSound *sound,uint32_t *random);
-enum {TR3_FRAME_BEGIN,TR3_FRAME_ITEM,TR3_FRAME_EFFECTS,TR3_FRAME_BEFORE_LARA};
+enum {TR3_FRAME_BEGIN,TR3_FRAME_ITEM,TR3_FRAME_EFFECTS,TR3_FRAME_BEFORE_LARA,TR3_FRAME_CLEANUP};
 typedef struct Tr3Home {
     Tr3Level *level;
     int x,y,z,room,yaw,turn,state,goal,animation,frame;
@@ -41,7 +42,10 @@ typedef struct Tr3Home {
     void (*spark_sink)(void *user,const Tr3Spark *sparks,int count);
     int look_permitted;
     int burning,hit;
+    int poison;
 } Tr3Home;
+void tr3_home_shiva_pose(Tr3Home *home,unsigned index,int out[5]);
+void tr3_home_shiva_explosion(Tr3Home *home,int x,int y,int z,int extra,int dynamic);
 int tr3_home_flare_pose(const Tr3Home *home,int out[4]);
 int tr3_home_flare_lights(const Tr3Home *home,const int (**out)[7]);
 unsigned tr3_home_item_count(const Tr3Home *home);
@@ -50,7 +54,17 @@ int tr3_home_inventory_count(const Tr3Home *home,int object);
 int tr3_home_inventory_select(Tr3Home *home,int object);
 int tr3_home_inventory_requested(const Tr3Home *home);
 void tr3_home_inventory_cancel(Tr3Home *home);
+int tr3_home_music(Tr3Home *h,int resume);
+int tr3_home_flipped(const Tr3Home *h);
+void tr3_home_set_perspective(Tr3Home *home,int perspective);
 int tr3_home_completed(const Tr3Home *home);
+int tr3_home_cinematic_init(Tr3Home *home,Tr3Level *level,int angle);
+int tr3_home_cinematic_step(Tr3Home *home,int frame,int lens[2]);
+void tr3_home_statistics(const Tr3Home *home,Tr3Statistics *out);
+void tr3_home_carry(const Tr3Home *home,Tr3Carry *out);
+void tr3_home_restore_carry(Tr3Home *home,const Tr3Carry *carry,int campaign);
+int tr3_home_hit_pose(const Tr3Home *home,int *animation,int *frame);
+int tr3_home_weapon_ammo(const Tr3Home *home);
 typedef struct {
     int object,room,x,y,z,yaw,state,goal,animation,frame,timer,flags,status,active,once,open,other_room;
     const uint8_t *door_sectors[4];
@@ -63,6 +77,9 @@ typedef struct {
 } Tr3HomeItem;
 void tr3_home_object_point(const Tr3HomeItem *item,int point[3]);
 int tr3_home_enable_world(Tr3Home *home);
+void tr3_home_start_jungle(Tr3Home *home);
+int tr3_home_back_gun(const Tr3Home *home,int out[12]);
+int tr3_home_gun_type(const Tr3Home *home);
 int tr3_home_gun_pose(const Tr3Home *home,int arm,int out[9]);
 int tr3_home_impact_sparks(const Tr3Home *home,const Tr3Spark **out);
 typedef struct {int x,y,z;int16_t pitch,yaw,roll,room,object,next,active,speed,fall,frame,bounces,shade,direction,pad;} Tr3GunShell;
@@ -75,6 +92,7 @@ void *tr3_home_effect_slots(Tr3Home *home);
 void *tr3_home_effect_records(Tr3Home *home);
 int tr3_home_world_sounds(const Tr3Home *home,const Tr3HomeSound **out);
 const Tr3HomeItem *tr3_home_item(const Tr3Home *home,unsigned index);
+int tr3_home_monkey_pose(const Tr3Home *home,unsigned index,int out[3]);
 int tr3_home_init(Tr3Home *home,Tr3Level *level);
 void tr3_home_step(Tr3Home *home,unsigned keys);
 const uint8_t *tr3_home_frame(const Tr3Home *home);
@@ -90,4 +108,7 @@ typedef struct {int xyz[3][3],colour,flip,sprite,room;} Tr3FishTriangle;
 int tr3_home_fish(const Tr3Home *home,unsigned item,Tr3FishTriangle out[24]);
 int tr3_home_frame_bound(const Tr3Home *home,int offset);
 
+int tr3_save_info(const char *path);
+int tr3_save_write(const char *path,int index,const Tr3Home *home,const void *extra,size_t extra_size);
+int tr3_save_load(const char *path,int index,Tr3Home *home,void *extra,size_t extra_size);
 #endif

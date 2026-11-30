@@ -9,6 +9,7 @@
 #include "tr3_effect_slots.h"
 #endif
 #include "tr3_steam.h"
+static int home_effects_restoring;
 static Tr3Spark home_sparks[192];static unsigned home_spark_cursor;
 static void home_spark_event(void *user,const Tr3Spark *sparks,int count){(void)user;for(int i=0;i<count;i++)*tr3_spark_allocate(home_sparks,&home_spark_cursor)=sparks[i];}
 static int home_water_sprite=-1,home_splash_cooldown;
@@ -19,6 +20,7 @@ static void home_light_event(void *user,const int v[7]){
 static Tr3Ripple home_ripples[16];static Tr3Splash home_splashes[4];
 static void home_before_camera(void *user){(void)user;home_hair_update();}
 static void home_water_event(void *user,const Tr3Home *at,int entry,uint32_t *random){
+    if(entry==2){tr3_water_blood(home_ripples,random,at->x,at->y,at->z);return;}
     (void)user;tr3_water_event(home_splashes,home_ripples,at,entry,visual_tick,&home_splash_cooldown,random);
 }
 static Tr3Bubble home_bubbles_fallback[TR3_EFFECT_COUNT],*home_bubbles;
@@ -41,12 +43,26 @@ static int home_fire_contact(const Tr3Home *at,const Tr3Bubble *b){
     if(abs(dx)>600 || abs(dz)>600 || abs(dy)>3072 || dx*dx+dz*dz>360000)return 0;
     return dy>=tr3_home_frame_bound(at,4) && dy<=tr3_home_frame_bound(at,6)+100;
 }
+/* Owned FlameCollision 46f1e0: directional jet, including its weak tail. */
+static int home_jet_contact(const Tr3Home *at,const Tr3Bubble *b,int length){
+    int x=b->x,z=b->z,x0=0,x1=0,z0=0,z1=0;
+    if(abs(at->x-x)>20480 || abs(at->z-z)>20480)return 0;
+    switch(b->yaw){case -32768:z-=512;x0=-256;x1=256;z1=length;break;case -16384:x-=512;x1=length;z0=-256;z1=256;break;case 16384:x+=512;x0=-length;z0=-256;z1=256;break;case 0:z+=512;x0=-256;x1=256;z0=-length;break;}
+    return at->x>=x+x0 && at->x<=x+x1 && at->z>=z+z0 && at->z<=z+z1 && at->y+tr3_home_frame_bound(at,4)<=b->y+128 && at->y+tr3_home_frame_bound(at,6)>=b->y-384;
+}
 static void home_frame_event(void *user,Tr3Home *at,int phase,int index,uint32_t *random){
     (void)user;Tr3Hair rng={0};rng.random=*random;
+    if(phase==TR3_FRAME_CLEANUP){for(int i=home_fx.active.head,next;i>=0;i=next){next=home_fx.active.next[i];Tr3Bubble *b=home_bubbles+i;if(b->object!=329 || b->shade>=0)home_fx_kill(i);}for(int i=0;i<1024;i++)home_fire_fx[i]=-1;return;}
     if(phase==TR3_FRAME_BEGIN){tr3_dynamic_count=0;at->hit=0;return;}
     if(phase==TR3_FRAME_BEFORE_LARA){if(home_splash_cooldown>0)--home_splash_cooldown;return;}
     if(phase==TR3_FRAME_ITEM){
         const Tr3HomeItem *p=tr3_home_item(at,(unsigned)index);if(!p)return;
+        if(p->object==305){
+            if(abs(at->x-p->x)>16384 || abs(at->y-p->y)>16384 || abs(at->z-p->z)>16384)return;
+            unsigned a=((unsigned)p->yaw>>3)&8190;
+            if(!((visual_tick*4)&12))tr3_waterfall_mist(home_sparks,&home_spark_cursor,&rng,p->x+(tr3_visual_trig[a]*544>>12),p->y,p->z+(tr3_visual_trig[a+1]*544>>12),p->yaw>>4,home_water_sprite);
+            *random=rng.random;Tr3HomeSound sound={79,p->room,p->x,p->y,p->z,0};if(at->sound_sink)at->sound_sink(at->sound_user,&sound,random);return;
+        }
         if(p->object==336){
             if(p->visual_active && !((visual_tick*4)&31) && abs(at->x-p->x)<=16384 && abs(at->z-p->z)<=16384)
                 tr3_steam_spark(tr3_spark_allocate(home_sparks,&home_spark_cursor),&rng,p->x,p->y,p->z,home_water_sprite);
@@ -59,7 +75,7 @@ static void home_frame_event(void *user,Tr3Home *at,int phase,int index,uint32_t
         }
         int id=home_fire_fx[index];
         if(!p->visual_active){if(id>=0){home_fx_kill(id);home_fire_fx[index]=-1;}return;}
-        if(id<0){id=tr3_effect_slot_create(&home_fx);if(id<0)return;home_fire_fx[index]=id;home_fx.object[id]=329;Tr3Bubble *b=home_bubbles+id;b->x=p->x;b->y=p->y;b->z=p->z;b->room=(int16_t)p->room;b->yaw=(int16_t)p->yaw;b->object=329;b->frame=(int16_t)(p->object==331);b->shade=0;b->flags=0x4210;}
+        if(id<0){id=tr3_effect_slot_create(&home_fx);if(id<0)return;home_fire_fx[index]=id;home_fx.object[id]=329;Tr3Bubble *b=home_bubbles+id;b->x=p->x;b->y=p->y;b->z=p->z;b->room=(int16_t)p->room;b->yaw=(int16_t)p->yaw;b->object=329;b->frame=(int16_t)(p->object==333?3:p->object==331);b->shade=b->counter=b->flag=0;b->flags=0x4210;}
         return;
     }
     if(phase==TR3_FRAME_EFFECTS){
@@ -81,11 +97,14 @@ static void home_frame_event(void *user,Tr3Home *at,int phase,int index,uint32_t
                     if(at->sound_sink)at->sound_sink(at->sound_user,&sound,random);
                     at->health=(int16_t)(at->health-7);at->hit=1;return;
                 }
-                tr3_fire_emitter(home_sparks,&home_spark_cursor,&rng,b->x,b->y,b->z,b->yaw,b->frame,visual_tick*4,at->x,at->z,home_water_sprite);
+                int jet_length=0;
+                if(b->frame==3)jet_length=tr3_flame_jet(home_sparks,&home_spark_cursor,&rng,b,visual_tick*4,at->x,at->z,home_water_sprite,start_level);
+                else tr3_fire_emitter(home_sparks,&home_spark_cursor,&rng,b->x,b->y,b->z,b->yaw,b->frame,visual_tick*4,at->x,at->z,home_water_sprite);
                 /* 46fa0c: the sound follows particle/light randomness. */
                 *random=rng.random;Tr3HomeSound sound={150,b->room,b->x,b->y,b->z,0};
                 if(at->sound_sink)at->sound_sink(at->sound_user,&sound,random);rng.random=*random;
                 if(b->shade)--b->shade;
+                else if(b->frame==3){if(!at->burning && jet_length && home_jet_contact(at,b,jet_length)){if(b->counter<18){at->health=(int16_t)(at->health-5);at->hit=1;}else home_lara_burn(at);}}
                 else if(b->frame!=1 && home_fire_contact(at,b)){
                     at->health=(int16_t)(at->health-5);at->hit=1;
                     int dx=at->x-b->x,dz=at->z-b->z;
@@ -116,12 +135,15 @@ static void home_effects_init(void){
     home_bubbles=tr3_home_effect_records(&home);if(!home_bubbles)home_bubbles=home_bubbles_fallback;
     memset(home_light_phase,0,sizeof home_light_phase);tr3_dynamic_count=0;home_spark_cursor=0;
     memset(home_ripples,0,sizeof home_ripples);memset(home_splashes,0,sizeof home_splashes);home_water_sprite=-1;home_splash_cooldown=0;
-    memset(home_bubbles,0,TR3_EFFECT_COUNT*sizeof *home_bubbles);tr3_effect_slots_init(&home_fx);for(int i=0;i<1024;i++)home_fire_fx[i]=-1;memset(home_sparks,0,sizeof home_sparks);
+    if(!home_effects_restoring){memset(home_bubbles,0,TR3_EFFECT_COUNT*sizeof *home_bubbles);tr3_effect_slots_init(&home_fx);}for(int i=0;i<1024;i++)home_fire_fx[i]=-1;memset(home_sparks,0,sizeof home_sparks);
     for(unsigned i=0;i<level->sequences.count;i++){const uint8_t *p=level->sequences.data+8*i;if(tr3_u32(p)==296)home_water_sprite=tr3_i16(p+6);}
+}
+static void home_spark_extras(void *user,Tr3Spark *s){
+    Tr3Home *at=user;int n=s->extras&7;for(int i=0;i<n;i++){tr3_home_shiva_explosion(at,s->x,s->y,s->z,n-1,(int8_t)s->dynamic);s->dynamic=255;}
 }
 static void home_effects_tick(void){
     int wind[2]={(tr3_visual_trig[home_hair.wind_angle]*home_hair.wind)>>12,(tr3_visual_trig[home_hair.wind_angle+1]*home_hair.wind)>>12};
-    for(int i=0;i<192;i++)tr3_spark_tick(home_sparks+i,wind,home_water_sprite);
+    for(int i=0;i<192;i++)tr3_spark_tick_extra(home_sparks+i,wind,home_water_sprite,home_spark_extras,&home);
     tr3_splash_tick(home_splashes);tr3_ripple_tick(home_ripples);
 }
 static void home_flare_draw(int index){

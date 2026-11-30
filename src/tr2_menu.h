@@ -14,4 +14,5 @@ int tr2_menu_available(void);
 int tr2_menu_style(TombLauncherStyle *style);
 void tr2_menu_style_free(TombLauncherStyle *style);
 int tr2_menu_run(const Tr2MenuHost *host,int argc,char **argv);
+enum { TR2_MENU_RETURN_TO_SELECTOR=2 };
 #endif

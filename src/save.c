@@ -51,7 +51,7 @@ static void gym_state(Stream *s,TombGym *g){
  if(s->mode==2 && s->version<15)g->last_music_trigger=g->current_track;
 }
 #define FIELD(v,f) chunk(s,&(v)->f,sizeof (v)->f)
-static void state(Stream *s,TombPlaytest *p,TombObjects *w,TombFollowCamera *c,TombInventory *baseline){
+static void player_prefix(Stream *s,TombPlaytest *p){
  FIELD(p,ledge);FIELD(p,static_hit);FIELD(p,lara);FIELD(p,movement);FIELD(p,terrain);
  FIELD(p,animation.move_angle);FIELD(p,animation.fall_override);FIELD(p,animation.weapon_status);
  FIELD(p,collision.walk.move_angle);FIELD(p,collision.front_floor);FIELD(p,collision.front_type);FIELD(p,collision.lean);
@@ -66,6 +66,9 @@ static void state(Stream *s,TombPlaytest *p,TombObjects *w,TombFollowCamera *c,T
  if(s->version>=6)FIELD(p,gameplay_options);
  if(s->version>=8){FIELD(p,spasm_ticks);FIELD(p,spasm_effect);}
  if(s->version>=9)chunk(s,&p->shooter,s->version<10?offsetof(TombShooter,dual):sizeof p->shooter);
+}
+static void state(Stream *s,TombPlaytest *p,TombObjects *w,TombFollowCamera *c,TombInventory *baseline){
+ player_prefix(s,p);
  if(s->version>=12){FIELD(p,tps_slope_jump);FIELD(p,tps_drop_yaw_offset);}
  if(s->version>=11){FIELD(p,swim_override);FIELD(p,swim_jump_held);FIELD(p,swim_tap_ticks);}
  if(s->version>=13)FIELD(p,fps_shot_held);
@@ -110,6 +113,12 @@ static unsigned char *read_file(const char *path,Header *h){
  if(fread(h,sizeof *h,1,f)!=1 || memcmp(h->magic,"TOMBSV1",8) || (h->version!=1 && h->version!=2 && h->version!=3 && h->version!=4 && h->version!=5 && h->version!=6 && h->version!=7 && h->version!=8 && h->version!=9 && h->version!=10 && h->version!=11 && h->version!=12 && h->version!=13 && h->version!=14 && h->version!=15 && h->version!=16) || (h->layout!=layout((int)h->version) && h->layout!=layout_variant((int)h->version,1)) || h->level>19 || !h->bytes || h->bytes>SAVE_LIMIT){fclose(f);return NULL;}
  unsigned char *data=malloc(h->bytes);if(!data){fclose(f);return NULL;}
  int ok=fread(data,1,h->bytes,f)==h->bytes && fgetc(f)==EOF && hash(data,h->bytes)==h->checksum;fclose(f);if(!ok){free(data);return NULL;}return data;
+}
+int tomb_save_info(const char *path,int *mode){
+ Header h;unsigned char *data=read_file(path,&h);if(!data)return -1;
+ TombPlaytest p={0};Stream s={data,0,h.bytes,2,1,(int)h.version};player_prefix(&s,&p);free(data);
+ if(!s.ok || p.shooter.mode<TOMB_MODE_ORIGINAL || p.shooter.mode>TOMB_MODE_VR)return -1;
+ if(mode)*mode=p.shooter.mode;return (int)h.level;
 }
 int tomb_save_level(const char *path){Header h;unsigned char *data=read_file(path,&h);if(!data)return -1;free(data);return (int)h.level;}
 static int write_state(const char *path,int number,const TombPlaytest *p,const TombObjects *w,const TombFollowCamera *c,const TombInventory *baseline){

@@ -1,5 +1,6 @@
 /* Original PC chase-camera geometry: 417ca3, 41a641, 41a0be, 41743c.
    Kept private to TR3: the DOS camera has different obstruction rules. */
+#include "tr3_camera_bounce.h"
 typedef struct {int x,y,z,room;} HomeCameraPoint;
 /* Control functions set these before animation/collision changes Lara's state. */
 static void camera_control(Tr3Home *h){
@@ -31,6 +32,7 @@ static void camera_control(Tr3Home *h){
     case 76:case 77:case 78:case 82:case 83:if(h->health>0)p[1]=1820;break;
     default:break;
     }
+    if(h->level->home_world && ((HomeWorld *)h->level->home_world)->shiva_lara_extra){p[0]=30940;p[1]=-4550;p[4]=1;}
     h->camera_control_valid=1;
 }
 static Sector camera_sector(const Tr3Home *h,HomeCameraPoint p){
@@ -136,6 +138,7 @@ static void camera_chase(Tr3Home *h,int reset){
     ideal=(HomeCameraPoint){h->ideal[0],h->ideal[1],h->ideal[2],h->ideal_room};
     int snap=reset || (w && w->enabled && w->fixed_return);
     for(int i=0;i<3;i++)h->eye[i]=snap?h->ideal[i]:h->eye[i]+(h->ideal[i]-h->eye[i])/(combat?8:h->camera_control[3]);
+    if(w && w->enabled && !reset){tr3_camera_bounce(h->eye,h->target,&w->camera_bounce,&w->control_random);target.x=h->target[0];target.y=h->target[1];target.z=h->target[2];}
     eye=(HomeCameraPoint){h->eye[0],h->eye[1],h->eye[2],ideal.room};
     s=camera_sector(h,eye);
     if(!camera_clear(s,eye.y)){

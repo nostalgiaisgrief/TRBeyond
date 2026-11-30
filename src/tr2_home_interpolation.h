@@ -12,7 +12,7 @@ static void render_begin_entry(size_t index,const Tr2Actor *a,int id){
     if(id==80 && tr2_word(a->yaw-render_entry->root.yaw)==-32768)
         render_entry->pose.reset=render_entry->root.reset=1;
     render_entry->root.yaw=a->yaw;
-    glLoadIdentity();glTranslated(a->x,a->y,a->z);glRotated(a->yaw*(360.0/65536),0,1,0);glRotated(a->pitch*(360.0/65536),1,0,0);glRotated(a->control.roll*(360.0/65536),0,0,1);
+    glLoadIdentity();glTranslated(a->x,a->y,a->z);glRotated(tr2_word(a->yaw+(index==0 && tr2_shooter.mode?tr2_shooter.drop_yaw:0))*(360.0/65536),0,1,0);glRotated(a->pitch*(360.0/65536),1,0,0);glRotated(a->control.roll*(360.0/65536),0,0,1);
     render_matrix(&render_entry->root,0,-1,id);
     if(shadow_size(id)){
         memcpy(render_entry->bounds[0],render_entry->bounds[1],sizeof render_entry->bounds[0]);
@@ -30,7 +30,7 @@ static void render_begin_entry(size_t index,const Tr2Actor *a,int id){
 static void render_capture_model(const Tr2Actor *a,int id,uint64_t mask,int track){
     if(a->control.animation<0 || (unsigned)a->control.animation>=level->animations.count)return;
     const uint8_t *animation=level->animations.data+a->control.animation*32;
-    model((unsigned)id,a->control.animation,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,a->yaw*(360.0/65536),mask,a->pitch,a->control.roll,track);
+    model((unsigned)id,a->control.animation,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,tr2_word(a->yaw+(a==&actor && tr2_shooter.mode?tr2_shooter.drop_yaw:0))*(360.0/65536),mask,a->pitch,a->control.roll,track);
 }
 /* Camera records have no shot marker. A step much larger than the travel
    on both sides is a cut, including a stationary camera changing its target. */
@@ -59,6 +59,9 @@ static void render_capture(int advance_hair){
     memcpy(render_lights[1],world.hazards->lights,sizeof render_lights[1]);render_light_count[1]=world.hazards->light_count;
     if(render_tick==1){memcpy(render_lights[0],render_lights[1],sizeof render_lights[0]);render_light_count[0]=render_light_count[1];}
     render_begin_entry(0,&actor,0);render_capture_model(&actor,0,UINT64_MAX,0);
+    memcpy(tps_anchor_track[0],tps_anchor_track[1],sizeof tps_anchor_track[0]);
+    tr2_tps_anchor(level,&actor,tps_anchor_track[1]);
+    if(render_tick==1 || render_entries[0].root.reset)memcpy(tps_anchor_track[0],tps_anchor_track[1],sizeof tps_anchor_track[0]);
     if(advance_hair || !hair_state.ready)braid_update();
     for(unsigned i=0;i<world.count;i++){
         const Tr2Object *o=world.objects+i;if((int)i==level->lara || o->listed_room<0 || o->status==3 || (o->flags&0x8000) || dummy_draw_item(o->id))continue;

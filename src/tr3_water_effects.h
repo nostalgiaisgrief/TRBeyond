@@ -2,6 +2,15 @@
 typedef struct {int x,y,z;uint8_t flags,life,size,init;} Tr3Ripple;
 typedef struct {int16_t x,y,z,vx;int vy;int16_t vz,minx,minz;uint8_t friction,gravity;} Tr3SplashVertex;
 typedef struct {int x,y,z;uint8_t flags,life,pad[2];Tr3SplashVertex v[48];} Tr3Splash;
+/* DoBloodSplat underwater branch 42e2d8 -> 42d110 shares the ripple pool. */
+static void tr3_water_blood(Tr3Ripple pool[16],uint32_t *seed,int x,int y,int z){
+    Tr3Hair rng={0};rng.random=*seed;int size=tr3_hair_random(&rng)&7;
+    for(int i=0;i<16;i++)if(!(pool[i].flags&1)){
+        Tr3Ripple *r=pool+i;r->flags=0x33;r->life=(uint8_t)((tr3_hair_random(&rng)&7)-16);r->init=1;r->size=(uint8_t)size;
+        r->x=x+(tr3_hair_random(&rng)&63)-32;r->y=y;r->z=z+(tr3_hair_random(&rng)&63)-32;break;
+    }
+    *seed=rng.random;
+}
 static void tr3_ripple_create(Tr3Ripple pool[16],Tr3Hair *rng,int x,int y,int z,int size,int flags){
     Tr3Ripple *r=NULL;for(int i=0;i<16;i++)if(!(pool[i].flags&1)){r=pool+i;break;}if(!r)return;
     r->flags=size<0?(flags?19:3):1;if(size<0)size=-size;

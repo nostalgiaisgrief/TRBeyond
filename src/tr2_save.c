@@ -1,3 +1,4 @@
+#include "tr2_shooter.h"
 #include "tr2_world.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +10,7 @@
 /* Versioned native snapshots. Process addresses are never written. Geometry
    is included because doors and movable objects alter collision sectors. */
 typedef struct {uint32_t magic,version,size,checksum,level,objects,rooms,boxes,index;} Header;
-enum { SAVE_VERSION=9 };
+enum { SAVE_VERSION=10 };
 typedef struct {Tr2World world;Tr2Actor actor;Tr2Water water;Tr2Inventory inventory;Tr2Hazards hazards;Tr2Combat combat,start_combat;Tr2Inventory start_inventory;} State;
 static uint32_t hash(const void *data,size_t n){const unsigned char *p=data;uint32_t h=2166136261u;while(n--)h=(h^*p++)*16777619u;return h;}
 static uint32_t identity(const Tr2Level *l){return hash(l->items.data,l->items.count*24)^hash(l->frames.data,l->frames.count*2);}
@@ -23,7 +24,7 @@ static size_t length(const Tr2Level *l,const Tr2World *w){
 static void transfer(unsigned char **p,void *data,size_t n,int load){if(load)memcpy(data,*p,n);else memcpy(*p,data,n);*p+=n;}
 int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *w,const Tr2Actor *a,const Tr2Water *water,const Tr2CampaignTotals *totals){
     if(!l->ai || l->ai->count!=w->count)return 0;
-    size_t n=length(l,w)+sizeof *totals+sizeof l->custom+(1+3*w->count)*sizeof(int);if(n>UINT32_MAX)return 0;unsigned char *data=calloc(1,n),*p=data;if(!data)return 0;
+    size_t n=length(l,w)+sizeof tr2_shooter+sizeof *totals+sizeof l->custom+(1+3*w->count)*sizeof(int);if(n>UINT32_MAX)return 0;unsigned char *data=calloc(1,n),*p=data;if(!data)return 0;
     State s={0};s.world=*w;s.actor=*a;s.water=*water;s.inventory=*w->inventory;s.hazards=*w->hazards;s.combat=*w->combat;s.start_combat=*w->start_combat;s.start_inventory=*w->start_inventory;
     s.world.lara=NULL;s.world.objects=NULL;s.world.level=NULL;s.world.fragments=NULL;s.world.creatures=NULL;s.world.inventory=NULL;s.world.hazards=NULL;s.world.combat=NULL;s.world.start_inventory=NULL;s.world.start_combat=NULL;
     transfer(&p,&s,sizeof s,0);
@@ -37,6 +38,7 @@ int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *
     memcpy(p+sizeof *totals,&l->custom,sizeof l->custom);
     p+=sizeof *totals+sizeof l->custom;
     memcpy(p,&l->ai->head,sizeof(int));memcpy(p+sizeof(int),l->ai->data,3*w->count*sizeof(int));
+    memcpy(data+n-sizeof tr2_shooter,&tr2_shooter,sizeof tr2_shooter);
     Header h={0x32534254,SAVE_VERSION,(uint32_t)n,hash(data,n),identity(l),w->count,l->room_count,l->boxes.count,(unsigned)index};
     char tmp[MAX_PATH];char directory[MAX_PATH];snprintf(directory,sizeof directory,"%s",path);
     char *slash=strrchr(directory,'/'),*backslash=strrchr(directory,'\\');
@@ -49,9 +51,11 @@ int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *
 }
 int tr2_load_save(const char *path,Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Water *water,Tr2CampaignTotals *totals){
     FILE *f=fopen(path,"rb");if(!f)return 0;Header h;size_t n=length(l,w);
-    if(fread(&h,sizeof h,1,f)!=1 || h.magic!=0x32534254 || (h.version<1 || h.version>SAVE_VERSION) || h.size!=n+(h.version>=2?sizeof *totals:0)+(h.version>=7?sizeof l->custom:h.version>=5?offsetof(Tr2Customisation,swim_override):0)+(h.version>=8?(1+3*w->count)*sizeof(int):0) || h.level!=identity(l) || h.objects!=w->count || h.rooms!=l->room_count || h.boxes!=l->boxes.count){fclose(f);return 0;}
+    if(fread(&h,sizeof h,1,f)!=1 || h.magic!=0x32534254 || (h.version<1 || h.version>SAVE_VERSION) || h.size!=n+(h.version>=10?sizeof tr2_shooter:0)+(h.version>=2?sizeof *totals:0)+(h.version>=7?sizeof l->custom:h.version>=5?offsetof(Tr2Customisation,swim_override):0)+(h.version>=8?(1+3*w->count)*sizeof(int):0) || h.level!=identity(l) || h.objects!=w->count || h.rooms!=l->room_count || h.boxes!=l->boxes.count){fclose(f);return 0;}
     unsigned char *data=malloc(h.size),*p=data;if(!data){fclose(f);return 0;}
     int ok=fread(data,h.size,1,f)==1 && fgetc(f)==EOF && hash(data,h.size)==h.checksum;fclose(f);if(!ok){free(data);return 0;}
+    Tr2Shooter shooter={0};if(h.version>=10)memcpy(&shooter,data+h.size-sizeof shooter,sizeof shooter);
+    if(shooter.mode<0 || shooter.mode>1 || shooter.pitch< -14560 || shooter.pitch>14560){free(data);return 0;}
     State s;transfer(&p,&s,sizeof s,1);
     if(s.world.count!=w->count || (s.world.flip_status!=0 && s.world.flip_status!=1) || s.world.vehicle< -1 || (s.world.vehicle>=0 && ((uint32_t)s.world.vehicle>=w->count || (w->objects[s.world.vehicle].id!=14 && w->objects[s.world.vehicle].id!=13 && w->objects[s.world.vehicle].id!=51))) || s.actor.room<0 || (uint32_t)s.actor.room>=l->room_count || (uint32_t)s.actor.control.animation>=l->animations.count){free(data);return 0;}
     if(s.world.vehicle>=0){Tr2Object mounted;memcpy(&mounted,p+s.world.vehicle*sizeof mounted,sizeof mounted);if(mounted.id!=13 && mounted.id!=14){free(data);return 0;}}
@@ -138,7 +142,7 @@ int tr2_load_save(const char *path,Tr2Level *l,Tr2World *w,Tr2Actor *a,Tr2Water 
         l->custom.sidearm=w->inventory->count[135]?1:0;
         if((gun==2 && w->inventory->count[137]) || (gun==3 && w->inventory->count[138]))l->custom.sidearm=gun;
     }
-    free(data);return 1;
+    tr2_shooter=shooter;tr2_shooter.jump_held=tr2_shooter.aim_held=0;if(h.version<10)tr2_tps_level(a);free(data);return 1;
 }
 
 
@@ -153,4 +157,11 @@ int tr2_slot_level(const char *path){
     int ok=fread(&h,sizeof h,1,f)==1 && h.magic==0x32534254 && (h.version>=1 && h.version<=SAVE_VERSION) && (h.index>=1 || h.version>=5) && h.index<256;
     if(ok){ok=!fseek(f,0,SEEK_END) && ftell(f)==(long)(sizeof h+h.size);}
     fclose(f);return ok?(int)h.index:-1;
+}
+
+int tr2_slot_mode(const char *path){
+ FILE *f=fopen(path,"rb");if(!f)return 0;Header h;Tr2Shooter s={0};
+ if(fread(&h,sizeof h,1,f)==1 && h.magic==0x32534254 && h.version>=10 && h.version<=SAVE_VERSION && h.size>=sizeof s && !fseek(f,(long)(sizeof h+h.size-sizeof s),SEEK_SET)){
+  if(fread(&s,sizeof s,1,f)!=1)s.mode=0;
+ }fclose(f);return s.mode==1;
 }

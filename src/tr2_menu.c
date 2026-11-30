@@ -1,3 +1,4 @@
+#include "tr2_shooter.h"
 #include "tr2_transparency.h"
 /* TR2 frontend renderer. Behaviour authority: Tomb2.exe fd9c91d1... .
    The host and Home module own platform and gameplay lifetimes respectively. */
@@ -30,7 +31,7 @@ static char asset_root[MAX_PATH],config_path[MAX_PATH];
 static const Tr2MenuHost *host;
 static Tr2Level *level,*title_level;
 static GLuint textures[256],title_textures[256],title_background;
-static int width=960,height=720,running,menu_mesh_shade;
+static int width=960,height=720,running,menu_mesh_shade,return_to_selector;
 static int title_selection,title_page,title_choice,return_item,return_frame,turning,turn_ticks,ring_exit;
 static int title_music=10,title_effects=10,ring_held_key,title_framerate;
 static int title_resolution;
@@ -386,16 +387,16 @@ static void draw_ring_item(int id,double angle){
     glPopMatrix();menu_mesh_shade=0;
 }
 static const int control_defaults[14]={VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_DELETE,VK_NEXT,VK_SHIFT,VK_MENU,VK_CONTROL,VK_SPACE,VK_OEM_2,VK_NUMPAD0,VK_END,VK_ESCAPE};
-static const int control_alternate[14]={VK_NUMPAD8,VK_NUMPAD2,VK_NUMPAD4,VK_NUMPAD6,VK_NUMPAD7,VK_NUMPAD9,VK_NUMPAD1,VK_ADD,VK_SEPARATOR,VK_NUMPAD3,VK_SUBTRACT,VK_NUMPAD0,VK_NUMPAD5,VK_DECIMAL};
 static const char *control_names[14]={"Run","Back","Left","Right","Step Left","Step Right","Walk","Jump","Action","Draw Weapon","Flare","Look","Roll","Inventory"};
-static int control_keys[14],control_capture=-1,control_layout;
-static int control_valid(int key){return key>0 && key<256 && key!=VK_F5 && key!=VK_F6 && key!=VK_F2 && key!=VK_F3 && key!=VK_F4 && key!=VK_LWIN && key!=VK_RWIN;}
+static int control_keys[14],control_capture=-1,control_layout,game_paused;
+static int control_valid(int key){return key>0 && key<256 && key!='P' && !(key>='1' && key<='9') && key!=VK_RETURN && key!=VK_F5 && key!=VK_F6 && key!=VK_F2 && key!=VK_F3 && key!=VK_F4 && key!=VK_LWIN && key!=VK_RWIN;}
 static int control_matches(int action,int key){
-    if(control_keys[action]==key)return 1;
-    /* Root Key action 0x44d9b0: user first, then default unless a user
-       action claims that default key. Modifier aliases normalize in window_proc. */
-    for(int i=0;i<14;i++)if(control_keys[i]==control_defaults[action])return 0;
-    return control_defaults[action]==key;
+    return control_keys[action]==key;
+}
+static int control_menu_direction(int action,int key){
+    static const int arrows[]={VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT};
+    static const int keypad[]={VK_NUMPAD8,VK_NUMPAD2,VK_NUMPAD4,VK_NUMPAD6};
+    return key==arrows[action] || key==keypad[action];
 }
 static int controls_bind(int row,int key){
     if(!control_valid(key))return 0;for(int i=0;i<14;i++)if(i!=row && control_keys[i]==key)control_keys[i]=control_keys[row];
@@ -409,5 +410,7 @@ static void control_key_name(int key,char text[48]){
     if(key==VK_LEFT || key==VK_RIGHT || key==VK_UP || key==VK_DOWN || key==VK_DELETE || key==VK_NEXT || key==VK_HOME || key==VK_END || key==VK_INSERT || key==VK_PRIOR)flags|=1L<<24;
     if(!GetKeyNameTextA(flags,text,48))text[0]=0;
 }
+#include "tr2_controls.h"
+#include "tr2_tps_controls.h"
 #include "tr2_menu_runtime.h"
 #include "tr2_menu_movie.h"

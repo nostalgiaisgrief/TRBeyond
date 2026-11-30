@@ -35,6 +35,27 @@ static int underwater_contact(Tr3Home *h,int x,int y,int z){
     if(c.mid.floor<0){h->y+=c.mid.floor;h->pitch+=364;}
     return 1;
 }
+#include "tr3_current.h"
+static void water_current(Tr3Home *h,int radius,int ceiling,int negative){
+ HomeWorld *w=h->level->home_world;if(!w || !w->enabled || (!w->current_sink && !w->current_velocity[0] && !w->current_velocity[1]))return;
+ int index=w->current_sink-1;w->current_sink=0;
+ int sink[4],*active=NULL,pos[]={h->x,h->y,h->z};
+ if((unsigned)index<h->level->cameras.count){const uint8_t *raw=h->level->cameras.data+16*index;for(int i=0;i<3;i++)sink[i]=tr3_i32(raw+4*i);sink[3]=tr3_i16(raw+12);active=sink;}
+ HomeContact c={0};c.radius=radius;c.positive=32512;c.negative=negative;c.ceiling=ceiling;c.flags=16;
+ c.old[0]=h->x;c.old[1]=h->y;c.old[2]=h->z;
+ tr3_current_move(pos,w->current_velocity,active);h->x=pos[0];h->y=pos[1];h->z=pos[2];
+ if(!active && !w->current_velocity[0] && !w->current_velocity[1])return;
+ c.facing=(int16_t)tr3_angle(h->z-c.old[2],h->x-c.old[0]);home_contact(h,&c,h->x,h->y+200,h->z,h->room,400);
+ switch(c.type){
+ case 1:if(h->pitch>6370)h->pitch=(int16_t)(h->pitch+364);else if(h->pitch< -6370)h->pitch=(int16_t)(h->pitch-364);else h->fall=0;break;
+ case 8:h->pitch=(int16_t)(h->pitch-364);break;
+ case 16:h->fall=0;break;
+ case 2:h->yaw=(int16_t)(h->yaw+910);break;
+ case 4:h->yaw=(int16_t)(h->yaw-910);break;
+ }
+ if(c.mid.floor<0)h->y+=c.mid.floor;
+ h->x+=c.shift[0];h->y+=c.shift[1];h->z+=c.shift[2];
+}
 static void swim_underwater(Tr3Home *h,unsigned keys){
     int dir=!!(keys&TR3_RIGHT)-!!(keys&TR3_LEFT);
     if(h->state==44){
@@ -43,7 +64,7 @@ static void swim_underwater(Tr3Home *h,unsigned keys){
     else if(h->state==35){
         if(keys&TR3_FORWARD)h->pitch-=182;
     }else if(h->state==66)h->fall=0;
-    else if(h->state==67){/* PickupFlare control has no swimming input. */}
+    else if(h->state==67 || h->state==39 || h->state==40){/* Interaction controls have no swimming input. */}
     else if(keys&TR3_ROLL)set_anim(h,203,-1);
     else{
         if(keys&TR3_FORWARD)h->pitch-=364;
@@ -60,6 +81,7 @@ static void swim_underwater(Tr3Home *h,unsigned keys){
     }
     h->turn=damp_angle(h->turn);h->yaw=(int16_t)(h->yaw+h->turn);
     h->pitch=bounded(h->pitch,-15470,15470);h->roll=bounded(damp_angle(h->roll),-4004,4004);
+    water_current(h,300,400,-400);
     advance(h);h->speed=animation_speed(h);
     int x=h->x,z=h->z,y=h->y;
     h->y-=(sine(h->pitch)*h->fall)>>16;
@@ -96,7 +118,7 @@ static void surface_swim(Tr3Home *h,unsigned keys){
         if(!(keys&held) || (h->state==34 && (keys&TR3_JUMP)))h->goal=33;
         h->dive_count=0;h->fall=bounded(h->fall+8,0,60);
     }
-    h->roll=damp_angle(h->roll);advance(h);
+    h->roll=damp_angle(h->roll);water_current(h,100,100,-128);advance(h);
     int x=h->x,z=h->z;
     h->x+=(sine(h->swim_angle)*h->fall)>>16;h->z+=(sine(h->swim_angle+16384)*h->fall)>>16;
     h->swim_angle=h->yaw+(h->state==47?32768:h->state==48?-16384:h->state==49?16384:0);

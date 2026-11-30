@@ -2,6 +2,7 @@
    PC functions: above-water driver 43e800, animation dispatcher 44d2a0,
    chase target 4198fc and camera orbit 417ca3. Units are original game units. */
 #include "tr3_home.h"
+#include "tr3_poison.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -304,7 +305,7 @@ static void camera(Tr3Home *h,int reset){
     if(w)w->fixed_return=0;
 }
 int tr3_home_init(Tr3Home *h,Tr3Level *l){
-    if(l && l->home_world){HomeWorld *w=l->home_world;w->enabled=0;if(w->original_boxes)l->boxes.data=w->original_boxes;}
+    if(l && l->home_world){HomeWorld *w=l->home_world;if(w->flipped){Tr3Home restore={.level=l};world_flip(&restore);}w->enabled=0;if(w->original_boxes)l->boxes.data=w->original_boxes;}
     if(!l || l->lara<0 || l->animations.count<=103 || !tr3_model(l,315))return 0;
     memset(h,0,sizeof *h);h->level=l;h->sprint_energy=120;
     h->air=1800;h->health=1000;h->run_jump=1;h->sound_random=h->draw_random=0xd371f947u;
@@ -373,12 +374,19 @@ static int ground_vault_contact(Tr3Home *h,int x,int z,const HomeContact *previo
 static int ground_vault(Tr3Home *h,int x,int z){return ground_vault_contact(h,x,z,NULL);}
 #include "tr3_home_traversal.h"
 #include "tr3_home_creature.h"
+#include "tr3_home_monkey.h"
+#include "tr3_home_tiger.h"
+#include "tr3_home_cobra.h"
 #include "tr3_home_quad.h"
 #include "tr3_home_targeting.h"
 #include "tr3_home_gun_spheres.h"
+#include "tr3_home_shiva.h"
 #include "tr3_home_creature_contact.h"
+#include "tr3_home_jungle_hazards.h"
+#include "tr3_home_temple_traps.h"
 #include "tr3_home_guns.h"
 #include "tr3_home_pickups.h"
+#include "tr3_home_water_switch.h"
 #include "tr3_home_keys.h"
 #include "tr3_home_zipline.h"
 #include "tr3_home_blocks.h"
@@ -635,6 +643,7 @@ static int crawl_collision(Tr3Home *h,int angle,int old_x,int old_y,int old_z){
     return 1;
 }
 static void move_lara(Tr3Home *h,unsigned keys){
+    if(h->level->home_world && ((HomeWorld *)h->level->home_world)->shiva_lara_extra){camera_control(h);advance(h);h->health=h->air=-1;camera(h,0);return;}
     int old_x=h->x,old_y=h->y,old_z=h->z;
     if(h->health<=0)h->health=-1; /* LaraControl 44cd3a. */
     if((keys&3)==3)keys|=TR3_ROLL;
@@ -1088,12 +1097,13 @@ static void world_effects(Tr3Home *h){
     if(inventory && inventory->enabled){
         for(int i=inventory->effects.active.head,next;i!=-1;i=next){
             next=inventory->effects.active.next[i];
-            if(inventory->effects.object[i]==366)gun_shell_tick(h,i);
+            if((inventory->effects.object[i]==366 || inventory->effects.object[i]==367))gun_shell_tick(h,i);
             else if(h->frame_sink)h->frame_sink(h->sound_user,h,TR3_FRAME_EFFECTS,i,tr3_home_sound_random(h));
         }
     }
 }
 void tr3_home_step(Tr3Home *h,unsigned keys){
+    int stat_x=h->x,stat_y=h->y,stat_z=h->z;
     HomeWorld *inventory=h->level->home_world;if(inventory && inventory->enabled){keys|=inventory->inventory_keys;inventory->inventory_keys=0;}
     h->bubble_events=0;
     h->sound_count=0;
@@ -1101,6 +1111,8 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
     if(h->frame_sink)h->frame_sink(h->sound_user,h,TR3_FRAME_BEGIN,-1,tr3_home_sound_random(h));
     world_control(h);
     world_effects(h);
+    /* ControlPhase 42034b: wibble advances by four each simulation tick. */
+    if(inventory && inventory->enabled)tr3_poison_tick(&h->health,&h->poison,(inventory->statistics.ticks*4)&255);
     if(h->frame_sink){
         h->frame_sink(h->sound_user,h,TR3_FRAME_BEFORE_LARA,-1,tr3_home_sound_random(h));
     }
@@ -1134,7 +1146,9 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
     int contact_state=h->state,contact_x=h->x,contact_y=h->y,contact_z=h->z;
     move_lara(h,keys);
     world_creature_contacts(h,contact_state,contact_x,contact_y,contact_z);
+    world_jungle_hazard_contacts(h,contact_state,contact_x,contact_y,contact_z);
     world_collisions(h,keys);
+    world_water_switches(h,keys);
     world_pickups(h,keys);
     world_keyholes(h,keys);
     world_zipline_mount(h,keys);
@@ -1149,6 +1163,14 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
     Sector s=actor_sector(h,h->x,h->y,h->z);
     if(s.room>=0)world_triggers(h,s.room);
     if(inventory && inventory->enabled){inventory->camera_defer=0;camera(h,0);}
+    if(inventory && inventory->enabled){
+        uint32_t dx=(uint32_t)(h->x-stat_x),dy=(uint32_t)(h->y-stat_y),dz=(uint32_t)(h->z-stat_z);
+        inventory->statistics.distance+=(uint32_t)sqrt((double)(dx*dx+dy*dy+dz*dz));
+        inventory->statistics.ticks++;
+    }
 }
+#include "tr3_home_cinematic.h"
 
+
+#include "tr3_home_save.h"
 

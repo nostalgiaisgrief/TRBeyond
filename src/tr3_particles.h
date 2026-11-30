@@ -5,7 +5,7 @@ typedef struct {
     int16_t pitch,yaw,roll,room,object,next,active,speed,fall,frame,shade,flags,counter,flag;
 } Tr3Bubble;
 #include "tr3_spark_type.h"
-static void tr3_spark_tick(Tr3Spark *s,const int wind[2],int explosion_sprite){
+static void tr3_spark_tick_extra(Tr3Spark *s,const int wind[2],int explosion_sprite,void (*spawn)(void *,Tr3Spark *),void *user){
     if(!s->on)return;
     if(!(s->flags&1024) || s->start_life>16)--s->start_life;
     if(!s->start_life){s->on=0;return;}
@@ -17,6 +17,7 @@ static void tr3_spark_tick(Tr3Spark *s,const int wind[2],int explosion_sprite){
     if(s->start_life==s->fade_black && (s->flags&2048)){s->dw>>=2;s->dh>>=2;}
     if(s->flags&16)s->rotation=(s->rotation+s->rotation_speed)&4095;
     if(s->flags&512){int brightest=s->r;if(s->g>brightest)brightest=s->g;if(s->b>brightest)brightest=s->b;s->sprite=(uint8_t)(explosion_sprite+(brightest<16?3:brightest<64?2:brightest<96?1:0));}
+    if(spawn && (s->extras&7) && age==(s->extras>>3)){spawn(user,s);s->extras=0;}
     t=(age<<16)/s->life;
     s->vy+=s->gravity;
     if(s->max_y && ((s->vy<0 && s->vy<s->max_y*32) || (s->vy>0 && s->vy>s->max_y*32)))s->vy=s->max_y*32;
@@ -26,6 +27,7 @@ static void tr3_spark_tick(Tr3Spark *s,const int wind[2],int explosion_sprite){
     if(s->flags&256){s->x+=wind[0]>>1;s->z+=wind[1]>>1;}
     s->width=(uint8_t)(s->sw+(((int)s->dw-s->sw)*t>>16));s->height=(uint8_t)(s->sh+(((int)s->dh-s->sh)*t>>16));
 }
+static inline void tr3_spark_tick(Tr3Spark *s,const int wind[2],int explosion_sprite){tr3_spark_tick_extra(s,wind,explosion_sprite,NULL,NULL);}
 static int tr3_bubble_tick(Tr3Bubble *b,const Tr3Home *actor,Tr3Ripple *ripples,Tr3Hair *rng){
     b->yaw+=1638;b->pitch+=2366;b->speed+=b->counter;
     int x=b->x+((3*tr3_hair_sin(b->yaw))>>14),y=b->y-(b->speed>>8),z=b->z+(tr3_hair_sin(b->pitch+16384)>>14);

@@ -1,9 +1,9 @@
 #include "tr3_home_effects_sim.h"
-static void home_water_quad(int sprite,const double p[4][3],const int shade[4]){
+static void home_water_quad(int sprite,const double p[4][3],const int shade[4],int red){
     if(sprite<0 || (unsigned)sprite>=level->sprites.count)return;
     const uint8_t *sp=level->sprites.data+sprite*16;glBindTexture(GL_TEXTURE_2D,textures[tr3_u16(sp)]);
     double u=(sp[2]+.5)/256.,v=(sp[3]+.5)/256.,du=(tr3_u16(sp+4)+1)/65536.-1/256.,dv=(tr3_u16(sp+6)+1)/65536.-1/256.;
-    glBegin(GL_QUADS);for(int i=0;i<4;i++){float c=shade[i]/31.f;glColor3f(c,c,c);glTexCoord2d(u+(i==1 || i==2)*du,v+(i>=2)*dv);glVertex3dv(p[i]);}glEnd();
+    glBegin(GL_QUADS);for(int i=0;i<4;i++){float c=shade[i]/31.f;glColor3f(c,red?0:c,red?0:c);glTexCoord2d(u+(i==1 || i==2)*du,v+(i>=2)*dv);glVertex3dv(p[i]);}glEnd();
 }
 /* DrawGunFlash's local-origin sprite (40cd20, flags 3608383f,
    scale 192/256). The PC path sign-extends the low colour word before
@@ -23,7 +23,8 @@ static void home_effects_draw(void){
     for(int i=0;i<16;i++){
         Tr3Ripple *r=home_ripples+i;if(!(r->flags&1))continue;int size=r->size*4,c=(r->init?r->init:r->life)>>(r->flags&16?2:1),shade[4]={c,c,c,c};
         double p[4][3]={{r->x-size,r->y,r->z-size},{r->x+size,r->y,r->z-size},{r->x+size,r->y,r->z+size},{r->x-size,r->y,r->z+size}};
-        home_water_quad(home_water_sprite+9,p,shade);
+        if(r->flags&32)for(int j=0;j<4;j++)shade[j]=((r->init?r->init:r->life)>>1)&31;
+        home_water_quad(home_water_sprite+((r->flags&32)?0:9),p,shade,(r->flags&32)!=0);
     }
     for(int i=0;i<4;i++){
         Tr3Splash *s=home_splashes+i;if(!(s->flags&1))continue;
@@ -32,7 +33,7 @@ static void home_effects_draw(void){
             for(int side=0;side<8;side++){
                 int next=(side+1)&7,index[4]={side+8,next+8,next,side},a=s->life>>2,b=a-(s->life>>4),shade[4]={a,a,b,b};double p[4][3];
                 for(int j=0;j<4;j++){Tr3SplashVertex *v=s->v+ring*16+index[j];p[j][0]=s->x+(v->x>>4);p[j][1]=s->y+v->y;p[j][2]=s->z+(v->z>>4);}
-                home_water_quad(home_water_sprite+sprite,p,shade);
+                home_water_quad(home_water_sprite+sprite,p,shade,0);
             }
         }
     }

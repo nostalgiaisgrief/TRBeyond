@@ -1,4 +1,5 @@
 #include "tr2_world.h"
+#include "tr2_shooter.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -105,6 +106,7 @@ static int wall(Tr2Actor *a,Tr2Contact *c){
 static int slide(const Tr2Level *l,Tr2Actor *a,Tr2Contact *c){
     int x=c->tilt_x,z=c->tilt_z;if(abs(x)<=2 && abs(z)<=2)return 0;
     int angle=x>2?-16384:x< -2?16384:0;if(z>2 && z>abs(x))angle=-32768;else if(z< -2 && -z>abs(x))angle=0;
+    if(tr2_tps_active(l) && ((Tr2World *)l->world)->lara==a && a->control.current!=24 && a->control.current!=32)a->yaw=tr2_shooter.yaw;
     int delta=tr2_word(angle-a->yaw);shift(a,c);
     int state=(delta>=-16384 && delta<=16384)?24:32;
     if(a->control.current!=state || a->move_angle!=angle){set_anim(l,a,state==24?70:104);a->control.current=a->control.goal=(int16_t)state;a->yaw=tr2_word(angle+(state==32?32768:0));}
@@ -203,6 +205,8 @@ void tr2_ground_tick(const Tr2Level *l,Tr2Actor *a,uint32_t input){
     tr2_ground_control(l,a,input);
     int roll=a->control.roll;a->control.roll=(int16_t)(roll< -182?roll+182:roll>182?roll-182:0);
     int rate=a->control.turn_rate;a->control.turn_rate=(int16_t)(rate< -364?rate+364:rate>364?rate-364:0);a->yaw=tr2_word(a->yaw+a->control.turn_rate);
+    int reverse=tr2_tps_active(l) && ((a->control.current==5 && a->control.animation==0) || (a->control.current==16 && a->control.animation==1)) && !(a->control.flags&8);
+    if(reverse){const uint8_t *gait=l->animations.data+a->control.animation*32;int frame=a->control.frame-1;if(frame<tr2_i16(gait+16))frame=tr2_i16(gait+18);a->control.frame=(int16_t)(frame-1);a->control.goal=a->control.current;}
     if(!tr2_animate(l,a))return;
     for(int i=0;i<a->event_count;i++)if(a->event_kind[i]==6 && a->event_value[i]==0){a->yaw=tr2_word(a->yaw+32768);a->move_angle=tr2_word(a->move_angle+32768);}
     if(fall_scream && a->event_count<16){int i=a->event_count++;a->event_kind[i]=5;a->event_value[i]=30;}

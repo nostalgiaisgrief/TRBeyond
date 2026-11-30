@@ -1,3 +1,4 @@
+#include "shooter_common.h"
 /* Title state machine. The 60 Hz item rules are in tr2_menu_motion.h. */
 #include "tr2_menu_audio.h"
 static int intro_active,intro_skip;
@@ -66,7 +67,7 @@ static enum CampaignScreen campaign_screen;
 #include "save_slots.h"
 static int slots_available,remembered_slot;
 enum { SLOT_ROWS=10 };
-static int slot_levels[TOMB_MANUAL_SLOTS+1],slot_cursor,slot_first,slot_error;
+static int slot_levels[TOMB_MANUAL_SLOTS+1],slot_modes[TOMB_MANUAL_SLOTS+1],slot_cursor,slot_first,slot_error;
 static void slot_path(char path[MAX_PATH],int slot){
  char folder[MAX_PATH];if(movie_test)snprintf(folder,sizeof folder,"build/tr2-slot-test");else snprintf(folder,sizeof folder,"%s/SAVES",asset_root);
  if(slot==TOMB_MANUAL_SLOTS){snprintf(path,MAX_PATH,"%s/autosave.sav",folder);return;}
@@ -84,7 +85,7 @@ static void write_autosave(void){
  if(!write_slot(TOMB_MANUAL_SLOTS))fprintf(stderr,"TR2B could not write autosave\n");
 }
 static int scan_slots(void){
- int first=-1;for(int i=0;i<=TOMB_MANUAL_SLOTS;i++){char path[MAX_PATH];slot_path(path,i);slot_levels[i]=tr2_slot_level(path);if(slot_levels[i]>=(int)level_count)slot_levels[i]=-1;if(slot_levels[i]>=0 && (i==TOMB_MANUAL_SLOTS?autosave_visible():first<0))first=i;}
+ int first=-1;for(int i=0;i<=TOMB_MANUAL_SLOTS;i++){char path[MAX_PATH];slot_path(path,i);slot_levels[i]=tr2_slot_level(path);slot_modes[i]=tr2_slot_mode(path);if(slot_levels[i]>=(int)level_count)slot_levels[i]=-1;if(slot_levels[i]>=0 && (i==TOMB_MANUAL_SLOTS?autosave_visible():first<0))first=i;}
  slots_available=first>=0;return first;
 }
 static int slot_row(int slot,int with_auto){
@@ -176,14 +177,19 @@ static void campaign_overlay(void){
   if(selected)menu_frame(level,textures,176,y-15,288,16,1);
   const char *name=slot_levels[slot]>=0?level_names[slot_levels[slot]]:pc_strings[15];char label[180];
   if(slot==TOMB_MANUAL_SLOTS){snprintf(label,sizeof label,"Autosave - %s",name);name=label;}
-  title_text(y,name,available?0:-1);
+  const char *mode=tps_mode_label(slot_modes[slot]);
+  int name_width=menu_text_width(name),space=280-(slot_levels[slot]>=0?menu_text_width(mode)+8:0);
+  /* Mode names need more room than the original numeric save counter. Keep
+     its column and requester dimensions; fit only overflowing level labels. */
+  glPushMatrix();glTranslatef(180,0,0);if(name_width>space)glScalef((float)space/name_width,1,1);menu_text_at(0,y,name,available?0:-1,0);glPopMatrix();
+  if(slot_levels[slot]>=0)font_text_at(title_level,title_textures,460,y,mode,0,-1);
  }
  if(slot_error)title_text(464,pc_strings[saving?7:13],0);
 }
 static int campaign_input(int key){
  if(campaign_screen==PLAY)return 0;
- int confirm=key==VK_RETURN || control_matches(8,key),back=key==VK_ESCAPE || key==VK_DECIMAL;
- int step=control_matches(0,key)?-1:control_matches(1,key)?1:0;
+ int confirm=key==VK_RETURN || game_match(8,key),back=key==VK_ESCAPE || key==VK_DECIMAL;
+ int step=(control_menu_direction(0,key) || (tr2_shooter.mode && key=='W'))?-1:(control_menu_direction(1,key) || (tr2_shooter.mode && key=='S'))?1:0;
  if(campaign_screen==CUTSCENE || campaign_screen==FINAL_RESULTS || campaign_screen==RESULTS){if(back || confirm)pending_transition=6;return 1;}
  if(campaign_screen==HOME_RESULTS){
   if(back || confirm){launch_level=1;pending_transition=1;}
@@ -192,7 +198,7 @@ static int campaign_input(int key){
  }
  if(death_passport){
   if(back)return 1;
-  if(control_matches(3,key)){campaign_screen=PLAY;title_choice=2;menu_sound(115);return 1;}
+  if(control_menu_direction(3,key)){campaign_screen=PLAY;title_choice=2;menu_sound(115);return 1;}
  }
  if(back){campaign_screen=PLAY;return 1;}
  if(step){
@@ -237,7 +243,7 @@ static void visual_preset_apply(int preset){
 static void settings_save(void){
  if(!config_path[0])return;
  sources_save();
- char value[32],name[32];snprintf(value,sizeof value,"%d",visual_preset);WritePrivateProfileStringA("Display","VisualPreset",value,config_path);
+ char value[32];snprintf(value,sizeof value,"%d",visual_preset);WritePrivateProfileStringA("Display","VisualPreset",value,config_path);
  snprintf(value,sizeof value,"%d",title_music);WritePrivateProfileStringA("Sound","Music",value,config_path);
  snprintf(value,sizeof value,"%d",title_effects);WritePrivateProfileStringA("Sound","Effects",value,config_path);
  snprintf(value,sizeof value,"%d",title_framerate);WritePrivateProfileStringA("Display","FramerateLimit",value,config_path);
@@ -249,8 +255,7 @@ static void settings_save(void){
  snprintf(value,sizeof value,"%d",title_gun_flare_style);WritePrivateProfileStringA("Display","GunFlareStyle",value,config_path);
  snprintf(value,sizeof value,"%d",title_inventory_background);WritePrivateProfileStringA("Display","InventoryBackground",value,config_path);
  snprintf(value,sizeof value,"%d",title_filtering);WritePrivateProfileStringA("Display","TextureFiltering",value,config_path);
- snprintf(value,sizeof value,"%d",control_layout);WritePrivateProfileStringA("Controls","Layout",value,config_path);
- for(int i=0;i<14;i++){snprintf(name,sizeof name,"Key%d",i);snprintf(value,sizeof value,"%d",control_keys[i]);WritePrivateProfileStringA("Controls",name,value,config_path);}
+ control_settings(1);tps_settings(1);
 }
 static void settings_load(void){
  sources_load();
@@ -275,9 +280,7 @@ static void settings_load(void){
  tr2_home_draw_distance(title_draw_distance);
  visual_preset=GetPrivateProfileIntA("Display","VisualPreset",0,config_path);
  if(visual_preset<0 || visual_preset>2 || !visual_preset_matches(visual_preset))visual_preset=-1;
- control_layout=clamp(GetPrivateProfileIntA("Controls","Layout",0,config_path),0,1);
- int valid=1;for(int i=0;i<14;i++){char name[32];snprintf(name,sizeof name,"Key%d",i);control_keys[i]=GetPrivateProfileIntA("Controls",name,control_alternate[i],config_path);if(!control_valid(control_keys[i]))valid=0;for(int j=0;j<i;j++)if(control_keys[j]==control_keys[i])valid=0;}
- if(!valid)memcpy(control_keys,control_alternate,sizeof control_keys);
+ control_settings(0);tps_settings(0);
 }
 static int read_labels(const unsigned char *p,size_t size,size_t *pos,unsigned count,int cypher,char *out,size_t stride,size_t limit){
  if(count>1024 || *pos+count*2+2>size)return 0;const unsigned char *offset=p+*pos;*pos+=count*2;
@@ -392,6 +395,9 @@ static void new_game_input(int back,int up,int down,int sideways,int confirm){
  if(new_game_page==GAMEPLAY){
   if(up || down)gameplay_row=clamp(gameplay_row+down-up,0,GAMEPLAY_COUNT-1);
   if(confirm){new_game_page=gameplay_row==GAMEPLAY_CUSTOMISE?ENHANCEMENTS:STARTING_LEVEL;menu_sound(111);}
+ }else if(new_game_page==MODE){
+  if(up || down)selected_mode=clamp(selected_mode+down-up,0,1);
+  if(confirm){new_game_page=GAMEPLAY;menu_sound(111);}
  }else if(new_game_page==ENHANCEMENTS){
   int last=start_cheats==2?FUN_COUNT:start_cheats==1?CHEAT_COUNT+7:ENHANCEMENT_COUNT;
   enhancement_row=clamp(enhancement_row+down-up,-1,last);
@@ -415,7 +421,7 @@ static void new_game_input(int back,int up,int down,int sideways,int confirm){
    if(gameplay_row==GAMEPLAY_CUSTOMISE)memcpy(launch_weapons,starting_weapons,sizeof launch_weapons);else memset(launch_weapons,0,sizeof launch_weapons);
    launch_options=gameplay_row==GAMEPLAY_CUSTOMISE?selected_options:gameplay_row==GAMEPLAY_QUALITY_OF_LIFE?
        TR2_AUTOSAVE|TR2_CONSISTENT_WEAPONS|TR2_SHOW_LEVEL_NAME:0;
-   launch_level=selected_level;launch_campaign_home=selected_level==0;new_game_page=PASSPORT;title_page=0;return_frame=0;
+   launch_mode=selected_mode;launch_level=selected_level;launch_campaign_home=selected_level==0;new_game_page=PASSPORT;title_page=0;return_frame=0;
    return_item=1;ring_exit=3;ring_held_key=0;menu_sound(111);
   }
  }else if(confirm){new_game_page++;menu_sound(111);}
@@ -435,8 +441,8 @@ static void new_game_draw(void){
  if(role)title_text(top+38,"Singleplayer",0);
  for(int row=0;row<visible;row++){
   int y=top+38+18*(row+role);
-  int enabled=new_game_page==STARTING_LEVEL?level_enabled(row):new_game_page==GAMEPLAY || new_game_page==ENHANCEMENTS || row==0;
-  int selected=new_game_page==STARTING_LEVEL?selected_level:new_game_page==GAMEPLAY?gameplay_row:new_game_page==ENHANCEMENTS?enhancement_row:0;
+  int enabled=new_game_page==STARTING_LEVEL?level_enabled(row):new_game_page==GAMEPLAY || new_game_page==ENHANCEMENTS || (new_game_page==MODE?row<2:row==0);
+  int selected=new_game_page==STARTING_LEVEL?selected_level:new_game_page==GAMEPLAY?gameplay_row:new_game_page==ENHANCEMENTS?enhancement_row:new_game_page==MODE?selected_mode:0;
   const char *name=new_game_page==CAMPAIGN?campaigns[row]:new_game_page==MODE?new_game_modes[row]:new_game_page==GAMEPLAY?new_game_gameplay[row]:level_names[row];
   char option[80];
   if(new_game_page==ENHANCEMENTS){
@@ -476,7 +482,14 @@ static int source_change(int category,int selected){
  if(category==1){tr2_audio_music_root(source_roots[selected]);audio_close();audio_open();audio_title((int)title_track);}
  return source_selected[category]==selected;
 }
+static void control_pause(void){
+ if(!home_playing || campaign_screen!=PLAY || intro_active || tr2_level_world()->cinematic_active || tr2_home_dead())return;
+ game_paused=!game_paused;memset(home_keys,0,sizeof home_keys);control_pad_blocked|=control_pad_raw;control_pad_held=0;
+ tr2_home_interpolation_reset();tr2_audio_pause(game_paused);control_pad_silence();
+}
 static void title_key(int key){
+ if(key=='P' && home_playing){control_pause();return;}
+ if(game_paused){if(key==VK_ESCAPE)control_pause();return;}
  if(intro_active){if(key==VK_ESCAPE || key==VK_RETURN || key==VK_SPACE)intro_skip=1;if(intro_active==2)for(int i=0;i<14;i++)if(control_matches(i,key))intro_skip=1;return;}
  if(campaign_input(key))return;
  if(home_playing){
@@ -485,7 +498,7 @@ static void title_key(int key){
    tr2_quick_weapon(quick_weapon_items[key-'1']);return;
   }
   int shortcut=key==VK_F5 || key==VK_F6;
-  if(shortcut || control_matches(13,key) || key==VK_ESCAPE){
+  if(shortcut || game_match(13,key) || key==VK_ESCAPE){
    if(shortcut && (tr2_level_world()->cinematic_active || tr2_level_finished() || (key==VK_F5 && !current_level)))return;
    scan_slots();if(key==VK_F6 && !slots_available)return;
    open_inventory_ring(shortcut?OPTION_RING:MAIN_RING);
@@ -494,22 +507,27 @@ static void title_key(int key){
   return;
  }
  if(item_busy())return;
- if(title_page==4 && control_capture>=0){if(key==VK_ESCAPE)control_capture=-1;else if(controls_bind(control_capture,key)){control_capture=-1;menu_sound(111);}return;}
- int left=control_matches(2,key),right=control_matches(3,key),up=control_matches(0,key),down=control_matches(1,key),confirm=key==VK_RETURN || control_matches(8,key);
+ if(title_page==4 && control_capture>=0){
+  if(key==VK_ESCAPE)control_capture=-1;
+  else if(controls_mode){if(!tps_layout && control_valid(key)){tps_bind(control_capture,key,0);control_capture=-1;settings_save();menu_sound(111);}}
+  else if(!control_layout && controls_bind(control_capture,key)){control_capture=-1;menu_sound(111);}
+  memset(home_keys,0,sizeof home_keys);return;
+ }
+ int left=control_menu_direction(2,key) || (tr2_shooter.mode && key=='A'),right=control_menu_direction(3,key) || (tr2_shooter.mode && key=='D'),up=control_menu_direction(0,key) || (tr2_shooter.mode && key=='W'),down=control_menu_direction(1,key) || (tr2_shooter.mode && key=='S'),confirm=key==VK_RETURN || game_match(8,key);
  if(death_passport){
   if(title_choice==2 && left && slots_available){title_choice=0;menu_sound(115);}
   else if(title_choice==2 && confirm){title_page=0;return_frame=29;return_item=1;ring_exit=2;menu_sound(111);}
   return;
  }
- if(new_game_page){new_game_input(key==VK_ESCAPE || key==VK_DECIMAL,up,down,right-left,confirm);return;}
- if(key==VK_ESCAPE || key==VK_DECIMAL || (home_session && control_matches(13,key))){if(title_page){return_frame=title_page==1 && title_choice==2?29:0;title_page=0;return_item=1;ring_held_key=0;menu_sound(112);}else if(home_session){ring_exit=4;ring_held_key=0;menu_sound(112);}return;}
+ if(new_game_page){new_game_input(key==VK_ESCAPE || key==VK_DECIMAL || game_match(13,key),up,down,right-left,confirm);return;}
+ if(key==VK_ESCAPE || key==VK_DECIMAL || game_match(13,key)){if(title_page){return_frame=title_page==1 && title_choice==2?29:0;title_page=0;return_item=1;ring_held_key=0;menu_sound(112);}else if(home_session){ring_exit=4;ring_held_key=0;menu_sound(112);}return;}
  if(!title_page){
   if(home_session && !lock_ring && (up || down)){
    int next=game_ring==MAIN_RING?(up?KEY_RING:OPTION_RING):((game_ring==KEY_RING && down) || (game_ring==OPTION_RING && up)?MAIN_RING:game_ring);
    if(next!=game_ring && (next!=KEY_RING || owned_count[1])){ring_memory[game_ring]=title_selection;ring_target=next;ring_switch=1;switch_pitch=up?1:-1;ring_held_key=0;menu_sound(112);return;}
   }
   if(left || right){if(ring_count()<2)return;title_selection=(title_selection+(right?ring_count()-1:1))%ring_count();turn_ticks=24;turning=1;ring_held_key=key;menu_sound(108);}
-  else if(confirm && !title_disabled(ring_id(title_selection))){title_choice=0;title_page=ring_id(title_selection)==153?7:ring_id(title_selection)==121?8:home_session && game_ring!=OPTION_RING?9:title_selection==0?1:title_selection==1?4:title_selection==4?(home_session?CHEATS_PAGE:5):3;if(title_page==CHEATS_PAGE){ingame_cheats=0;title_choice=-1;}menu_sound(ring_selection_sound(ring_id(title_selection)));}
+  else if(confirm && !title_disabled(ring_id(title_selection))){title_choice=0;title_page=ring_id(title_selection)==153?7:ring_id(title_selection)==121?8:home_session && game_ring!=OPTION_RING?9:title_selection==0?1:title_selection==1?4:title_selection==4?(home_session?CHEATS_PAGE:5):3;if(title_page==4 && home_session)controls_mode=tr2_shooter.mode;if(title_page==CHEATS_PAGE){ingame_cheats=0;title_choice=-1;}menu_sound(ring_selection_sound(ring_id(title_selection)));}
  }else if(title_page==1){
   if((left || up) && title_choice>0){title_choice--;menu_sound(115);}else if((right || down) && title_choice<2){title_choice++;menu_sound(115);}
   else if(confirm && title_choice==0)open_slots(0);
@@ -552,7 +570,7 @@ static void title_key(int key){
   }else if(confirm && title_choice>CHEAT_COUNT){tr2_level_give(tr2_weapon_items[title_choice-CHEAT_COUNT-1]);inventory_refresh();menu_sound(114);}
   else if(confirm && can_skip){title_page=0;return_item=1;ring_exit=CLOSE_FOR_SKIP;ring_held_key=0;menu_sound(111);}
  }else if(title_page==5){
-  if(confirm){memset(launch_weapons,0,sizeof launch_weapons);launch_options=0;launch_level=0;launch_campaign_home=0;title_page=0;return_item=1;ring_exit=3;ring_held_key=0;menu_sound(111);}
+  if(confirm){memset(launch_weapons,0,sizeof launch_weapons);launch_options=0;launch_mode=0;launch_level=0;launch_campaign_home=0;title_page=0;return_item=1;ring_exit=3;ring_held_key=0;menu_sound(111);}
  }else if(title_page==7){
   int count=home_session?10:14;
   if(up || down){title_choice=(title_choice+(down?1:count-1))%count;menu_sound(108);}
@@ -582,9 +600,21 @@ static void title_key(int key){
   if(up || down){title_choice=1-title_choice;menu_sound(108);}
   if(left || right){int *value=title_choice?&title_effects:&title_music;*value=clamp(*value+(right?1:-1),0,10);if(home_session)tr2_audio_volume(title_music,title_effects);settings_save();menu_sound(108);}
  }else if(title_page==4){
-  if(up && title_choice>0)title_choice--;if(down && title_choice<13)title_choice++;
-  if(left || right){control_layout=1-control_layout;settings_save();}
-  if(confirm && control_layout)control_capture=title_choice;
+  if(title_choice<0 && (left || right)){controls_mode=!controls_mode;return;}
+  if(controls_mode){
+   if(up || down)title_choice=clamp(title_choice+down-up,-1,tps_rows()-1);
+   if(title_choice==0 && (left || right || confirm))tps_layout=!tps_layout;
+   else if(title_choice==1 && (left || right || confirm))tps_aim[tps_layout]=!tps_aim[tps_layout];
+   else if(title_choice>=2 && title_choice<(tps_layout?14:12) && confirm){control_capture=(tps_layout?tps_pad_rows:tps_key_rows)[title_choice-2];control_pad_blocked|=control_pad_raw;control_pad_held=0;}
+   else if(tps_layout && title_choice>=14 && (left || right || confirm)){
+    int *values[]={&tps_vibration,&tps_sensitivity,&tps_invert,&tps_move_deadzone,&tps_look_deadzone},row=title_choice-14;
+    if(row==0 || row==2)*values[row]=!*values[row];else *values[row]=clamp(*values[row]+(left?-5:5),row==1?5:0,row>=3?95:100);
+   }settings_save();return;
+  }
+  if(up && title_choice> -1)title_choice--;if(down && title_choice<control_rows()-1)title_choice++;
+  if(title_choice==0 && (left || right || confirm)){control_layout=!control_layout;settings_save();}
+  else if(control_layout && title_choice==15 && (left || right || confirm)){control_vibration=!control_vibration;if(!control_vibration)control_pad_silence();settings_save();}
+  else if(confirm && title_choice>0){control_capture=title_choice-1;control_pad_blocked|=control_pad_raw;control_pad_held=0;}
  }
 }
 static double inventory_time_fraction;
@@ -624,7 +654,7 @@ static void menu_tick(double dt){
   }
   if(!return_item && (ring_exit==1 || ring_exit==4 || ring_exit==5 || ring_exit==6 || ring_exit==7 || ring_exit==CLOSE_FOR_SKIP)){
    ring_open=fmax(0,ring_open-1.0/32);if(ring_open<=0){
-    if(ring_exit==1 && !home_session)running=0;
+    if(ring_exit==1 && !home_session){return_to_selector=1;running=0;}
     else if(ring_exit==CLOSE_FOR_SKIP){tr2_level_skip();pending_transition=2;}
     else pending_transition=ring_exit==7?4:ring_exit==6?1:ring_exit==4?2:3;
     break;
@@ -639,7 +669,7 @@ static void menu_tick(double dt){
   }
   int count=ring_count();
   double delta=remainder(title_selection*2*PI/count-title_angle,2*PI);
-  if(count>1 && !turn_ticks && ring_held_key && !title_page && !return_item && !ring_exit && ring_open==1){int direction=control_matches(2,ring_held_key)?1:-1;title_selection=(title_selection+direction+count)%count;delta=direction*2*PI/count;turn_ticks=24;menu_sound(108);}
+  if(count>1 && !turn_ticks && ring_held_key && !title_page && !return_item && !ring_exit && ring_open==1){int direction=(control_menu_direction(2,ring_held_key) || (tr2_shooter.mode && ring_held_key=='A'))?1:-1;title_selection=(title_selection+direction+count)%count;delta=direction*2*PI/count;turn_ticks=24;menu_sound(108);}
   if(turn_ticks){turn_ticks--;title_angle+=turn_ticks?copysign((65536/count/24)*(2*PI/65536),delta):delta;}
   turning=turn_ticks!=0;
   for(int i=0;i<count;i++){int id=ring_id(i),selected=i==title_selection,inspect=selected && title_page;const MenuDescriptor *d=menu_descriptor(id);RingItem *item=ring_items+id;
@@ -738,10 +768,46 @@ static void title_ui(void){
    else value=setting==7?draw_distance_names[title_draw_distance]:setting==8?(title_water_style==2?"PC+PS1":title_water_style==1?"PS1":"PC"):setting==2?resolution_labels[title_resolution]:setting==3?(title_force43?"On":"Off"):setting==6?(title_filtering?"On":"Off"):title_framerate==0?"Off":title_framerate==1?"60":"30";
    snprintf(line,sizeof line,"%s: %s",setting==14?"Texture Effects":setting==13?"Gun / Flare Style":setting==12?"Inventory Background":detail_option_labels[setting],value);menu_text_at(110,y,line,0,0);
   }
+ }else if(title_page==4 && controls_mode){
+  int first=title_choice>10?title_choice-10:0;
+  menu_frame(level,textures,120,95,400,290,1);title_text(118,"Third Person Shooter",title_choice<0?1:0);
+  for(int row=first;row<tps_rows() && row<first+11;row++){
+   char value[48];const char *name;
+   if(!row){name="Controller";snprintf(value,sizeof value,"%s",tps_layout?"Gamepad":"Keyboard and Mouse");}
+   else if(row==1){name="Aim Method";snprintf(value,sizeof value,"%s",tps_aim[tps_layout]?"Lock On":"Free Aim");}
+   else if(row<(tps_layout?14:12)){
+    int action=(tps_layout?tps_pad_rows:tps_key_rows)[row-2];name=tps_layout?(action==11?"Action Alt":control_pad_names[action]):control_names[action];
+    if(control_capture==action)snprintf(value,sizeof value,"?");
+    else if(tps_layout)control_pad_label(tps_pad_keys[action],value);
+    else if(tps_keys[action]==VK_LBUTTON || tps_keys[action]==VK_RBUTTON || tps_keys[action]==VK_MBUTTON)snprintf(value,sizeof value,"%s Mouse",tps_keys[action]==VK_LBUTTON?"Left":tps_keys[action]==VK_RBUTTON?"Right":"Middle");
+    else control_key_name(tps_keys[action],value);
+   }else{
+    const char *names[]={"Vibration","Look Sensitivity","Invert Vertical Look","Movement Deadzone","Look Deadzone"};int values[]={tps_vibration,tps_sensitivity,tps_invert,tps_move_deadzone,tps_look_deadzone},n=row-14;name=names[n];
+    if(n==0 || n==2)snprintf(value,sizeof value,"%s",values[n]?"On":"Off");else snprintf(value,sizeof value,"%d",values[n]);
+   }
+   menu_text_at(135,146+19*(row-first),name,0,0);menu_text_at(330,146+19*(row-first),value,title_choice==row,0);
+  }
+  if(first)title_text(132,"[",0);if(first+11<tps_rows())title_text(356,"]",0);
+  if(control_capture>=0)title_text(377,"Press a control - Escape cancels",0);
  }else if(title_page==4){
-  title_text(190,control_layout?"User Keys":"Default Keys",0);
-  for(int i=0;i<14;i++){char name[48];control_key_name(control_layout?control_keys[i]:control_defaults[i],name);float y=215+(i%7)*15;
-   menu_text_at(i<7?180:400,y,name,control_capture==i?1:0,-1);menu_text_at(i<7?190:410,y,control_names[i],control_layout && title_choice==i,0);}
+  int first=title_choice>10?title_choice-10:0;
+  menu_frame(level,textures,120,95,400,290,1);
+  title_text(118,"Original",title_choice<0?1:0);
+  for(int row=first;row<control_rows() && row<first+11;row++){
+   char value[48];const char *name;int selected=title_choice==row;
+   if(!row){name="Controller";snprintf(value,sizeof value,"%s",control_layout?"Gamepad":"Keyboard");}
+   else if(control_layout && row==15){name="Vibration";snprintf(value,sizeof value,"%s",control_vibration?"On":"Off");}
+   else{name=control_layout?control_pad_names[row-1]:control_names[row-1];
+    if(control_capture==row-1)snprintf(value,sizeof value,"?");
+    else if(control_layout)control_pad_label(control_pad_keys[row-1],value);
+    else control_key_name(control_keys[row-1],value);
+   }
+   menu_text_at(145,146+19*(row-first),name,0,0);
+   menu_text_at(365,146+19*(row-first),value,selected?1:0,0);
+  }
+  if(first>0)title_text(132,"[",0);
+  if(first+11<control_rows())title_text(356,"]",0);
+  if(control_capture>=0)title_text(377,"Press a control - Escape cancels",0);
  }
  glViewport(0,0,width,height);
 }
@@ -764,8 +830,9 @@ static void selector_draw(int current,unsigned available,int w,int h){
  const char *names[]={"Tomb Raider","Tomb Raider II","Tomb Raider III","Tomb Raider: The Last Revelation","Tomb Raider Chronicles"};
  glViewport(0,0,w,h);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);menu_flat();glDisable(GL_BLEND);
  int vw=w,vh=w*3/4;if(vh>h){vh=h;vw=h*4/3;}glViewport((w-vw)/2,(h-vh)/2,vw,vh);
- menu_frame(level,textures,110,175,420,142,1);title_text(194,"Select Game",0);
+ menu_frame(level,textures,110,175,420,178,1);title_text(194,"Select Game",0);
  for(int i=0;i<5;i++)title_text((float)(219+i*18),names[i],available&(1u<<i)?i==current:-1);
+ title_text(327,"Quit",current==5);
 }
 void tr2_menu_root(const char *root){snprintf(asset_root,sizeof asset_root,"%s/Source/TR2/PC",root);snprintf(config_path,sizeof config_path,"%s/Config/TR2/settings.ini",root);for(int s=0;s<2;s++)snprintf(source_roots[s],MAX_PATH,"%s/Source/TR2/%s",root,source_names[s]);}
 int tr2_menu_available(void){
@@ -778,10 +845,20 @@ int tr2_menu_available(void){
 int tr2_menu_style(TombLauncherStyle *style){if(!title_init()){title_close();return 0;}style->context=NULL;style->draw_selector=selector_draw;style->vr_menu_threshold=.672;return 1;}
 void tr2_menu_style_free(TombLauncherStyle *style){title_close();memset(style,0,sizeof *style);}
 static LRESULT CALLBACK title_window(HWND w,UINT msg,WPARAM key,LPARAM info){
+ if(msg==WM_INPUT){
+  RAWINPUT raw;UINT bytes=sizeof raw;
+  if(GetRawInputData((HRAWINPUT)info,RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==sizeof raw && raw.header.dwType==RIM_TYPEMOUSE && tr2_shooter.mode && home_playing && !game_paused && !intro_active && GetActiveWindow()==w && !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)){
+   if(tr2_tps_active(tr2_level_world()->level)){tps_device=0;tr2_tps_mouse(raw.data.mouse.lLastX,raw.data.mouse.lLastY);}
+  }return DefWindowProcA(w,msg,key,info);
+ }
+ if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP || msg==WM_RBUTTONDOWN || msg==WM_RBUTTONUP || msg==WM_MBUTTONDOWN || msg==WM_MBUTTONUP){
+  int k=msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP?VK_LBUTTON:msg==WM_RBUTTONDOWN || msg==WM_RBUTTONUP?VK_RBUTTON:VK_MBUTTON;
+  int down=msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_MBUTTONDOWN;home_keys[k]=(unsigned char)down;if(down)title_key(k);return 0;
+ }
  if(msg==WM_CLOSE){running=0;return 0;}if(msg==WM_SETCURSOR && LOWORD(info)==HTCLIENT){SetCursor(NULL);return TRUE;}
  if(msg==WM_ERASEBKGND)return 1;
  if(msg==WM_PAINT){PAINTSTRUCT p;BeginPaint(w,&p);EndPaint(w,&p);return 0;}
- if(msg==WM_KILLFOCUS){memset(home_keys,0,sizeof home_keys);ring_held_key=0;pad_previous=~0u;return 0;}
+ if(msg==WM_KILLFOCUS){memset(home_keys,0,sizeof home_keys);ring_held_key=0;pad_previous=~0u;control_pad_blocked|=control_pad_raw;control_pad_held=0;control_pad_silence();return 0;}
  if(msg==WM_SYSKEYDOWN && key==VK_F4){running=0;return 0;}
  if(msg==WM_SYSKEYDOWN && key==VK_RETURN && (info&(1L<<29))){if(!(info&(1L<<30)))host->fullscreen(w);return 0;}
  if(msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN){key=(WPARAM)tr2_message_key((int)key,(uint32_t)info);if(key<256)home_keys[key]=1;if(!(info&(1L<<30)))title_key((int)key);return 0;}
@@ -791,11 +868,33 @@ static LRESULT CALLBACK title_window(HWND w,UINT msg,WPARAM key,LPARAM info){
 static int pump(void){
  MSG msg;while(PeekMessageA(&msg,NULL,0,0,PM_REMOVE)){if(msg.message==WM_QUIT)running=0;TranslateMessage(&msg);DispatchMessageA(&msg);}
  RECT r;GetClientRect(host->window,&r);width=r.right>0?r.right:1;height=r.bottom>0?r.bottom:1;
- unsigned buttons=host->buttons?host->buttons():0;unsigned pressed=buttons&~pad_previous;pad_previous=buttons;
- if(GetActiveWindow()!=host->window || IsIconic(host->window))return 0;
- const unsigned bits[]={16,32,1,2,4,8};const int keys[]={control_keys[0],control_keys[1],control_keys[2],control_keys[3],VK_RETURN,VK_ESCAPE};
- if(home_playing && campaign_screen==PLAY){if(pressed&8)title_key(VK_ESCAPE);return 1;}
- for(int i=0;i<6;i++)if(pressed&bits[i]){title_key(keys[i]);ring_held_key=0;}return 1;
+ int focused=GetActiveWindow()==host->window && !IsIconic(host->window);
+ int context=!focused?-1:intro_active?4:game_paused?3:home_playing?1:2;
+ uint64_t pressed=control_pad_poll(focused,context);
+ tps_controller_frame(focused && home_playing && !game_paused && !intro_active && tr2_shooter.mode && tr2_tps_active(tr2_level_world()->level));
+ if(focused && home_playing && !game_paused && !intro_active && tr2_shooter.mode){RECT clip=r;POINT p={0,0};ClientToScreen(host->window,&p);OffsetRect(&clip,p.x,p.y);ClipCursor(&clip);}else ClipCursor(NULL);
+ if(!focused)return 0;
+ if(control_capture>=0 && title_page==4){
+  if(controls_mode?tps_layout:control_layout)for(int code=0;code<TR2_PAD_CODES;code++)if(pressed&(UINT64_C(1)<<code)){
+   if(controls_mode)tps_bind(control_capture,code,1);else control_pad_bind(control_capture,code);control_capture=-1;settings_save();menu_sound(111);break;
+  }
+  return 1;
+ }
+ if(intro_active){if(pressed&((UINT64_C(1)<<SDL_GAMEPAD_BUTTON_EAST)|(UINT64_C(1)<<SDL_GAMEPAD_BUTTON_START)))intro_skip=1;return 1;}
+ if(game_pad_action(pressed,TR2_PAD_PAUSE) && home_playing){control_pause();return 1;}
+ if(game_paused)return 1;
+ if(home_playing && campaign_screen==PLAY){
+  if(game_pad_action(pressed,TR2_PAD_INVENTORY))title_key(VK_ESCAPE);
+  if(tr2_home_dead() && pressed)tr2_home_death_input();return 1;
+ }
+ if(pressed&(UINT64_C(1)<<SDL_GAMEPAD_BUTTON_SOUTH)){title_key(VK_RETURN);ring_held_key=0;}
+ if((pressed&(UINT64_C(1)<<SDL_GAMEPAD_BUTTON_EAST)) || game_pad_action(pressed,TR2_PAD_INVENTORY)){title_key(VK_ESCAPE);ring_held_key=0;}
+ unsigned nav=0;const int codes[]={SDL_GAMEPAD_BUTTON_DPAD_UP,SDL_GAMEPAD_BUTTON_DPAD_DOWN,SDL_GAMEPAD_BUTTON_DPAD_LEFT,SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
+ const int keys[]={VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT};
+ for(int i=0;i<4;i++)if(control_pad_held&(UINT64_C(1)<<codes[i]))nav|=1u<<i;
+ Uint64 now=SDL_GetTicks();int repeat=nav && (nav!=control_pad_repeat || now>=control_pad_repeat_at);
+ if(repeat){control_pad_repeat_at=now+(nav!=control_pad_repeat?350:100);for(int i=0;i<4;i++)if(nav&(1u<<i)){title_key(keys[i]);ring_held_key=0;}}
+ control_pad_repeat=nav;return 1;
 }
 static int capture_image(const char *path){
  unsigned char *p=malloc((size_t)width*height*3);if(!p)return 0;glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,p);
@@ -804,16 +903,16 @@ static int capture_image(const char *path){
 }
 
 static uint32_t home_input(void){
+ if(game_paused)return 0;
  /* A tap is handled on keydown. While held, TR2 polls in number-row order
     and takes the first owned weapon. */
  if(home_playing && campaign_screen==PLAY && !intro_active){
   for(int n=0;n<7;n++)if(home_keys['1'+n] && tr2_quick_weapon(quick_weapon_items[n]))break;
  }
+ if(home_session && tr2_shooter.mode)return tps_input();
  const uint32_t bits[]={TR2_FORWARD,TR2_BACK,TR2_LEFT,TR2_RIGHT,TR2_STEP_LEFT,TR2_STEP_RIGHT,TR2_WALK,TR2_JUMP,TR2_ACTION,32,0x80000,TR2_LOOK,TR2_ROLL,tr2_home_dead()?256u:0u};
  uint32_t input=0;for(int action=0;action<14;action++)for(int key=0;key<256;key++)if(home_keys[key] && control_matches(action,key)){input|=bits[action];break;}
- /* Shared launcher pad provides the same held directional and action buttons. */
- if(pad_previous&16)input|=TR2_FORWARD;if(pad_previous&32)input|=TR2_BACK;
- if(pad_previous&1)input|=TR2_LEFT;if(pad_previous&2)input|=TR2_RIGHT;if(pad_previous&4)input|=TR2_ACTION;
+ input|=control_pad_input();
  if(tr2_home_dead() && (home_keys[VK_ESCAPE] || home_keys[VK_RETURN]))input|=256;
  return input;
 }
@@ -822,7 +921,7 @@ static void begin_level_flow(int index){
  inventory_time_fraction=0;
  tr2_level_sunset(entry_sunset[index]);
  death_passport=0;current_level=index;flow_cursor=flow_after_level[index];flow_track=level_music[index];flow_angle=0x4000;flow_advance=0;
- campaign_screen=PLAY;home_session=home_playing=1;ring_exit=0;
+ campaign_screen=PLAY;home_session=home_playing=1;game_paused=0;ring_exit=0;
  tr2_audio_volume(title_music,title_effects);tr2_audio_level_music(level_music[index]);
 }
 static GLuint loading_picture;
@@ -854,6 +953,7 @@ static int start_campaign_level(int index,int carry,int campaign_home){
  }
  memset(home_keys,0,sizeof home_keys);
  if(!loading_begin(index))return 0;
+ if(!carry)tr2_shooter.mode=launch_mode;
  int loaded=tr2_level_start(asset_root,level_files[index],index,entry_flags[index],entry_item[index],entry_extra[index],campaign_home,carry,launch_options,launch_weapons);loading_end();if(!loaded)return 0;
  memset(launch_weapons,0,sizeof launch_weapons);
  tr2_level_rewards(rewards[index]);begin_level_flow(index);if(launch_options&TR2_AUTOSAVE)write_autosave();return 1;

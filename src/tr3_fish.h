@@ -7,6 +7,12 @@ typedef struct {int16_t angle;uint8_t speed,on;int16_t angle_time,speed_time,xra
 typedef struct {Tr3Fish fish[200];Tr3Shoal shoal[8];} Tr3FishSchool;
 static int fish_random(uint32_t *seed){*seed=*seed*0x41c64e6d+0x3039;return (*seed>>10)&32767;}
 static void fish_setup(Tr3FishSchool *s,int n){static const int16_t ranges[8][3]={{1536,1536,256},{4608,2560,512},{6656,2560,512},{2560,4608,512},{2560,3584,256},{5632,2560,512},{4608,2560,256},{512,512,0}};s->shoal[n].xrange=ranges[n][0];s->shoal[n].zrange=ranges[n][1];s->shoal[n].yrange=ranges[n][2];}
+static void fish_setup_level(Tr3FishSchool *s,int n,int level){
+    fish_setup(s,n);
+    if(level==1 && n==0){s->shoal[n].xrange=2560;s->shoal[n].zrange=5632;s->shoal[n].yrange=768;}
+    /* SetupShoal 4300a4, owned table 4c5570. Temple uses slots 0..2. */
+    if(level==2 && n<3){static const int16_t ranges[3][3]={{1536,1536,512},{1536,4608,512},{1536,7680,1024}};s->shoal[n].xrange=ranges[n][0];s->shoal[n].zrange=ranges[n][1];s->shoal[n].yrange=ranges[n][2];}
+}
 static void fish_init(Tr3FishSchool *s,int n,uint32_t *seed){
     Tr3Shoal *l=s->shoal+n;Tr3Fish *f=s->fish+n;
     f->x=f->y=f->z=f->angle=0;f->speed=(fish_random(seed)&63)+8;f->swim=fish_random(seed)&63;
@@ -29,13 +35,18 @@ static void fish_bounce(Tr3Shoal *l,Tr3Fish *f,int negative,uint32_t *seed){
     int offset=(fish_random(seed)&127)+128;l->angle=f->angle+(negative?-offset:offset);
     l->angle_time=(fish_random(seed)&15)+8;l->speed_time=0;
 }
-static void fish_tick(Tr3FishSchool *s,int n,uint32_t *seed){
+typedef struct {int aggressive,attack,x,y,z,enemy_x,enemy_y,enemy_z,damage,cooldown;void (*blood)(void *,int,int,int,uint32_t *);void *user;} Tr3FishTarget;
+static void fish_tick_target(Tr3FishSchool *s,int n,uint32_t *seed,Tr3FishTarget *target){
     Tr3Shoal *l=s->shoal+n;Tr3Fish *f=s->fish+n;if(!l->on)fish_init(s,n,seed);
+    int attack=target && target->attack;
+    if(target && target->cooldown)target->cooldown--;
+    if(attack){f->angle=l->angle=((-fish_angle(target->enemy_x-target->x-f->x,target->enemy_z-target->z-f->z)-16384)>>4)&4095;l->speed=(fish_random(seed)&63)-64;}
     fish_turn(f,l->angle,120);
     int delta=f->speed-l->speed;
     if(delta< -4)f->speed+=(fish_random(seed)&3)+1;else if(delta>4)f->speed-=(fish_random(seed)&3)+1;
     f->swim=(f->swim+(f->speed>>4))&63;
     int x=f->x-((tr3_visual_trig[f->angle*2]*f->speed)>>13),z=f->z+((tr3_visual_trig[f->angle*2+1]*f->speed)>>13);
+    if(!attack){
     if(z< -l->zrange){z=-l->zrange;fish_bounce(l,f,f->angle<2048,seed);}
     else if(z>l->zrange){z=l->zrange;fish_bounce(l,f,f->angle>3072,seed);}
     if(x< -l->xrange){x=-l->xrange;fish_bounce(l,f,f->angle<1024,seed);}
@@ -51,9 +62,17 @@ static void fish_tick(Tr3FishSchool *s,int n,uint32_t *seed){
         else if(l->speed>140)l->speed+=-48-(fish_random(seed)&31);
         else{l->speed_time=(fish_random(seed)&3)+4;l->speed+=(fish_random(seed)&31)-15;}
     }
+    }
     f->x=x;f->z=z;
     for(int i=0;i<24;i++){
         f=s->fish+8+24*n+i;
+        if(target && target->aggressive){
+            int dx=target->x+f->x-target->enemy_x,dy=target->y+f->y-target->enemy_y,dz=target->z+f->z-target->enemy_z;
+            if(abs(dx)<=256 && abs(dz)<=256 && abs(dy)<=256 && dx*dx+dz*dz<=65536){
+                if(!target->cooldown){if(target->blood)target->blood(target->user,target->x+f->x,target->y+f->y,target->z+f->z,seed);target->cooldown=8;}
+                target->damage+=4;
+            }
+        }
         int angle=((-fish_angle(x-f->x,z-f->z)-16384)>>4)&4095;
         int dx=f->x-x+3072-128*i,dz=f->z-z+128*i-3072;
         fish_turn(f,angle,92+i/2);
@@ -64,7 +83,9 @@ static void fish_tick(Tr3FishSchool *s,int n,uint32_t *seed){
         f->swim=(f->swim+(f->speed>>5)+(f->speed>>4))&63;
         int xx=f->x-((tr3_visual_trig[f->angle*2]*f->speed)>>13),zz=f->z+((tr3_visual_trig[f->angle*2+1]*f->speed)>>13);
         f->x=xx< -32000?-32000:xx>32000?32000:xx;f->z=zz< -32000?-32000:zz>32000?32000:zz;
-        if(abs(f->y-f->target_y)<16)f->target_y=fish_random(seed)%l->yrange;
+        if(abs(f->y-f->target_y)<16)f->target_y=attack?target->enemy_y-target->y+(fish_random(seed)&255):fish_random(seed)%l->yrange;
         f->y+=(f->target_y-f->y)>>4;
     }
 }
+
+static inline void fish_tick(Tr3FishSchool *s,int n,uint32_t *seed){fish_tick_target(s,n,seed,NULL);}

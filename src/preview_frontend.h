@@ -1,3 +1,4 @@
+#include "shooter_common.h"
 #include "new_game_options.h"
 #include "preview_custom.h"
 #include "detail_options.h"
@@ -82,10 +83,11 @@ static int frontend_autosave_visible(int page){return page==0 && (title_mode || 
 static int frontend_slot_count(int page){return TOMB_MANUAL_SLOTS+!!frontend_autosave_visible(page);}
 static int frontend_slot(int page,int row){return frontend_autosave_visible(page)?(row==0?16:row-1):row;}
 static int slot_memory_ready,slot_remembered,slot_manual;
+static int save_modes[17];
 static void refresh_slots(void){
  char path[MAX_PATH];FILETIME newest={0};int latest=0;
  for(int i=0;i<17;i++){
-  save_path(path,i);save_levels[i]=tomb_save_level(path);
+  save_path(path,i);save_modes[i]=-1;save_levels[i]=tomb_save_info(path,save_modes+i);
   if(save_levels[i]>=LEVEL_CHOICE_COUNT || (save_levels[i]>=0 && campaign_selected!=CAMPAIGN_COMBINED && (save_levels[i]>=UB_FIRST_LEVEL)!=campaign_selected))save_levels[i]=-1;
   if(!slot_memory_ready && i<16 && save_levels[i]>=0){
    WIN32_FILE_ATTRIBUTE_DATA data;
@@ -154,7 +156,7 @@ static void frontend_execute(int id){
     strcpy(menu_error,"Could not save game");
    }
   }}
- else if(action==3){if(title_mode)running=0;else frontend_title();}
+ else if(action==3){if(title_mode){return_to_game_selection=1;running=0;}else frontend_title();}
  else level_start_save=0;
 }
 static int customise_page;
@@ -493,6 +495,26 @@ static void frontend_entry(const TombDialogEntry *entry,const char *text,int sel
  if(entry->flags&TOMB_TEXT_CENTRE)ui_text(entry->x,entry->y,text,(unsigned)entry->flags);
  else {double scale=ui_scale();text_aligned((float)((width-640*scale)/2+entry->x*scale),(float)(entry->y*scale),text,(unsigned)entry->flags);}
 }
+/* Keep the DOS requester baseline and centred highlight. Only occupied
+   rows use the requested two-column layout instead of DOS's centred "%s %d". */
+static void frontend_save_entry(const TombDialogEntry *entry,const char *text,int mode){
+ if(mode<0 || mode>3){frontend_entry(entry,text,0);return;}
+ const char *label=tps_mode_label(mode);
+ if(entry->panel_width)frontend_panel(entry," ");
+ double scale=ui_scale();
+ TombTextStyle metrics={0,0,65536,65536,1,6,0};
+ int right_width=tomb_text_width(label,&metrics),available=248-right_width-12;
+ char name[128];snprintf(name,sizeof name,"%s",text);
+ size_t length=strlen(name);
+ if(tomb_text_width(name,&metrics)>available){
+  do{if(length)name[--length]=0;char shortened[132];snprintf(shortened,sizeof shortened,"%s...",name);
+   if(tomb_text_width(shortened,&metrics)<=available || !length){memcpy(name+length,"...",4);break;}
+  }while(length);
+ }
+ float left=(float)(width/2.0-124*scale),right=(float)(width/2.0+124*scale);
+ text_aligned(left,(float)(entry->y*scale),name,TOMB_TEXT_BOTTOM);
+ text_aligned(right-width,(float)(entry->y*scale),label,TOMB_TEXT_BOTTOM|TOMB_TEXT_RIGHT);
+}
 /* Use the original font's horizontal arrows around the mode selector. */
 static void frontend_control_mode(const TombDialogEntry *entry,const char *name,int selected) {
  frontend_entry(entry,name,selected);
@@ -597,7 +619,7 @@ static void frontend_overlay(void){
   if(!slot_menu)frontend_entry(entries,label,0);
   else {
    frontend_entry(entries," ",0);frontend_entry(entries+1,label,0);
-   for(int row=0;row<10 && first+row<frontend_slot_count(page);row++){int n=frontend_slot(page,first+row);char line[96];if(n==16)snprintf(line,sizeof line,"Autosave - %s",save_levels[n]>=0?game_level_name(save_levels[n]):"Empty Slot");else if(save_levels[n]>=0)snprintf(line,sizeof line,"%s",game_level_name(save_levels[n]));else snprintf(line,sizeof line,"- EMPTY SLOT %d -",n+1);frontend_entry(entries+row+2,line,0);}
+   for(int row=0;row<10 && first+row<frontend_slot_count(page);row++){int n=frontend_slot(page,first+row);char line[96];if(n==16)snprintf(line,sizeof line,"Autosave - %s",save_levels[n]>=0?game_level_name(save_levels[n]):"Empty Slot");else if(save_levels[n]>=0)snprintf(line,sizeof line,"%s",game_level_name(save_levels[n]));else snprintf(line,sizeof line,"- EMPTY SLOT %d -",n+1);frontend_save_entry(entries+row+2,line,save_levels[n]>=0?save_modes[n]:-1);}
    if(first>0)ui_text(0,-282,"[",TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM);
    if(first+10<frontend_slot_count(page))ui_text(0,-88,"]",TOMB_TEXT_CENTRE|TOMB_TEXT_BOTTOM);
   }

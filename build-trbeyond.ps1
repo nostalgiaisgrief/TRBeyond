@@ -52,7 +52,7 @@ $sourceNames += 'tr3_home.c','tr3_title.c','tr3_level.c','vr.c','shooter.c','atl
 $sources = $sourceNames | ForEach-Object { Join-Path $PSScriptRoot "src\$_" }
 $sources += (Join-Path $PSScriptRoot 'src/tr2_level.c'),(Join-Path $PSScriptRoot 'src/tr2_menu.c')
 # TR2 object contact, triggers and camera form one dependency graph.
-$tr2Gameplay = @('control','fixed','skeleton','hair','lighting','geometry','animation','contact','object_contact','ground','air','climb','ladder','water','camera','world','home_objects','navigation','inventory','traps','block','boat','snowmobile','hazards','combat','flare','enemy','home','audio','save')
+$tr2Gameplay = @('shooter','control','fixed','skeleton','hair','lighting','geometry','animation','contact','object_contact','ground','air','climb','ladder','water','camera','world','home_objects','navigation','inventory','traps','block','boat','snowmobile','hazards','combat','flare','enemy','home','audio','save')
 $sources += $tr2Gameplay | ForEach-Object { Join-Path $PSScriptRoot "src/tr2_$_.c" }
 & $compiler cc -target x86_64-windows-gnu -std=c11 $optimization -g -Wall -Wextra -Werror -pedantic @sources (Join-Path $PSScriptRoot 'third_party/cJSON/cJSON.c') -lws2_32 -lwinhttp -lwindowscodecs -lole32 @testDefines $versionResource -I (Join-Path $PSScriptRoot 'third_party/SDL3/include') (Join-Path $PSScriptRoot 'third_party/SDL3/lib/SDL3.lib') -lopengl32 -lgdi32 -luser32 -lwinmm -lavrt '-Wl,--subsystem,windows' -o (Join-Path $PSScriptRoot "build\$outputName")
 if ($LASTEXITCODE -ne 0) { throw "Preview compilation failed: $LASTEXITCODE" }

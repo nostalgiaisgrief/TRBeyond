@@ -109,7 +109,7 @@ static void world_flares(Tr3Home *h,unsigned keys){
     if(!f->equipped && ((keys&TR3_FLARE) || f->pending) && !h->hands_busy && !w->pistols.status && w->flare_count && h->health>0){f->equipped=1;f->status=2;f->frame=0;f->pending=0;}
     else if(f->equipped && !f->status && !h->hands_busy && (keys&TR3_FLARE))f->status=3;
     if(!f->equipped)return;
-    if((keys&32) && !f->status && !h->hands_busy && w->pistols_owned){world_flare_spawn(h,0);memset(f,0,sizeof *f);return;}
+    if(((keys&32) || w->gun_request) && !f->status && !h->hands_busy && w->pistols_owned && !(h->state==71 && w->gun_request==4)){world_flare_spawn(h,0);memset(f,0,sizeof *f);return;}
     if(h->health<=0){f->status=0;return;}
     if(f->status==2 || f->status==5){
         if(h->state==67 || h->state==39){world_flare_held(h);f->control=0;f->frame=93;}

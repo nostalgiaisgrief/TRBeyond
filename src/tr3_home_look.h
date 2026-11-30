@@ -43,7 +43,7 @@ static HomeJoint visual_joint_frame(const Tr3Home *h,const uint8_t *f,int joint)
             const uint8_t *a=h->level->animations.data+32*gun[1];int rate=a[4]?a[4]:1;
             const uint8_t *g=h->level->frames.data+tr3_u32(a)+((gun[0]-tr3_i16(a+16))/rate)*a[5]*2+18;
             for(int k=0;k<i;k++)g+=(tr3_u16(g)&0xc000)?2:4;
-            if(!flaring && (i==8 || i==11)){
+            if(!flaring && tr3_home_gun_type(h)!=4 && (i==8 || i==11)){
                 HomeJoint rotation={{{16384,0,0},{0,16384,0},{0,0,16384}},{0,0,0}};
                 joint_rotate(&rotation,1,h->yaw);joint_rotate(&rotation,0,h->pitch);joint_rotate(&rotation,2,h->roll);
                 memcpy(m.r,rotation.r,sizeof m.r);joint_rotate(&m,1,gun[3]);joint_rotate(&m,0,gun[4]);joint_rotate(&m,2,gun[5]);
@@ -55,6 +55,7 @@ static HomeJoint visual_joint_frame(const Tr3Home *h,const uint8_t *f,int joint)
     return m;
 }
 void tr3_home_visual_joint(const Tr3Home *h,int joint,int nearest,int out[12]){
+    Tr3Home pose;if(tr3_home_hit_pose(h,&pose.animation,&pose.frame)){int animation=pose.animation,frame=pose.frame;pose=*h;pose.animation=animation;pose.frame=frame;h=&pose;}
     const uint8_t *a=anim(h),*f=tr3_home_frame(h);int rate=a[4],elapsed=h->frame-tr3_u16(a+16),fraction=rate?elapsed%rate:0;
     int remaining=tr3_u16(a+18)-elapsed+fraction;if(remaining<rate)rate=remaining;
     if(nearest && fraction>rate/2){f+=2*a[5];fraction=0;}
