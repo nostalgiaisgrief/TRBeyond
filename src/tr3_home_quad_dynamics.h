@@ -2,6 +2,27 @@
 #define TR3_HOME_QUAD_DYNAMICS_H
 #include "tr3_quad.h"
 #include "tr3_home_vehicle_terrain.h"
+static int creature_bounds(const Tr3Home *h,const Tr3HomeItem *p,int radius);
+static int winston_blood(Tr3Spark out[13],uint32_t *random,const int point[3],int yaw);
+/* QuadBikeBaddieCollision 45ffb0. Room-list order also determines blood RNG. */
+static void quad_contacts(const Tr3Home *h,const Tr3VehiclePose *v){
+ HomeWorld *w=h->level->home_world;if(!w || w->course.vehicle<0 || (unsigned)v->room>=h->level->room_count)return;
+ Tr3HomeItem *bike=w->items+w->course.vehicle;if(bike->flags&0x100)return;Tr3Home probe=*h;probe.x=v->x;probe.y=v->y;probe.z=v->z;probe.yaw=v->yaw;probe.animation=bike->animation;probe.frame=bike->frame;
+ const Tr3Room *room=h->level->rooms+v->room;
+ for(unsigned ri=0;ri<=room->portals.count;ri++){
+  int number=ri?tr3_u16(room->portals.data+(ri-1)*32):v->room;
+  for(unsigned before=UINT32_MAX;;){
+   Tr3HomeItem *p=NULL;for(int n=0;n<HOME_CREATURES;n++){int i=w->creatures[n].index;if(i<0)continue;Tr3HomeItem *q=w->items+i;if(q->room==number && q->room_order<before && (!p || q->room_order>p->room_order))p=q;}
+   if(!p)break;before=p->room_order;
+   if(p->status==3 || p->status==2 || abs(v->x-p->x)>=2048 || abs(v->y-p->y)>=2048 || abs(v->z-p->z)>=2048 || !creature_bounds(&probe,p,500))continue;
+   for(int j=0;j<3;j++){
+    int point[3];point[2]=p->z+256-((tr3_nav_random(&w->control_random)*512)>>15);point[1]=v->y-((tr3_nav_random(&w->control_random)*512)>>15);point[0]=p->x+256-((tr3_nav_random(&w->control_random)*512)>>15);
+    Tr3Spark sparks[13];int count=winston_blood(sparks,&w->control_random,point,v->yaw);if(h->spark_sink)h->spark_sink(h->sound_user,sparks,count);
+   }
+   p->health=0;
+  }
+ }
+}
 /* DoShift 413900 and GetCollisionAnim 4601a0, owned PC executable. */
 static int quad_shift(const Tr3Home *h,Tr3VehiclePose *p,const int now[3],const int old[3]){
     int nx=now[0]>>10,nz=now[2]>>10,ox=old[0]>>10,oz=old[2]>>10,fx=now[0]&1023,fz=now[2]&1023;
@@ -50,6 +71,7 @@ static int quad_dynamics(const Tr3Home *h,Tr3VehiclePose *p,Tr3Quad *q,unsigned 
     slip=(50*sine(p->roll))>>14;
     if(abs(slip)>25){*sliding=1;p->x+=(slip*sine(p->yaw+16384))>>14;p->z-=(slip*sine(p->yaw))>>14;}
     int moved_x=p->x,moved_z=p->z,turn=0;
+    quad_contacts(h,p);
     for(int i=0;i<10;i++){
         int point[3],f=tr3_quad_height(h,p,forward[i],i<5?-260:260,point);
         if(f<old[i][1]-256){int angle=quad_shift(h,p,point,old[i]);

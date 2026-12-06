@@ -44,7 +44,7 @@ static int world_block_test(Tr3Home *h,Tr3HomeItem *p,int quadrant,int pull){
     int x=p->x+dx,z=p->z+dz;
     Sector to=actor_sector(&query,x,p->y,z);
     const uint8_t *raw=world_sector(h->level,to.room,x,z);
-    if(!raw || (raw[3]&128))return 0;
+    if(cleaner_blocked(h,raw))return 0;
     HomeContact c={0};c.radius=500;c.quadrant=(int16_t)quadrant;
     if(contact_statics(h,&c,x,p->y,z,to.room,1000) || to.base_floor!=p->y)return 0;
     if(!pull && to.type)return 0;

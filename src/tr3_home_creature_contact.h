@@ -31,7 +31,7 @@ static void creature_flinch(Tr3Home *h,const Tr3HomeItem *p,int pushing){
 }
 static void creature_push_spaz(Tr3Home *h,const Tr3HomeItem *p,HomeContact *coll,int spaz){
     const uint8_t *f=world_item_frame(h->level,p);int s=sine(p->yaw),c=sine(p->yaw+16384),dx=h->x-p->x,dz=h->z-p->z;
-    int enemy=p->object==70 || p->object==69 || p->object==28 || p->object==71;
+    int enemy=p->object==106 || p->object==49 || p->object==40 || p->object==44 || p->object==45 || p->object==46 || p->object==42 || p->object==50 || p->object==57 || ((p->object==56 || p->object==39) || (p->object==61 || p->object==64)) || (p->object==51 || p->object==63) || (p->object==53 || (p->object==65 || (p->object==62 || p->object==60))) || (p->object==22 || p->object==41) || p->object==23 || p->object==27 || p->object==20 || p->object==21 || p->object==26 || p->object==25 || p->object==32 || p->object==35 || p->object==36 || p->object==34 || p->object==288 || p->object==37 || p->object==287 || p->object==73 || p->object==29 || p->object==70 || p->object==69 || p->object==28 || p->object==71;
     int x=(dx*c-dz*s)>>14,z=(dz*c+dx*s)>>14,r=enemy?0:coll->radius;
     int xmin=tr3_i16(f)-r,xmax=tr3_i16(f+2)+r,zmin=tr3_i16(f+8)-r,zmax=tr3_i16(f+10)+r;
     if(abs(dx)>4608 || abs(dz)>4608 || x<xmin || x>xmax || z<zmin || z>zmax)return;
@@ -77,12 +77,14 @@ static void world_creature_contacts(Tr3Home *h,int state,int old_x,int old_y,int
             for(int n=0;n<HOME_CREATURES;n++){int index=w->creatures[n].index;if(index<0)continue;Tr3HomeItem *q=w->items+index;
                 if(q->room==number && q->room_order<before && (!p || q->room_order>p->room_order))p=q;}
             if(!p)break;before=p->room_order;
+            if(p->object==58)continue; /* ObjectCollision, handled with the hazards. */
             /* CreatureDie 41583b clears collidable (0x20); LaraBaddieCollision
                41e995 skips the corpse. Keep collision during the death animation. */
-            if((p->object==70 || p->object==69 || p->object==71 || p->object==28) && p->status==2){p->touch=0;continue;}
+            if((p->object==49 || p->object==40 || p->object==44 || p->object==45 || p->object==46 || p->object==42 || p->object==50 || p->object==57 || ((p->object==56 || p->object==39) || (p->object==61 || p->object==64)) || (p->object==51 || p->object==63) || (p->object==53 || (p->object==65 || (p->object==62 || p->object==60))) || (p->object==22 || p->object==41) || p->object==23 || p->object==27 || p->object==20 || p->object==21 || p->object==26 || p->object==25 || p->object==32 || p->object==35 || p->object==36 || p->object==34 || p->object==288 || p->object==37 || p->object==287 || p->object==73 || p->object==29 || p->object==70 || p->object==69 || p->object==71 || p->object==28) && p->status==2){p->touch=0;continue;}
+            if(p->object==287 && p->health<=0){p->touch=0;continue;}
             if(p->status==3 || abs(h->x-p->x)>=4096 || abs(h->y-p->y)>=4096 || abs(h->z-p->z)>=4096 || !creature_bounds(h,p,100))continue;
             p->touch=(int)creature_touch(h,p);
-            if((p->object==70 || p->object==69 || p->object==71 || p->object==28) && h->water==1)continue;
+            if((p->object==49 || p->object==40 || p->object==44 || p->object==45 || p->object==46 || p->object==42 || p->object==50 || p->object==57 || ((p->object==56 || p->object==39) || (p->object==61 || p->object==64)) || (p->object==51 || p->object==63) || (p->object==53 || (p->object==65 || (p->object==62 || p->object==60))) || (p->object==22 || p->object==41) || p->object==23 || p->object==27 || p->object==20 || p->object==21 || p->object==26 || p->object==25 || p->object==32 || p->object==35 || p->object==36 || p->object==34 || p->object==288 || p->object==37 || p->object==287 || p->object==73 || p->object==29 || p->object==70 || p->object==69 || p->object==71 || p->object==28) && h->water==1)continue;
             if(p->touch){
                 int push=creature_push_enabled(state),spaz=push && creature_spaz_enabled(state);
                 creature_contact_response(h,p,&coll,(push?0x10:0)|(spaz?0x20:0));

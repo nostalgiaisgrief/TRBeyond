@@ -32,7 +32,11 @@ static void camera_control(Tr3Home *h){
     case 76:case 77:case 78:case 82:case 83:if(h->health>0)p[1]=1820;break;
     default:break;
     }
-    if(h->level->home_world && ((HomeWorld *)h->level->home_world)->shiva_lara_extra){p[0]=30940;p[1]=-4550;p[4]=1;}
+    if(h->level->home_world){
+        int extra=((HomeWorld *)h->level->home_world)->shiva_lara_extra;
+        if(extra==1){p[0]=30940;p[1]=-4550;p[4]=1;}
+        else if(extra==2){p[0]=14560;p[1]=-4550;p[4]=0;}
+    }
     h->camera_control_valid=1;
 }
 static Sector camera_sector(const Tr3Home *h,HomeCameraPoint p){

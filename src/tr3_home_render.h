@@ -3,7 +3,19 @@
 #include "tr3_object_bounds.h"
 #include "tr3_object_draw.h"
 #include "tr3_home_hair.h"
+#include "tr3_render_interpolation.h"
 #include "tr3_home_hud.h"
+#include "tr3_death.h"
+static int home_death_ticks,home_death_requested;
+static unsigned home_death_buttons;
+static void home_death_frame(Tr3Home *at){
+ if(at->health<=0 && !home_death_ticks){
+  /* S_CDStop 48d4a0 on the first ordinary death tick. */
+  if(music){SDL_DestroyAudioStream(music);music=NULL;}SDL_free(music_pcm);music_pcm=NULL;music_size=0;
+ }
+ const Tr3HomeItem *lara=at->level->lara>=0?tr3_home_item(at,(unsigned)at->level->lara):NULL;
+ home_death_ticks=tr3_death_tick(home_death_ticks,at->health,at->y,tr3_death_height(start_level),lara && (lara->flags&0x100));
+}
 #include "tr3_home_effects.h"
 #include "tr3_texture_animation.h"
 static TombScreenRect home_bounds[1024];
@@ -50,6 +62,27 @@ static void sound_options_draw(void){
     char value[16];snprintf(value,sizeof value,"| %2d",sound_options.music);home_menu_text(value,240,0);
     snprintf(value,sizeof value,"} %2d",sound_options.effects);home_menu_text(value,265,0);
 }
+static void detail_draw(void){
+ int rows=detail_rows(),top=(480-42-26*rows)/2;
+ home_menu_panel(460,42+26*rows,top+15);home_menu_panel(456,22,top+17);home_menu_text("Detail Levels",top+18,0);
+ for(int row=0;row<rows;row++){
+  int setting=detail_setting(row),y=top+46+26*row;const char *value="PC";char line[128];
+  static const char *const resolutions[]={"Full","1024x768","800x600","640x480","512x240"};
+  if(setting==0 && (tr3_sources[0] || tr3_sources[1] || tr3_sources[2] || tr3_sources[3]))value="Custom";
+  if(setting==1)value=detail_resolution || detail_force43 || detail_framerate || !detail_filtering || detail_particles || detail_water || detail_ps1_effects?"Custom":"PC";
+  else if(setting==2)value=resolutions[detail_resolution];
+  else if(setting==3)value=detail_force43?"On":"Off";
+  else if(setting==4)value=detail_framerate==1?"60":detail_framerate==2?"30":"Off";
+  else if(setting==6)value=detail_filtering?"On":"Off";
+  else if(setting==8)value=detail_water?"PS1":"PC";
+  else if(setting==7)value="Original";
+  else if(setting==12)value=detail_particles?"Scaled":"Native";
+  else if(setting==14)value=detail_ps1_effects?"On":"Off";
+  int source=detail_source_index(setting);if(source>=0)value=tr3_sources[source]?"PS1":"PC";
+  if(row==detail_row)home_menu_panel(448,20,y);
+  snprintf(line,sizeof line,"%s: %s",source>=0?tr3_source_labels[source]:setting==14?"PS1 Extra Effects":setting==12?"Particle Size":detail_option_labels[setting],value);c_text_at(110,y,line,detail_editable(setting)?0:2);
+ }
+}
 static void home_records_draw(void){
     Tr3Course c;if(!tr3_home_course(&home,&c))return;
     /* Stopwatch requester 439ec0/439370: 18-pixel rows, seven-row view,
@@ -59,17 +92,14 @@ static void home_records_draw(void){
     Tr3RecordRow rows[24];int count=tr3_course_records(&c,rows);
     for(int i=0;i<7 && record_scroll+i<count;i++)home_menu_text(rows[record_scroll+i].text,312+i*18,rows[record_scroll+i].colour);
 }
-static const char *home_inventory_name(int object){
- static const char *const ammo[]={"Shotgun Shells","Desert Eagle Clips","Uzi Clips","Harpoons","MP5 Clips","Rockets","Grenades"};
- if(object>=194 && object<=200)return ammo[object-194];
- switch(object){case 146:return "Stopwatch";case 185:return "Pistols";case 186:return "Shotgun";case 203:return "Flares";case 228:return "Racetrack Key";case 231:return start_level==1?"Indra Key":"Key";case 201:return "Small Medipack";case 202:return "Large Medipack";default:return "Item";}
-}
+static const char *home_inventory_name(int object){return inventory_label(start_level,object);}
 static int home_install(Tr3Level *next,Tr3Home initial){
     /* The loading picture outlives the title level and its audio/resources.
        Keep this texture until the post-load fade has finished. */
     GLuint picture=loading_picture;loading_picture=0;
     tr3_title_end();loading_picture=picture;
-    home=initial;level=next;init_geometry();init_meshes();
+    home=initial;level=next;visual_water_profile=tr3_water_profile(campaign_levels[start_level].file);init_geometry();init_meshes();
+    hybrid_water_load(campaign_levels[start_level].file);
     tr3_home_set_sound_sink(&home,home_sound_event,NULL);
     home.bubble_sink=home_bubble_event;
     home.water_sink=home_water_event;home.before_camera=home_before_camera;
@@ -82,7 +112,7 @@ static int home_install(Tr3Level *next,Tr3Home initial){
         if(tr3_u32(p)==356)font_base=tr3_i16(p+6);
     }
     if(!load_movement_effects())return 0;
-    home_half_tick=0;home_phase=HOME_PLAY;
+    home_test_half_tick=0;tr3_home_clock_reset();home_phase=HOME_PLAY;inventory_motion=inventory_use=menu_return_age=0;home_death_ticks=home_death_requested=0;home_death_buttons=0;
     visual_tick=0;memset(visual_cache,0,sizeof visual_cache);memset(visual_cache_tick,255,sizeof visual_cache_tick);
     memset(&home_hair,0,sizeof home_hair);if(!save_installing)home_hair_update();
     home_health_time=40;home_last_health=home.health;
@@ -94,25 +124,75 @@ static int home_install(Tr3Level *next,Tr3Home initial){
 #include "tr3_jungle_ending.h"
 #include "tr3_save_menu.h"
 int tr3_home_failed(void){return home_phase==HOME_FAILED;}
-void tr3_home_input(unsigned keys){
-    static unsigned pending_actions;
-    int playing=!save_screen && !c_paused && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT);
-    if(playing)pending_actions|=keys&(32u|TR3_FLARE);else pending_actions=0;
-    sound_held=((keys&TR3_LEFT)?4:0)|((keys&TR3_RIGHT)?8:0);
-    if(playing && !sound_screen && !c_screen && (home_half_tick^=1)){int previous_health=home.health;tr3_home_set_perspective(&home,(int)((visual_height?visual_height:480)/(2*tan(80*PI/360)*.75)));tr3_home_step(&home,keys|pending_actions);
-        if(c_pad && c_vibration && home.health<previous_health)SDL_RumbleGamepad(c_pad,18000,28000,120);pending_actions=0;visual_tick++;home_effects_tick();home_hud_tick();home_audio_step();
+static int home_simulation_active(void){
+ return !save_screen && !c_paused && !sound_screen && !c_screen && !detail_screen && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT);
+}
+/* Evaluate the room draw pass once per simulation tick, not per interpolated frame. */
+static void home_corpse_blood_tick(void){
+ int pending=0;for(unsigned i=0;i<tr3_home_item_count(&home);i++){int age=tr3_home_item(&home,i)->after_death;if(age>0 && age<32){pending=1;break;}}if(!pending)return;
+ double dx=home.target[0]-home.eye[0],dy=home.target[1]-home.eye[1],dz=home.target[2]-home.eye[2];
+ double yaw=atan2(dx,dz),pitch=atan2(dy,hypot(dx,dz)),sy=sin(yaw),cy=cos(yaw),sp=sin(pitch),cp=cos(pitch);
+ double m[16]={cy,sp*sy,-cp*sy,0,0,-cp,-sp,0,-sy,sp*cy,-cp*cy,0,0,0,0,1};
+ double eye[3]={home.eye[0],home.eye[1],home.eye[2]};for(int row=0;row<3;row++)m[12+row]=-(m[row]*eye[0]+m[4+row]*eye[1]+m[8+row]*eye[2]);
+ int width=visual_width?visual_width:640,height=visual_height?visual_height:480;double pixel=visual_pixel_scale?visual_pixel_scale:1;
+ for(int col=0;col<4;col++)m[col*4]*=pixel;
+ TombScreenRect rooms[1024];tr3_room_visibility(level,home.camera_room,eye,m,width,height,height/(2*tan(80*PI/360)*.75),rooms);
+ for(unsigned room=0;room<level->room_count && room<1024;room++)if(rooms[room].right>rooms[room].left && rooms[room].top>rooms[room].bottom){
+  for(unsigned before=UINT32_MAX;;){int next=-1;unsigned order=0;
+   for(unsigned i=0;i<tr3_home_item_count(&home);i++){const Tr3HomeItem *p=tr3_home_item(&home,i);if(p->after_death>0 && p->after_death<32 && p->room==(int)room && p->room_order<before && (next<0 || p->room_order>order)){next=(int)i;order=p->room_order;}}
+   if(next<0)break;before=order;tr3_home_corpse_blood(&home,(unsigned)next);
+  }
+ }
+}
+static void home_simulation_tick(unsigned keys){
+        unsigned death_input=keys|home_death_buttons;home_death_buttons=0;
+        if(home.health<=0 && (home_death_requested || tr3_death_ready(home_death_ticks,death_input))){
+            if(start_level==0){int audio=play_audio;tr3_title_end();if(!tr3_title_begin(audio))home_phase=HOME_FAILED;return;}
+            if(home_death_requested){clear_home_sound();home_phase=HOME_PASSPORT;passport_page=option_index=0;passport_pose=14;inventory_motion=inventory_use=menu_return_age=0;inventory_age=0;inventory_selected=1;inventory_select_age=inventory_turn=0;memset(inventory_spin,0,sizeof inventory_spin);c_block_all();return;}
+            /* Original first arms inventory mode 2, then opens it next tick. */
+            home_death_requested=1;
+        }
+        if(!home_render_tick)home_render_capture();
+        int previous_health=home.health;tr3_home_set_perspective(&home,(int)((visual_height?visual_height:480)/(2*tan(80*PI/360)*.75)));tr3_home_step(&home,keys);
+        if(c_pad && c_vibration && home.health<previous_health)SDL_RumbleGamepad(c_pad,18000,28000,120);visual_tick++;home_effects_tick();home_corpse_blood_tick();home_hud_tick();home_audio_step();home_render_capture();
         if(tr3_home_completed(&home)){home_finish();return;}
         if(tr3_home_inventory_requested(&home)){
             if(home_phase==HOME_LOAD_FADE_OUT)tr3_home_inventory_cancel(&home);
             else{int entries[32];if(home_inventory_list(1,entries))home_inventory_open(HOME_KEYS);else tr3_home_inventory_cancel(&home);}
         }
-    }
+}
+void tr3_home_clock_reset(void){home_simulation_accumulator=0;home_simulation_actions=0;home_render_reset();}
+/* Independent 30 Hz simulation, supplied wall time by the host. Rendering
+   never advances this clock. One-shot input survives frames without a tick. */
+void tr3_home_update(double seconds,unsigned keys){
+ sound_held=((keys&TR3_LEFT)?4:0)|((keys&TR3_RIGHT)?8:0);
+ if(!home_simulation_active()){tr3_home_clock_reset();return;}
+ home_render_enabled=1;
+ home_simulation_actions|=keys&(32u|TR3_FLARE);
+ home_simulation_accumulator+=fmax(0,fmin(.25,seconds));
+ while(home_simulation_accumulator+1e-12>=1./30){
+  home_simulation_accumulator=fmax(0,home_simulation_accumulator-1./30);
+  unsigned input=(keys&~(32u|TR3_FLARE))|home_simulation_actions;home_simulation_actions=0;
+  home_simulation_tick(input);
+  if(!home_simulation_active()){tr3_home_clock_reset();break;}
+ }
+}
+/* Existing route fixtures are recorded as 60 Hz input samples, beginning
+   on a simulation boundary. Keep that fixture adapter outside the host loop. */
+static void tr3_home_test_input(unsigned keys){
+ static unsigned actions;
+ sound_held=((keys&TR3_LEFT)?4:0)|((keys&TR3_RIGHT)?8:0);
+ if(!home_simulation_active()){actions=0;return;}
+ actions|=keys&(32u|TR3_FLARE);
+ home_render_enabled=0;
+ if(home_test_half_tick^=1){unsigned input=keys|actions;actions=0;home_simulation_tick(input);}
 }
 static void visual_animate_textures(void){
     tr3_texture_animation(level,visual_tick,texture_map);
+    if(hybrid_level)tr3_texture_animation(hybrid_level,visual_tick,hybrid_texture_map);
 }
 static void visual_item_light(unsigned id,int room,int x,int y,int z,int shade){
-    visual_water=(level->rooms[room].flags&1) || (level->rooms[home.camera_room].flags&1);visual_mesh=1;
+    visual_water=(level->rooms[room].flags&1) || (level->rooms[home_render_camera_room].flags&1);visual_mesh=1;
     if(shade>=0){tr3_static_light(x,y,z,shade,&visual_light);return;}
     if(id<1024){
         if(visual_cache_tick[id]!=visual_tick){tr3_object_light(level,room,x,y,z,visual_cache+id,visual_cached_light+id);visual_cache_tick[id]=visual_tick;}
@@ -120,11 +200,17 @@ static void visual_item_light(unsigned id,int room,int x,int y,int z,int shade){
     }else tr3_object_light(level,room,x,y,z,NULL,&visual_light);
 }
 static void home_room_faces(const Tr3Room *r,Tr3Span faces,int count){
+    int camera_water=(level->rooms[home_render_camera_room].flags&1)!=0;
+    /* PS1 29ac4 -> 88b20: room CLUT follows the camera only.
+       PC 424ff9 -> 48aac0/48ab20 also tints submerged rooms from above. */
+    int water=detail_water?camera_water:((r->flags&1)!=0 || camera_water);
     for(unsigned i=0;i<faces.count;i++){
         const uint8_t *face=faces.data+i*2*(count+1);
         unsigned material=tr3_u16(face+2*count);
-        set_texture((uint16_t)material);face_sides(material&32768);
-        visual_face_begin(count,material,material&32768);
+        set_water_texture((uint16_t)material,water);face_sides(material&32768);
+        const Tr3HybridFace *hybrid=hybrid_water_face(r,count,i);
+        if(hybrid)hybrid_water_bind(hybrid,camera_water);
+        visual_face_begin(count,material,material&32768,0);
         for(int j=0;j<count;j++){
             const uint8_t *v=r->vertices.data+12*tr3_u16(face+2*j);
             unsigned colour=tr3_u16(v+10);
@@ -132,13 +218,12 @@ static void home_room_faces(const Tr3Room *r,Tr3Span faces,int count){
             colour=tr3_dynamic_room_colour(x,y,z,(int)colour);
             colour=(unsigned)tr3_surface(r->ambient2,tr3_u16(v+8),x,y,z,(int)(visual_tick*4),(int)colour,&displacement);
             double depth=-(visual_view[2]*x+visual_view[6]*y+visual_view[10]*z+visual_view[14]);
-            int camera_water=(level->rooms[home.camera_room].flags&1)!=0;
-            visual_rgb((int)colour,(r->flags&1)||camera_water,(int)depth);
-            texcoord((uint16_t)material,j);
+            visual_rgb((int)colour,water,(int)depth);
+            if(hybrid)hybrid_water_uv(hybrid,j);else texcoord((uint16_t)material,j);
             double wx=x-displacement*visual_view[1],wy=y-displacement*visual_view[5],wz=z-displacement*visual_view[9];
             if(((r->flags&1)!=0)!=camera_water && tr3_i16(v+8)>=0 && depth>32){
                 double focal=visual_height/(2*tan(80*PI/360)*.75);
-                float screen=(float)(visual_width*.5+(visual_view[0]*wx+visual_view[4]*wy+visual_view[8]*wz+visual_view[12])*focal/depth);
+                float screen=(float)(visual_width*.5+(visual_view[0]*wx+visual_view[4]*wy+visual_view[8]*wz+visual_view[12])*focal*visual_pixel_scale/depth);
                 int phase=(((int)lrintf(screen)+(int)visual_tick*4)>>3)&31;
                 double shift=((2*tr3_visual_sin(phase*2048))>>14)*depth/focal;
                 wx-=shift*visual_view[1];wy-=shift*visual_view[5];wz-=shift*visual_view[9];
@@ -152,6 +237,12 @@ static void home_place(const uint8_t *p){
     glTranslated(tr3_i32(p),tr3_i32(p+4),tr3_i32(p+8));
     glRotated(tr3_i16(p+12)*360./65536.,0,1,0);
 }
+static int home_geometry_bounds(const uint8_t *frame,const int clip[4]){
+    double model[16],projection[16];int32_t fixed[12];int16_t bounds[6];glGetDoublev(GL_MODELVIEW_MATRIX,model);glGetDoublev(GL_PROJECTION_MATRIX,projection);
+    for(int row=0;row<3;row++)for(int col=0;col<4;col++)fixed[row*4+col]=(int32_t)llround(model[col*4+row]*16384*(row?-1:visual_pixel_scale));
+    for(int j=0;j<6;j++)bounds[j]=tr3_i16(frame+2*j);
+    return tr3_object_bounds(bounds,fixed,visual_width,visual_height,(int)(projection[5]*visual_height*.5),TR3_GEOMETRY_NEAR*16384,TR3_GEOMETRY_FAR*16384,home_outside,clip);
+}
 static void home_room(unsigned id){
     Tr3Room *r=level->rooms+id;
     home_room_faces(r,r->quads,4);home_room_faces(r,r->triangles,3);
@@ -161,50 +252,70 @@ static void home_room(unsigned id){
             const uint8_t *m=level->statics.data+j*32;
             if(tr3_u32(m)!=tr3_u16(p+18))continue;
             if((tr3_u16(m+30)&2) && tr3_u16(m+4)<level->mesh_offsets.count){
-                visual_item_light(1024,(int)id,tr3_i32(p),tr3_i32(p+4),tr3_i32(p+8),tr3_u16(p+14));
-                glPushMatrix();home_place(p);draw_mesh(tr3_u16(m+4));glPopMatrix();visual_mesh=0;
+                glPushMatrix();home_place(p);
+                TombScreenRect rclip=home_bounds[id];int clip[]={rclip.left,visual_height-rclip.top,rclip.right,visual_height-rclip.bottom};
+                if(home_geometry_bounds(m+6,clip)){visual_item_light(1024,(int)id,tr3_i32(p),tr3_i32(p+4),tr3_i32(p+8),tr3_u16(p+14));draw_mesh(tr3_u16(m+4));}
+                glPopMatrix();visual_mesh=0;
             }
             break;
         }
     }
 }
 static void home_actor_shadow(const uint8_t *b,int size,int x,int y,int z,int yaw);
+/* DrawAnimatingItem 4260c1/42645a, gun table entry 6: flash at joint 7.
+   Its lifetime and random rotation advance only when this model is drawn. */
+static void home_enemy_flash(unsigned joint){
+    if(!pose_flash_item || !pose_flash_item->age || joint!=(pose_flash_item->object==64?2u:((pose_flash_item->object==56 || pose_flash_item->object==39) || pose_flash_item->object==61)?13u:7u))return;
+    Tr3Hair rng={0};rng.random=*tr3_home_draw_random(&home);int value=tr3_hair_random(&rng);*tr3_home_draw_random(&home)=rng.random;
+    int angle=(int16_t)((value<<14)+(value>>2)-4096),previous=visual_mesh;visual_mesh=3;
+    glPushMatrix();if(pose_flash_item->object==64){glTranslated(tr3_home_security_barrel(&home)==5?-110:110,-30,-530);glRotated(32760*360./65536.,1,0,0);}else{glTranslated(0,((pose_flash_item->object==56 || pose_flash_item->object==39) || pose_flash_item->object==61)?192:300,((pose_flash_item->object==56 || pose_flash_item->object==39) || pose_flash_item->object==61)?40:56);glRotated(-16380*360./65536.,1,0,0);}glRotated(angle*360./65536.,0,0,1);
+    glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT);home_gun_flash_sprite();const uint8_t *flash=tr3_model(level,301);if(flash)draw_mesh(tr3_u16(flash+6));glPopAttrib();glPopMatrix();visual_mesh=previous;pose_flash_item->age--;
+}
 static void home_room_items(unsigned id){
     for(unsigned i=0;i<tr3_home_item_count(&home);i++){
         const uint8_t *p=i<level->items.count?level->items.data+i*24:NULL;
         const Tr3HomeItem *item=tr3_home_item(&home,i);
         int object=item?item->object:tr3_u16(p);
-        int room=item?(item->other_room>=0?item->other_room:item->room):tr3_u16(p+2);
-        if((int)i==level->lara || room!=(int)id || (item?(item->status==3 || (object==160 && item->status==2)):(tr3_u16(p+22)&0x100)!=0))continue;
+        /* Minecart stores front track height here; Willard stores Lara's path index. */
+        int room=item?(object!=17 && object!=49 && item->other_room>=0?item->other_room:item->room):tr3_u16(p+2);
+        /* A crossing item may still occupy its previous visible room in the
+           interpolated frame. Draw it once even when the new room is hidden. */
+        int draw_room=room;Tr3RenderEntry *rendered=home_render_item_entry(i);
+        if(rendered && rendered->pose.tick==home_render_tick && (unsigned)room<level->room_count && (home_bounds[room].right<=home_bounds[room].left || home_bounds[room].top<=home_bounds[room].bottom))draw_room=rendered->pose.previous_room;
+        if((int)i==level->lara || draw_room!=(int)id || (item?(item->status==3 || (object==160 && item->status==2)):(tr3_u16(p+22)&0x100)!=0))continue;
+        if(object>=66 && object<=68){Tr3LaserVertex vertices[231];int n=tr3_home_security_laser(&home,i,vertices);if(n){glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT|GL_LINE_BIT);glDisable(GL_TEXTURE_2D);glDisable(GL_LIGHTING);glDisable(GL_ALPHA_TEST);glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);glDepthMask(GL_FALSE);glLineWidth(1);for(int j=0;j<n;j++){if(vertices[j].start){if(j)glEnd();glBegin(GL_LINE_STRIP);}glColor3ubv(vertices[j].colour);glVertex3iv(vertices[j].position);}glEnd();glPopAttrib();}continue;}
+        if(object==64 && item && item->status==2)continue;
         if(object==338 || object==339){home_fish_draw(i);continue;}
+        if(object==371 && item){home_sophia_bolt_draw(item);continue;}
         if(!tr3_object_draws_mesh(object))continue;
         const uint8_t *m=tr3_model(level,(unsigned)object);
         if(m && tr3_i16(m+4)>0){
             int x=item?item->x:tr3_i32(p+4),y=item?item->y:tr3_i32(p+8),z=item?item->z:tr3_i32(p+12),yaw=item?item->yaw:tr3_i16(p+16);
-            if(item && (object==70 || object==69 || object==28 || object==71 || object==360 || object==361)){
+            if(item && ((object==49 && !item->visual_active) || object==44 || object==45 || object==46 || object==42 || object==50 || object==58 || (object==57 && !item->visual_active) || ((object==56 || object==39) || object==61) || (object==51 || object==63) || (object==53 || (object==65 || object==60 || object==62)) || (object==22 || object==41) || object==23 || object==27 || object==20 || object==21 || object==26 || object==32 || object==35 || object==36 || object==34 || object==288 || object==40 || object==37 || object==287 || object==29 || object==70 || object==69 || object==28 || object==71 || (object==73 && !item->visual_active) || object==360 || object==361)){
                 const uint8_t *a=level->animations.data+32*item->animation;int rate=a[4]?a[4]:1;
                 const uint8_t *b=level->frames.data+tr3_u32(a)+((item->frame-tr3_i16(a+16))/rate)*a[5]*2;
-                Tr3Home at=home;at.room=room;int floor=tr3_home_floor(&at,x,y,z);
-                if(floor!=-32512){glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT);home_actor_shadow(b,(object==70 || object==69 || object==28 || object==71)?128:64,x,floor,z,yaw);glPopAttrib();}
+                Tr3Home at=home;at.room=room;int floor=tr3_home_floor(&at,x,y,z);int shadow_point[]={x,y,z},shadow_yaw=yaw;home_render_origin(i,shadow_point,&shadow_yaw);
+                if(floor!=-32512){glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_CURRENT_BIT);home_actor_shadow(b,object==287?128:object==34?85:object==73?200:(object==44 || object==45 || object==46 || object==42 || object==50 || object==58 || object==57 || ((object==56 || object==39) || object==61) || (object==51 || object==63) || (object==53 || (object==65 || object==60 || object==62)) || (object==22 || object==41) || object==23 || object==27 || object==20 || object==21 || object==26 || object==32 || object==35 || object==36 || object==34 || object==288 || object==40 || object==37 || object==287 || object==29 || object==70 || object==69 || object==28 || object==71)?128:64,shadow_point[0],floor,shadow_point[2],shadow_yaw);glPopAttrib();}
             }
             visual_item_light(i,room,x,y,z,p?tr3_i16(p+18):-1);
-            glPushMatrix();glTranslated(x,y,z);glRotated(yaw*360./65536,0,1,0);
+            glPushMatrix();glTranslated(x,y+(object==14?32:object==19?128:0),z);glRotated(yaw*360./65536,0,1,0);
             if(item){glRotated(item->pitch*360./65536,1,0,0);glRotated(item->roll*360./65536,0,0,1);}
-            if(object==70)tr3_home_shiva_pose(&home,i,shiva_pose);
-            monkey_pose[0]=0;monkey_pose[1]=123;monkey_pose[2]=-1;
-            if(object==71 || object==28)tr3_home_monkey_pose(&home,i,monkey_pose);
+            home_render_item_pose(i,item,object,0);
+            pose_flash_item=(object==64 || object==40 || object==37 || (object==51 || object==63) || ((object==56 || object==39) || object==61))?(Tr3HomeItem *)item:NULL;
             if(object==90){/* DrawDart 476a30: a 96-unit brown line, not its editor mesh. */
                 glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_LINE_BIT);glDisable(GL_TEXTURE_2D);glDisable(GL_LIGHTING);glDisable(GL_BLEND);glColor3ub(120,60,20);glLineWidth(1);glBegin(GL_LINES);glVertex3i(0,0,0);glVertex3i(0,0,-96);glEnd();glPopAttrib();
-            }else draw_pose(object,object,item?item->animation:-1,item?item->frame:-1,~0u);
+            }else{home_render_entry=home_render_item_entry(i);draw_pose(object,object,item?item->animation:-1,item?item->frame:-1,object==291 && item?(unsigned)item->open:(object==49 || object==73 || object==36 || object==57) && item && item->visual_active?0:item && object>=101 && object<=104 && item->status==2?~(unsigned)item->item_flags[0]:object==101?1u:~0u);home_render_entry=NULL;}
+            pose_flash_item=NULL;
             if(object==179 && item && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)){
                 double model[16];int32_t fixed[12];glGetDoublev(GL_MODELVIEW_MATRIX,model);
-                for(int row=0;row<3;row++)for(int col=0;col<4;col++)fixed[row*4+col]=(int32_t)llround(model[col*4+row]*16384*(row?-1:1));
+                for(int row=0;row<3;row++)for(int col=0;col<4;col++)fixed[row*4+col]=(int32_t)llround(model[col*4+row]*16384*(row?-1:visual_pixel_scale));
                 const uint8_t *a=level->animations.data+32*item->animation;
                 const uint8_t *frame=level->frames.data+tr3_u32(a);int16_t bounds[6];for(int j=0;j<6;j++)bounds[j]=tr3_i16(frame+2*j);
                 int clip[]={0,0,visual_width,visual_height};int perspective=(int)(visual_height/(2*tan(80*PI/360)*.75));
-                if(tr3_object_bounds(bounds,fixed,visual_width,visual_height,perspective,16*16384,20480*16384,home_outside,clip))home_flare_draw((int)i);
+                if(tr3_object_bounds(bounds,fixed,visual_width,visual_height,perspective,TR3_GEOMETRY_NEAR*16384,TR3_GEOMETRY_FAR*16384,home_outside,clip))home_flare_draw((int)i);
             }
             glPopMatrix();
+            if((object==73 || object==49) && item)home_tony_draw(item);if(object==57 && item)home_sophia_draw(i,item);if(object==36 && item)home_puna_draw(i,item);
             visual_mesh=0;
         }
     }
@@ -220,11 +331,16 @@ static void home_actor_shadow(const uint8_t *b,int size,int world_x,int floor,in
 }
 static void home_shadow(void){
     const uint8_t *b=tr3_home_frame(&home);if(!b)return;
-    int floor=tr3_home_floor(&home,home.x,home.y-381,home.z);if(floor!=-32512)home_actor_shadow(b,160,home.x,floor,home.z,home.yaw);
+    int floor=tr3_home_floor(&home,home.x,home.y-381,home.z),point[]={home.x,home.y,home.z},yaw=home.yaw;home_render_origin(-1,point,&yaw);if(floor!=-32512)home_actor_shadow(b,160,point[0],floor,point[2],yaw);
 }
 /* 424db1: the horizon uses camera rotation with translation cleared. */
 static void home_sky(void){
-    if(!tr3_model(level,355))return;
+    const uint8_t *model=tr3_model(level,355);if(!model || !tr3_u16(model+4))return;
+    unsigned animation=tr3_u16(model+16);if(animation>=level->animations.count)return;
+    size_t offset=tr3_u32(level->animations.data+animation*32),bytes=(size_t)level->frames.count*2;
+    if(offset>bytes || bytes-offset<20)return;
+    /* 424de8 skips bounds AND root translation; only packed rotation is used. */
+    const uint8_t *frame=level->frames.data+offset+18,*end=level->frames.data+bytes;
     TombScreenRect outside={visual_width,visual_height,0,0};int visible=0;
     for(unsigned i=0;i<level->room_count;i++)if(level->rooms[i].flags&8){
         TombScreenRect b=home_bounds[i];if(b.right<=b.left || b.top<=b.bottom)continue;
@@ -233,31 +349,37 @@ static void home_sky(void){
     if(!visible)return;
     glEnable(GL_SCISSOR_TEST);glScissor(outside.left,outside.bottom,outside.right-outside.left,outside.top-outside.bottom);
     glPushMatrix();double rotation[16];memcpy(rotation,visual_view,sizeof rotation);rotation[12]=rotation[13]=rotation[14]=0;glLoadMatrixd(rotation);
-    glDisable(GL_DEPTH_TEST);visual_mesh=2;visual_water=0;draw_pose(355,355,-1,-1,~0u);visual_mesh=0;glEnable(GL_DEPTH_TEST);glPopMatrix();
+    glDisable(GL_DEPTH_TEST);visual_mesh=2;visual_sky_pass=1;visual_water=0;rotate_frame(&frame,end);draw_mesh(tr3_u16(model+6));visual_mesh=visual_sky_pass=0;glEnable(GL_DEPTH_TEST);glPopMatrix();
 }
 static void home_draw(int w,int h){
     if(w<1 || h<1)return;
-    visual_width=w;visual_height=h;
+    int full_w=w,full_h=h;detail_extent(full_w,full_h,&w,&h);
+    home_render_prepare();
+    visual_width=w;visual_height=h;visual_pixel_scale=(double)w*full_h/(h*(double)full_w);
     blend_count=0;
+    visual_world_geometry=1;glDepthRange(.005,.995);
     visual_animate_textures();
     glViewport(0,0,w,h);glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,1);glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glEnable(GL_DEPTH_TEST);glDisable(GL_BLEND);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();
-    double top=16*tan(home_phase==HOME_CINEMATIC?cinematic_lens[0]*PI/65536:80*PI/360)*.75;
-    glFrustum(-top*w/h,top*w/h,-top,top,16,20480);
+    double top=TR3_GEOMETRY_NEAR*tan(home_phase==HOME_CINEMATIC?cinematic_lens[0]*PI/65536:80*PI/360)*.75;
+    glFrustum(-top*full_w/full_h,top*full_w/full_h,-top,top,TR3_GEOMETRY_NEAR,TR3_GEOMETRY_FAR);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
     if(home_phase==HOME_CINEMATIC)glRotated(-cinematic_lens[1]*360./65536.,0,0,1);
-    double dx=home.target[0]-home.eye[0],dy=home.target[1]-home.eye[1],dz=home.target[2]-home.eye[2];
+    double dx=home_render_target[0]-home_render_eye[0],dy=home_render_target[1]-home_render_eye[1],dz=home_render_target[2]-home_render_eye[2];
     glRotated(atan2(dy,hypot(dx,dz))*180/PI,1,0,0);glScaled(1,-1,-1);
-    glRotated(-atan2(dx,dz)*180/PI,0,1,0);glTranslated(-home.eye[0],-home.eye[1],-home.eye[2]);
-    double matrix[16],eye[]={home.eye[0],home.eye[1],home.eye[2]};
+    glRotated(-atan2(dx,dz)*180/PI,0,1,0);glTranslated(-home_render_eye[0],-home_render_eye[1],-home_render_eye[2]);
+    double matrix[16],eye[]={home_render_eye[0],home_render_eye[1],home_render_eye[2]};
     glGetDoublev(GL_MODELVIEW_MATRIX,matrix);
     memcpy(visual_view,matrix,sizeof visual_view);
-    double focal=h*8/top;
-    tr3_room_visibility(level,home.camera_room,eye,matrix,w,h,focal,home_bounds);
+    double focal=h*(TR3_GEOMETRY_NEAR*.5)/top;
+    /* Portal scissor bounds must use the same non-square-pixel projection. */
+    double portal_view[16];memcpy(portal_view,matrix,sizeof portal_view);
+    for(int col=0;col<4;col++)portal_view[col*4]*=visual_pixel_scale;
+    tr3_room_visibility(level,home_render_camera_room,eye,portal_view,w,h,focal,home_bounds);
     home_outside=0;
     for(unsigned i=0;i<level->room_count;i++)if((level->rooms[i].flags&8) && home_bounds[i].right>home_bounds[i].left && home_bounds[i].top>home_bounds[i].bottom){home_outside=1;break;}
-    home_sky();
+    visual_far_outside=home_outside;home_sky();
     glEnable(GL_SCISSOR_TEST);
     for(unsigned i=0;i<level->room_count;i++){
         TombScreenRect r=home_bounds[i];
@@ -276,48 +398,54 @@ static void home_draw(int w,int h){
     int light_room=tr3_home_visual_room(&home,lx,ly,lz);if(light_room<0)light_room=home.room;
     visual_item_light((unsigned)level->lara,light_room,lx,ly,lz,-1);
     int gun[9],flare_pose[4];tr3_home_gun_pose(&home,0,gun);int flaring=tr3_home_flare_pose(&home,flare_pose);
-    int rifle=tr3_home_gun_type(&home)==4;
-    const uint8_t *shotgun=tr3_model(level,3),*pistols=tr3_model(level,1),*skin=tr3_model(level,315);
+    int rifle=tr3_home_gun_type(&home)>=4;
+    const uint8_t *shotgun=tr3_model(level,tr3_home_gun_type(&home)==5?6:tr3_home_gun_type(&home)==8?9:tr3_home_gun_type(&home)==6?7:tr3_home_gun_type(&home)==7?8:3),*pistols=tr3_model(level,tr3_home_gun_type(&home)==2?4:tr3_home_gun_type(&home)==3?5:1),*skin=tr3_model(level,315);
     const uint8_t *flare_model=tr3_model(level,10);
-    if(((gun[8] && pistols) || flaring) && skin){
+    unsigned lara_mesh_mask=tr3_home_lara_mesh_mask(&home);
+    int kayaking=tr3_home_kayak_paddle(&home) || tr3_home_minecart_pick(&home);const uint8_t *kayak_mesh=tr3_model(level,11);
+    if(((gun[8] && pistols) || flaring || kayaking) && skin){
         for(int i=0;i<15;i++){
-            int joint[12];tr3_home_visual_joint(&home,i,0,joint);GLfloat matrix[16]={0};matrix[15]=1;
+            if(!(lara_mesh_mask&(1u<<i)))continue;int joint[12];tr3_home_visual_joint(&home,i,0,joint);GLfloat matrix[16]={0};matrix[15]=1;
             for(int row=0;row<3;row++)for(int col=0;col<4;col++)matrix[col*4+row]=joint[row*4+col]/16384.f;
             int weapon=gun[8] && ((i==10 && (gun[7]&2)) || (i==13 && (gun[7]&1)) || (i==1 && !(gun[7]&1)) || (i==4 && !(gun[7]&2)));
+            if(tr3_home_gun_type(&home)==2)weapon=gun[8] && ((i==10 && (gun[7]&2)) || (i==4 && !(gun[7]&2)));
             if(rifle)weapon=gun[8] && (i==1 || i==4);
-            const uint8_t *mesh=rifle && i==10 && gun[7] && shotgun?shotgun:flaring && flare_pose[3] && i==13 && flare_model?flare_model:weapon?pistols:skin;
-            glPushMatrix();glMultMatrixf(matrix);draw_mesh(tr3_u16(mesh+6)+i);glPopMatrix();
+            const uint8_t *mesh=kayaking && i==10 && kayak_mesh?kayak_mesh:rifle && i==10 && gun[7] && shotgun?shotgun:flaring && flare_pose[3] && i==13 && flare_model?flare_model:weapon?pistols:skin;
+            home_render_lara_matrix(i,tr3_u16(mesh+6)+i,matrix);glPushMatrix();glMultMatrixf(matrix);draw_mesh(tr3_u16(mesh+6)+i);glPopMatrix();
         }
     }else{
         int animation=home.animation,frame=home.frame;tr3_home_hit_pose(&home,&animation,&frame);
-        glPushMatrix();glTranslated(home.x,home.y,home.z);glRotated(home.yaw*360./65536.,0,1,0);glRotated(home.pitch*360./65536.,1,0,0);glRotated(home.roll*360./65536.,0,0,1);draw_pose(0,315,animation,frame,~0u);glPopMatrix();
+        glPushMatrix();glTranslated(home.x,home.y,home.z);glRotated(home.yaw*360./65536.,0,1,0);glRotated(home.pitch*360./65536.,1,0,0);glRotated(home.roll*360./65536.,0,0,1);home_render_entry=home_render_item_entry(-1);draw_pose(0,315,animation,frame,lara_mesh_mask);home_render_entry=NULL;glPopMatrix();
     }
     /* DrawGunFlash 429a30: pistol offset (0,150,40), X=-16380,
        roll from the shared four-unit visual phase, mesh object 300. */
     int back[12],back_mesh=tr3_home_back_gun(&home,back);
-    if(back_mesh){GLfloat matrix[16]={0};matrix[15]=1;for(int row=0;row<3;row++)for(int col=0;col<4;col++)matrix[col*4+row]=back[row*4+col]/16384.f;glPushMatrix();glMultMatrixf(matrix);draw_mesh((unsigned)back_mesh);glPopMatrix();}
-    const uint8_t *flash=rifle?NULL:tr3_model(level,300);
+    if(back_mesh){GLfloat matrix[16]={0};matrix[15]=1;for(int row=0;row<3;row++)for(int col=0;col<4;col++)matrix[col*4+row]=back[row*4+col]/16384.f;home_render_lara_matrix(15,back_mesh,matrix);glPushMatrix();glMultMatrixf(matrix);draw_mesh((unsigned)back_mesh);glPopMatrix();}
+    int mp5_flash=tr3_home_gun_type(&home)==5;const uint8_t *flash=mp5_flash?tr3_model(level,301):rifle?NULL:tr3_model(level,300);
     for(int arm=0;flash && arm<2;arm++){
         int pose[9];tr3_home_gun_pose(&home,arm,pose);if(!pose[6])continue;
         int joint[12];tr3_home_visual_joint(&home,arm?10:13,0,joint);GLfloat matrix[16]={0};matrix[15]=1;
         for(int row=0;row<3;row++)for(int col=0;col<4;col++)matrix[col*4+row]=joint[row*4+col]/16384.f;
-        int previous_mesh=visual_mesh;visual_mesh=3;glPushMatrix();glMultMatrixf(matrix);glTranslated(0,150,40);glRotated(-16380*360./65536.,1,0,0);glRotated(((visual_tick*4)&255)*360./256.,0,0,1);draw_mesh(tr3_u16(flash+6));home_gun_flash_sprite();glPopMatrix();visual_mesh=previous_mesh;
+        home_render_lara_matrix(arm?10:13,-1,matrix);
+        int previous_mesh=visual_mesh;visual_mesh=3;glPushMatrix();glMultMatrixf(matrix);glTranslated(0,mp5_flash?332:tr3_home_gun_type(&home)==2?215:150,mp5_flash?96:tr3_home_gun_type(&home)==2?65:tr3_home_gun_type(&home)==3?50:40);glRotated((mp5_flash?-15470:-16380)*360./65536.,1,0,0);if(mp5_flash){uint32_t *random=tr3_home_draw_random(&home);Tr3Hair rng={0};rng.random=*random;int roll=(tr3_hair_random(&rng)*2)&0x4000;roll+=(tr3_hair_random(&rng)&4095)+6144;*random=rng.random;glRotated(roll*360./65536.,0,0,1);}else glRotated(((visual_tick*4)&255)*360./256.,0,0,1);draw_mesh(tr3_u16(flash+6));if(mp5_flash)glTranslated(0,-65,0);home_gun_flash_sprite();glPopMatrix();visual_mesh=previous_mesh;
     }
     const Tr3GunShell *shells;const uint8_t *alive;int shell_count=tr3_home_gun_shells(&home,&shells,&alive);
-    for(int i=0;i<shell_count;i++)if(alive[i]){
+    for(int i=0;i<shell_count;i++)if(alive[i] || (home_fx.active.linked[i] && (home_fx.object[i]==303 || home_fx.object[i]==306))){
         const Tr3GunShell *s=shells+i;if((unsigned)s->room>=level->room_count || home_bounds[s->room].right<=home_bounds[s->room].left)continue;
-        int previous_mesh=visual_mesh;visual_mesh=2;glPushMatrix();glTranslated(s->x,s->y,s->z);glRotated(s->yaw*360./65536.,0,1,0);glRotated(s->pitch*360./65536.,1,0,0);glRotated(s->roll*360./65536.,0,0,1);draw_mesh((unsigned)s->frame);glPopMatrix();visual_mesh=previous_mesh;
+        int previous_mesh=visual_mesh;visual_mesh=2;glPushMatrix();glTranslated(s->x,s->y,s->z);glRotated(s->yaw*360./65536.,0,1,0);glRotated(s->pitch*360./65536.,1,0,0);glRotated(s->roll*360./65536.,0,0,1);const uint8_t *fx_model=s->object==306?tr3_model(level,306):NULL;draw_mesh(fx_model?tr3_u16(fx_model+6):(unsigned)s->frame);glPopMatrix();visual_mesh=previous_mesh;
     }
-    home_hair_draw();
+    if(lara_mesh_mask&(1u<<14))home_hair_draw();
     if(home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)home_flare_draw(-1);
+    if(tr3_home_electrocuted(&home)){glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glDisable(GL_TEXTURE_2D);glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);glDepthMask(GL_FALSE);for(int layer=0;layer<2;layer++){int points[62][3],colour[62];tr3_home_sophia_electric(&home,layer,points,colour);const int lengths[]={12,12,4,12,12,4};int at=0;for(int i=0;i<6;i++){glBegin(GL_LINE_STRIP);for(int j=0;j<=lengths[i];j++,at++){glColor3ub(0,colour[at],colour[at]);glVertex3iv(points[at]);}glEnd();}}glPopAttrib();}
     home_effects_draw();
     visual_mesh=0;visual_blend_draw();glDepthMask(GL_TRUE);glDisable(GL_BLEND);
-    if(home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)home_hud_draw(w,h);
+    visual_world_geometry=0;glDepthRange(0,1);
     if(home_phase>=HOME_INVENTORY){
         glClear(GL_DEPTH_BUFFER_BIT);glLoadIdentity();
         double open=inventory_age/32.,selected=inventory_select_age/16.;
         double camera_y=-1536+1280*open,radius=688*open;
         double pitch=atan2(-96-camera_y,598)-1024*2*PI/65536.;
+        if((inventory_motion==1 || inventory_motion==2) && inventory_destination!=HOME_PLAY){pitch+=inventory_switch_direction*(1-open)*PI/4;}
         glRotated(pitch*180/PI,1,0,0);glScaled(-1,-1,1);glTranslated(0,-camera_y,-radius-598);
         double rotation=inventory_turn?inventory_direction*(24-inventory_turn)/24.:0;
         int entries[32];int items=home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS;
@@ -331,27 +459,38 @@ static void home_draw(int w,int h){
             glTranslated(0,amount*entry->ytrans,amount*entry->ztrans);
             glRotated(((1-amount)*inventory_spin[i]+amount*entry->y_select)*360./65536.,0,1,0);
             glRotated((entry->x_idle+amount*(entry->x_select-entry->x_idle))*360./65536.,1,0,0);
-            if(home_phase!=HOME_PASSPORT || i!=0)draw_pose(entry->object,entry->object,-1,-1,~0u);
+            if(home_phase!=HOME_PASSPORT || i!=0){
+                int frame=-1;const uint8_t *m=tr3_model(level,entry->object);
+                if(inventory_selected && i==option_index && inventory_use && m && tr3_u16(m+16)<level->animations.count)frame=tr3_u16(level->animations.data+32*tr3_u16(m+16)+16)+inventory_item_frame;
+                draw_pose(entry->object,entry->object,-1,frame,~0u);
+            }
             else{
                 const uint8_t *m=tr3_model(level,145);
                 if(m && tr3_u16(m+16)<level->animations.count){
                     const uint8_t *a=level->animations.data+32*tr3_u16(m+16);
-                    draw_pose(145,145,-1,tr3_u16(a+16)+(int)(24*selected),59);
+                    draw_pose(145,145,-1,tr3_u16(a+16)+(int)(passport_pose*selected),59);
                 }
             }
             glPopMatrix();
         }
+        detail_present(w,h,full_w,full_h);
         if(font_base>=0 && (unsigned)font_base+110<=level->sprites.count){
+            detail_ui_viewport(full_w,full_h);
             glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
             glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
             glColor3f(1,1,1);
-            const char *name=(sound_screen || c_screen)?"":home_phase==HOME_RECORDS?"":items && count?home_inventory_name(home_inventory_items[entries[option_index]].object):home_phase==HOME_OPTIONS?title_names[option_index]:passport_page==0?"Load Game":passport_page==1?"Save Game":"Exit to Title";
+            const char *name=(inventory_age<32 || inventory_turn || menu_return_age || inventory_motion || sound_screen || c_screen || detail_screen)?"":home_phase==HOME_RECORDS?"":items && count?home_inventory_name(home_inventory_items[entries[option_index]].object):home_phase==HOME_OPTIONS?title_names[option_index]:passport_page==0?"Load Game":passport_page==1?"Save Game":"Exit to Title";
             home_menu_text(name,420,0);
-            if(items && count && home_phase!=HOME_RECORDS){int object=home_inventory_items[entries[option_index]].object;if(object==203 || tr3_home_inventory_count(&home,object)>1){char quantity[24];snprintf(quantity,sizeof quantity,"%d",tr3_home_inventory_count(&home,object));home_menu_text(quantity,396,0);}}
-            if(home_phase==HOME_RECORDS && inventory_select_age==16)home_records_draw();
+            if(items && count && inventory_age==32 && !inventory_turn && !inventory_motion && home_phase!=HOME_RECORDS){int object=home_inventory_items[entries[option_index]].object;if(object==203 || tr3_home_inventory_count(&home,object)>1){char quantity[24];snprintf(quantity,sizeof quantity,"%d",tr3_home_inventory_count(&home,object));home_menu_text(quantity,396,0);}}
+            if(home_phase==HOME_RECORDS && !menu_return_age && inventory_select_age==16)home_records_draw();
             if(sound_screen && sound_age==16)sound_options_draw();
             if(c_screen && c_age==16)c_draw();
+            if(detail_screen && detail_age==16)detail_draw();
+            glViewport(0,0,full_w,full_h);
         }
+    }else{
+        detail_present(w,h,full_w,full_h);
+        if(home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)home_hud_draw(full_w,full_h);
     }
 }
 static int home_test_enter(void){
@@ -403,7 +542,7 @@ int tr3_home_visual_test(int scene,int w,int h){
             home.y=768;home.room=33;home.yaw=side?16384:0;home.water=4;
             int climbed=0;
             for(int tick=0;tick<110;tick++){
-                tr3_home_input(TR3_FORWARD|TR3_ACTION);tr3_home_input(TR3_FORWARD|TR3_ACTION);
+                tr3_home_test_input(TR3_FORWARD|TR3_ACTION);tr3_home_test_input(TR3_FORWARD|TR3_ACTION);
                 climbed|=home.state==19;
                 if(tick%4==0)tr3_title_draw(w,h);
             }
@@ -417,7 +556,7 @@ int tr3_home_visual_test(int scene,int w,int h){
         /* Enter the real aquarium viewing-corridor trigger. The fish item is
            in another room; its normal controller must start the shoal. */
         home.x=32256;home.y=5120;home.z=42496;home.room=11;
-        for(int tick=0;tick<32;tick++){tr3_home_input(0);tr3_home_input(0);}
+        for(int tick=0;tick<32;tick++){tr3_home_test_input(0);tr3_home_test_input(0);}
         Tr3FishTriangle fish[24];if(tr3_home_fish(&home,55,fish)!=24)return 0;
         home.eye[0]=44544;home.eye[1]=3712;home.eye[2]=26500;home.target[0]=44544;home.target[1]=3800;home.target[2]=29000;home.camera_room=69;
         home_draw(w,h);if(glGetError()!=GL_NO_ERROR)return 0;
@@ -425,13 +564,13 @@ int tr3_home_visual_test(int scene,int w,int h){
     }
     if(scene==34){
         home_lara_burn(&home);int health=home.health;
-        for(int tick=0;tick<8;tick++){tr3_home_input(0);tr3_home_input(0);}
+        for(int tick=0;tick<8;tick++){tr3_home_test_input(0);tr3_home_test_input(0);}
         if(!home.burning || home.health!=health-56)return 0;
         home_draw(w,h);if(glGetError()!=GL_NO_ERROR)return 0;
         home.x=24064;home.y=4000;home.z=51712;home.room=14;
-        for(int tick=0;tick<8;tick++){tr3_home_input(0);tr3_home_input(0);}
+        for(int tick=0;tick<8;tick++){tr3_home_test_input(0);tr3_home_test_input(0);}
         if(home.burning)return 0;health=home.health;
-        for(int tick=0;tick<8;tick++){tr3_home_input(0);tr3_home_input(0);}
+        for(int tick=0;tick<8;tick++){tr3_home_test_input(0);tr3_home_test_input(0);}
         if(home.health!=health)return 0;
         fprintf(stderr,"TR3 burning: attached sparks drawn, eight damage ticks, real pool extinguished flames and stopped damage\n");return 1;
     }
@@ -518,16 +657,16 @@ int tr3_home_visual_test(int scene,int w,int h){
         home.x=24064;home.y=3500;home.z=51712;home.room=14;home.yaw=0;
         home.animation=34;home.state=home.goal=3;home.frame=tr3_i16(level->animations.data+32*34+16);
         home.gravity=1;home.fall=80;home.water=0;tr3_home_reset_camera(&home);
-        for(int i=0;i<12 && home.water!=1;i++){tr3_home_input(0);tr3_home_input(0);}
+        for(int i=0;i<12 && home.water!=1;i++){tr3_home_test_input(0);tr3_home_test_input(0);}
         int splash=0;for(int i=0;i<4;i++)splash+=!!(home_splashes[i].flags&1);
         int sound=0;for(int i=0;i<32;i++)sound+=home_voices[i].sound==33 && home_voices[i].sample!=NULL;
         fprintf(stderr,"TR3 audio/water: 120 loop refreshes preserved cursor; stop cleared voice; water %d splashes %d sound voices %d\n",home.water,splash,sound);
-        for(int i=0;i<4;i++){tr3_home_input(0);tr3_home_input(0);}
+        for(int i=0;i<4;i++){tr3_home_test_input(0);tr3_home_test_input(0);}
         tr3_title_draw(w,h);return home.water==1 && splash && sound && glGetError()==GL_NO_ERROR;
     }
     if(scene==28){
         home.x=56832;home.y=2560;home.z=26112;home.room=98;home.yaw=0;
-        tr3_home_input(0);tr3_home_input(0);if(home_phase!=HOME_TITLE)return 0;
+        tr3_home_test_input(0);tr3_home_test_input(0);if(home_phase!=HOME_TITLE)return 0;
         for(int i=0;i<32;i++)tr3_title_tick(0);
         tr3_title_draw(w,h);fprintf(stderr,"TR3 Home exit trigger returned to title\n");return glGetError()==GL_NO_ERROR;
     }
@@ -562,7 +701,7 @@ int tr3_home_visual_test(int scene,int w,int h){
                 for(int i=0;i<32;i++)tr3_title_tick(0);
                 tr3_title_tick(TOMB_RING_SELECT);
                 if(home_phase!=HOME_PLAY){fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}
-            }else{tr3_home_input(keys);tr3_home_input(keys);ticks++;if(home.health<=0){fprintf(stderr,"TR3 route died at tick %d\n",ticks);fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}}
+            }else{tr3_home_test_input(keys);tr3_home_test_input(keys);ticks++;if(home.health<=0){fprintf(stderr,"TR3 route died at tick %d\n",ticks);fclose(f);if(trace)fclose(trace);if(record)fclose(record);return 0;}}
             if(record){const Tr3HomeItem *butler=tr3_home_item(&home,53);int frame[]={home.x,home.y,home.z,home.room,home.yaw,home.state,home.animation,butler->x,butler->y,butler->z,butler->room};fwrite(frame,sizeof frame,1,record);}
             if(trace){int expected[11],actual[]={home.x,home.y,home.z,home.room,home.yaw,home.state,home.animation};
                 if(fread(expected,sizeof expected,1,trace)==1 && !trace_difference && memcmp(expected,actual,sizeof actual)){
@@ -592,7 +731,7 @@ int tr3_home_visual_test(int scene,int w,int h){
     if(scene==21){const Tr3HomeItem *p=tr3_home_item(&home,45);home.x=p->x;home.y=p->y;home.z=p->z;home.room=p->room;home.yaw=0;}
     if(scene==22){const Tr3HomeItem *p=tr3_home_item(&home,26);home.x=p->x+384;home.y=p->y;home.z=p->z;home.room=p->room;home.yaw=p->yaw;}
     if(scene==23){const Tr3HomeItem *p=tr3_home_item(&home,36);home.x=p->x;home.y=p->y;home.z=p->z-612;home.room=p->room;home.yaw=0;}
-    if(scene==14){home.x=44544;home.y=2560;home.z=49314;home.room=0;home.yaw=0;tr3_home_input(TR3_ACTION);tr3_home_input(TR3_ACTION);}
+    if(scene==14){home.x=44544;home.y=2560;home.z=49314;home.room=0;home.yaw=0;tr3_home_test_input(TR3_ACTION);tr3_home_test_input(TR3_ACTION);}
     if(scene==15){home.x=33232;home.y=2560;home.z=27136;home.room=63;home.yaw=-16384;Tr3HomeItem *p=(Tr3HomeItem *)tr3_home_item(&home,53);if(!p || p->object!=360)return 0;p->active=p->status=1;}
     if(scene==16 || scene==17){home.x=54784;home.y=2688;home.z=18168;home.room=1;home.yaw=0;Tr3HomeItem *p=(Tr3HomeItem *)tr3_home_item(&home,3);if(!p || p->object!=361)return 0;p->active=p->status=1;if(scene==17)p->health=0;}
     if(scene==10 || scene==11){
@@ -601,10 +740,10 @@ int tr3_home_visual_test(int scene,int w,int h){
     }
     tr3_home_reset_camera(&home);
     memset(&home_hair,0,sizeof home_hair);
-    for(int i=0;i<(scene==20?150:90);i++){unsigned keys=scene==20?(i<2?0:i<22?TR3_JUMP|TR3_ACTION:TR3_ACTION|TR3_FORWARD):scene==2?TR3_JUMP:scene==5 && i<45?TR3_FORWARD:0;tr3_home_input(keys);tr3_home_input(keys);}
+    for(int i=0;i<(scene==20?150:90);i++){unsigned keys=scene==20?(i<2?0:i<22?TR3_JUMP|TR3_ACTION:TR3_ACTION|TR3_FORWARD):scene==2?TR3_JUMP:scene==5 && i<45?TR3_FORWARD:0;tr3_home_test_input(keys);tr3_home_test_input(keys);}
     if(scene>=21 && scene<=23){
-        for(int i=0;i<(scene==21?100:scene==22?80:100);i++){unsigned keys=scene==23?(TR3_ACTION|(i>20?TR3_BACK:0)):TR3_ACTION;tr3_home_input(keys);tr3_home_input(keys);}
-        if(scene==21){home.x=33232;home.y=2560;home.z=27136;home.room=63;home.yaw=-16384;tr3_home_reset_camera(&home);tr3_home_input(TR3_FLARE);tr3_home_input(0);for(int i=0;i<90;i++){tr3_home_input(0);tr3_home_input(0);}int pose[4];if(!tr3_home_flare_pose(&home,pose) || !pose[3])return 0;}
+        for(int i=0;i<(scene==21?100:scene==22?80:100);i++){unsigned keys=scene==23?(TR3_ACTION|(i>20?TR3_BACK:0)):TR3_ACTION;tr3_home_test_input(keys);tr3_home_test_input(keys);}
+        if(scene==21){home.x=33232;home.y=2560;home.z=27136;home.room=63;home.yaw=-16384;tr3_home_reset_camera(&home);tr3_home_test_input(TR3_FLARE);tr3_home_test_input(0);for(int i=0;i<90;i++){tr3_home_test_input(0);tr3_home_test_input(0);}int pose[4];if(!tr3_home_flare_pose(&home,pose) || !pose[3])return 0;}
         if(scene==22 && home.state!=70)return 0;
         if(scene==23 && home.state!=37)return 0;
         fprintf(stderr,"TR3 object scene %d: state %d, animation %d, frame %d\n",scene,home.state,home.animation,home.frame);
@@ -618,7 +757,7 @@ int tr3_home_visual_test(int scene,int w,int h){
     if(scene>=6 && (scene<10 || scene==12)){
         tr3_title_tick(TOMB_RING_BACK);for(int i=0;i<32;i++)tr3_title_tick(0);
         if(scene==7 || scene==12){tr3_title_tick(TOMB_RING_SELECT);for(int i=0;i<16;i++)tr3_title_tick(0);}
-        if(scene>=8 && scene<10){tr3_title_tick(32);for(int i=0;i<32;i++)tr3_title_tick(0);tr3_title_tick(TOMB_RING_RIGHT);for(int i=0;i<24;i++)tr3_title_tick(0);}
+        if(scene>=8 && scene<10){tr3_title_tick(32);for(int i=0;i<48;i++)tr3_title_tick(0);tr3_title_tick(TOMB_RING_RIGHT);for(int i=0;i<24;i++)tr3_title_tick(0);}
     }
     if(scene==10 || scene==11){if(!tr3_dynamic_count)return 0;fprintf(stderr,"TR3 visual emitter: %u dynamic lights\n",tr3_dynamic_count);}
     if(scene==9){
@@ -637,7 +776,7 @@ int tr3_home_visual_test(int scene,int w,int h){
         const uint8_t *model=tr3_model(level,30);if(!model)return 0;
         p->animation=tr3_u16(model+16)+3;p->frame=tr3_i16(level->animations.data+32*p->animation+16);p->state=p->goal=3;p->pitch=0;
         p->active=p->status=1;p->health=-16384;p->item_flags[0]=1820;p->item_flags[1]=0;p->item_flags[2]=1;
-        for(int i=0;i<3;i++){tr3_home_input(0);tr3_home_input(0);}
+        for(int i=0;i<3;i++){tr3_home_test_input(0);tr3_home_test_input(0);}
         if(p->pitch<=0)return 0;
         home.eye[0]=p->x-1300;home.eye[1]=p->y-900;home.eye[2]=p->z+1000;
         home.target[0]=p->x;home.target[1]=p->y-400;home.target[2]=p->z;home.camera_room=p->room;
@@ -647,19 +786,19 @@ int tr3_home_visual_test(int scene,int w,int h){
         const Tr3HomeItem *pickup=tr3_home_item(&home,62);if(!pickup)return 0;
         home.x=pickup->x;home.y=pickup->y;home.z=pickup->z-100;home.room=pickup->room;home.yaw=0;
         home.animation=103;home.frame=tr3_i16(level->animations.data+32*103+16);home.state=home.goal=2;
-        for(int i=0;i<100;i++){tr3_home_input(0x20000040);tr3_home_input(0x20000040);}
+        for(int i=0;i<100;i++){tr3_home_test_input(0x20000040);tr3_home_test_input(0x20000040);}
         if(scene==19){
-            for(int i=0;i<100;i++){tr3_home_input(0);tr3_home_input(0);}
+            for(int i=0;i<100;i++){tr3_home_test_input(0);tr3_home_test_input(0);}
             const Tr3HomeItem *army=tr3_home_item(&home,3);
             if(home.state!=71 || home.y!=3328 || !army || !army->active || pickup->status!=2)return 0;
             home.eye[0]=home.x;home.eye[1]=home.y-300;home.eye[2]=home.z-700;home.target[0]=home.x;home.target[1]=home.y-220;home.target[2]=home.z+400;home.camera_room=home.room;
             fprintf(stderr,"TR3 low pickup: crouch retained, pickup hidden, army Winston activated\n");tr3_title_draw(w,h);return glGetError()==GL_NO_ERROR;
         }
         home.x=44544;home.y=2560;home.z=16896;home.room=85;home.yaw=16384;
-        for(int i=0;i<45;i++){tr3_home_input(0);tr3_home_input(0);}tr3_home_input(32);tr3_home_input(32);
-        for(int i=0;i<25;i++){tr3_home_input(0);tr3_home_input(0);}
+        for(int i=0;i<45;i++){tr3_home_test_input(0);tr3_home_test_input(0);}tr3_home_test_input(32);tr3_home_test_input(32);
+        for(int i=0;i<25;i++){tr3_home_test_input(0);tr3_home_test_input(0);}
         const Tr3HomeItem *target=tr3_home_item(&home,4);home.yaw=(int)(atan2(target->x-home.x,target->z-home.z)*32768/PI);tr3_home_reset_camera(&home);
-        for(int i=0;i<2;i++){tr3_home_input(TR3_ACTION);tr3_home_input(TR3_ACTION);}
+        for(int i=0;i<2;i++){tr3_home_test_input(TR3_ACTION);tr3_home_test_input(TR3_ACTION);}
         int pose[9];if(tr3_home_gun_pose(&home,0,pose)!=4 || !pose[8])return 0;
         fprintf(stderr,"TR3 live shooting capture: target health %d, muzzle %d, particles and shells active\n",target->health,pose[6]);
     }
@@ -673,18 +812,18 @@ int tr3_home_visual_test(int scene,int w,int h){
         const Tr3HomeItem *p=tr3_home_item(&home,scene==26?45:54);
         home.x=p->x;home.y=p->y;home.z=p->z;home.room=p->room;home.yaw=p->yaw;
         home.state=home.goal=2;home.animation=103;home.frame=tr3_i16(level->animations.data+32*103+16);home.pitch=home.roll=home.turn=home.speed=home.fall=home.gravity=home.water=home.hands_busy=0;
-        for(int i=0;i<100;i++){tr3_home_input(TR3_ACTION);tr3_home_input(TR3_ACTION);}
+        for(int i=0;i<100;i++){tr3_home_test_input(TR3_ACTION);tr3_home_test_input(TR3_ACTION);}
         int object=scene==26?203:228;if(!tr3_home_inventory_count(&home,object)){fprintf(stderr,"Inventory fixture pickup failed: %d state %d hands %d water %d pos %d %d %d status %d\n",object,home.state,home.hands_busy,home.water,home.x,home.y,home.z,p->status);return 0;}
         if(scene!=26){
             p=tr3_home_item(&home,61);home.x=p->x;home.y=p->y;home.z=p->z+400;home.room=p->room;home.yaw=p->yaw;
             home.state=home.goal=2;home.animation=103;home.frame=tr3_i16(level->animations.data+32*103+16);home.pitch=home.roll=home.turn=home.speed=home.fall=home.gravity=home.water=home.hands_busy=0;
-            tr3_home_input(TR3_ACTION);tr3_home_input(TR3_ACTION);if(home_phase!=HOME_KEYS){fprintf(stderr,"Inventory fixture lock request failed: phase %d state %d position %d %d %d\n",home_phase,home.state,home.x,home.y,home.z);return 0;}
+            tr3_home_test_input(TR3_ACTION);tr3_home_test_input(TR3_ACTION);if(home_phase!=HOME_KEYS){fprintf(stderr,"Inventory fixture lock request failed: phase %d state %d position %d %d %d\n",home_phase,home.state,home.x,home.y,home.z);return 0;}
         }else tr3_title_tick(TOMB_RING_BACK);
         for(int i=0;i<32;i++)tr3_title_tick(0);
         if(scene==26){tr3_title_tick(TOMB_RING_LEFT);for(int i=0;i<24;i++)tr3_title_tick(0);if(option_index!=1)return 0;}
         if(scene==25 || scene==26){
             tr3_title_tick(TOMB_RING_SELECT);if(home_phase!=HOME_PLAY)return 0;
-            for(int i=0;i<150;i++){tr3_home_input(0);tr3_home_input(0);}
+            for(int i=0;i<150;i++){tr3_home_test_input(0);tr3_home_test_input(0);}
             if(scene==25){p=tr3_home_item(&home,63);if(!p->open || tr3_home_inventory_count(&home,228))return 0;}
             else{if(tr3_home_inventory_count(&home,203)!=7)return 0;tr3_title_tick(TOMB_RING_BACK);for(int i=0;i<32;i++)tr3_title_tick(0);tr3_title_tick(TOMB_RING_LEFT);for(int i=0;i<24;i++)tr3_title_tick(0);}
         }
@@ -698,7 +837,7 @@ static uint32_t home_trace(const HomeInputSpan *route,unsigned count){
     uint32_t hash=2166136261u;
     for(unsigned i=0;i<count;i++){
         for(int t=0;t<route[i].ticks;t++){
-            tr3_home_input(route[i].keys);tr3_home_input(route[i].keys);
+            tr3_home_test_input(route[i].keys);tr3_home_test_input(route[i].keys);
             int state[]={home.x,home.y,home.z,home.room,home.yaw,home.turn,home.state,home.goal,
                 home.animation,home.frame,home.eye[0],home.eye[1],home.eye[2],home.target[0],home.target[1],home.target[2]};
             for(unsigned j=0;j<sizeof state/sizeof *state;j++)hash=(hash^(uint32_t)state[j])*16777619u;
@@ -708,7 +847,7 @@ static uint32_t home_trace(const HomeInputSpan *route,unsigned count){
 }
 static void course_input(unsigned keys,int ticks,uint32_t *hash){
     for(int tick=0;tick<ticks;tick++){
-        tr3_home_input(keys);tr3_home_input(keys);
+        tr3_home_test_input(keys);tr3_home_test_input(keys);
         int values[]={home.x,home.y,home.z,home.yaw,home.room,home.state,home.goal,
                       home.animation,home.frame,home.speed,home.fall,home.gravity?8:0};
         for(unsigned j=0;j<sizeof values/sizeof *values;j++)*hash=(*hash^(uint32_t)values[j])*16777619u;

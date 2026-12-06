@@ -4,6 +4,7 @@ static int inventory_slot(int object){return object>=228 && object<=231?object-2
 int tr3_home_inventory_count(const Tr3Home *h,int object){
     if(object==146)return 1;
     HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return 0;
+    if(object==241 || object==240 || object==242 || object==243)return w->campaign_level==19?((w->tony.artefact>>(object-240))&1):w->tony.artefact;
     if(object>=186 && object<=192)return w->arsenal.owned[object-186];
     if(object>=194 && object<=200)return w->arsenal.boxes[object-194];
     if(object==201)return w->small_medipacks;if(object==202)return w->large_medipacks;if(object==204)return w->save_crystals;
@@ -21,17 +22,18 @@ int tr3_home_inventory_select(Tr3Home *h,int object){
         return 1;
     }
     w->inventory_request=0;
-    if(object==203)w->inventory_keys|=TR3_FLARE;else if(object==185 || object==186){int type=object==186?4:1;if(tr3_home_gun_type(h)!=type || w->pistols.status!=4)w->gun_request=type;}else if(inventory_slot(object)>=0)w->inventory_choice=object;
+    if(object==203)w->inventory_keys|=TR3_FLARE;else if(object==185 || object==186 || object==187 || object==188 || object==189 || object==190 || object==191 || object==192){int type=object==187?2:object==188?3:object==190?5:object==191?6:object==189?8:object==192?7:object==186?4:1;if(tr3_home_gun_type(h)!=type || w->pistols.status!=4)w->gun_request=type;}else if(inventory_slot(object)>=0)w->inventory_choice=object;
     return 1;
 }
 int tr3_home_inventory_requested(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w && w->enabled?w->inventory_request:0;}
 void tr3_home_inventory_cancel(Tr3Home *h){HomeWorld *w=h->level->home_world;if(w){w->inventory_request=0;w->inventory_choice=-1;}}
-static int world_collectible(int object){return object==160 || object==161 || (object>=169 && object<=175) || object==176 || object==177 || object==178 || object==179 || (object>=224 && object<=227) || (object>=205 && object<=208);}
+static int world_collectible(int object){return object==243 || object==242 || object==241 || object==240 || object==164 || object==165 || object==166 || object==167 || object==160 || object==161 || object==162 || object==163 || (object>=169 && object<=175) || object==176 || object==177 || object==178 || object==179 || (object>=224 && object<=227) || (object>=205 && object<=208);}
 static void world_collect(HomeWorld *w,Tr3HomeItem *p){
-    if(p->object==161 || (p->object>=169 && p->object<=175)){
+    if(p->object==161 || p->object==162 || p->object==163 || p->object==164 || p->object==165 || p->object==166 || p->object==167 || (p->object>=169 && p->object<=175)){
         int object=p->object;tr3_ammo_pickup(&w->arsenal,object);
-        if(object==161)for(unsigned i=0;i<w->count;i++)if(w->items[i].object==161)w->items[i].object=169;
+        if(object==161 || object==162 || object==163 || object==164 || object==165 || object==166 || object==167)for(unsigned i=0;i<w->count;i++)if(w->items[i].object==object)w->items[i].object=object+8;
     }
+    else if(p->object==241 || p->object==240 || p->object==242 || p->object==243){if(w->campaign_level==19)w->tony.artefact|=1<<(p->object-240);else{w->tony.artefact=1;w->completed=1;}}
     else if(p->object==160)w->pistols_owned=1;
     else if(p->object==176)w->small_medipacks++;
     else if(p->object==177)w->large_medipacks++;
@@ -110,4 +112,3 @@ static void world_pickups(Tr3Home *h,unsigned keys){
     }
 }
 #endif
-

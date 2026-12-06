@@ -11,6 +11,17 @@
 #include "object_contact.h"
 #include "inventory.h"
 #include <stdlib.h>
+/* DrawLightning 2c0c8..2c112 translates the first frame's root before
+   capturing the bolt origin. The placed item is at floor level, not the ball. */
+int tomb_folly_lightning_origin(const TombVisual *v,const TombActor *a,const int16_t *sine,int32_t out[3]){
+    if(a->animation<0 || (size_t)a->animation>=v->animation_count)return 0;
+    const TombAnim *anim=v->level->animations+a->animation;
+    int rate=v->animations[32*a->animation+4],frame=a->frame-anim->first_frame;
+    TombPose pose;if(!rate || frame<0 || !tomb_visual_key(v,a->animation,(size_t)(frame/rate),&pose))return 0;
+    int32_t root[3]={pose.root[0],pose.root[1],pose.root[2]};
+    tomb_rotate_vector(a->yaw,0,0,root,0,sine,out);
+    out[0]+=a->x;out[1]+=a->y;out[2]+=a->z;return 1;
+}
 /* DOS Lara_State_MidasDeath 25d14: accumulated mesh replacements. */
 uint32_t tomb_midas_gold(int frame){
     static const int frames[]={120,90,70,5,120,100,5,135,186,195,218,150,163,174,225};

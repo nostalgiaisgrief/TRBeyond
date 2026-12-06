@@ -117,12 +117,20 @@ int tomb_visual_skateboard_key(const TombVisual *v,size_t animation,int key,Tomb
        track. GetFrames (1d380) consequently reads across track boundaries.
        Preserve that addressing, bounded to the loaded frame allocation. */
     if(!v || !out || animation>=v->animation_count)return 0;
-    int64_t offset=(int64_t)u32(v->animations+animation*32)+(int64_t)key*24;
-    if(offset<0 || (uint64_t)offset+24>v->frame_words*2)return 0;
-    const unsigned char *p=v->frames+(size_t)offset;TombPose pose={0};pose.count=1;
+    TombModel model;
+    if(!tomb_visual_model(v,29,&model) || !model.mesh_count || model.mesh_count>64)return 0;
+    size_t stride=20+4*(size_t)model.mesh_count;
+    int64_t offset=(int64_t)u32(v->animations+animation*32)+(int64_t)key*(int64_t)stride;
+    if(offset<0 || (uint64_t)offset+stride>v->frame_words*2)return 0;
+    const unsigned char *p=v->frames+(size_t)offset;TombPose pose={0};pose.count=model.mesh_count;
     for(int i=0;i<6;i++)pose.bounds[i]=tomb_word(u16(p+2*i));
     for(int i=0;i<3;i++)pose.root[i]=tomb_word(u16(p+12+2*i));
-    uint32_t angles=u32(p+20);pose.rotation[0][0]=(uint16_t)(((angles>>20)&1023)<<6);pose.rotation[0][1]=(uint16_t)(((angles>>10)&1023)<<6);pose.rotation[0][2]=(uint16_t)((angles&1023)<<6);
+    for(size_t i=0;i<pose.count;i++){
+        uint32_t angles=u32(p+20+4*i);
+        pose.rotation[i][0]=(uint16_t)(((angles>>20)&1023)<<6);
+        pose.rotation[i][1]=(uint16_t)(((angles>>10)&1023)<<6);
+        pose.rotation[i][2]=(uint16_t)((angles&1023)<<6);
+    }
     *out=pose;return 1;
 }
 int tomb_visual_lara_meshes(const TombVisual *v,int gym,uint16_t indices[15])

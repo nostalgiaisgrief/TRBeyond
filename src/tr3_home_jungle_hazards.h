@@ -7,6 +7,7 @@ static void jungle_blood(Tr3Home *h,int x,int y,int z,int yaw){
 }
 static void world_crystal(Tr3Home *h,Tr3HomeItem *p){
  if(p->status==3 || (p->flags&0x8000))return;
+ if(p->object==241 || p->object==240 || p->object==242 || p->object==243){p->yaw=(int16_t)(p->yaw+1024);p->item_flags[0]=(p->item_flags[0]+1)&63;int green=abs(tr3_visual_trig[p->item_flags[0]*128]>>7);if(green>31)green=31;int light[]={p->x,p->y,p->z,8,0,green,green>>1};if(h->light_sink)h->light_sink(h->sound_user,light);return;}
  if(!p->item_flags[1]){p->item_flags[1]=1;p->item_flags[2]=(int16_t)p->y;}
  p->yaw=(int16_t)(p->yaw+1024);p->item_flags[0]=(p->item_flags[0]+1)&63;
  int sn=tr3_visual_trig[p->item_flags[0]*128],green=abs(sn>>7);if(green>31)green=31;
@@ -39,12 +40,13 @@ static void world_rolling_ball(Tr3Home *h,Tr3HomeItem *p){
    int angle=tr3_angle(h->target[2]-h->eye[2],h->target[0]-h->eye[0]),perspective=w->camera_perspective?w->camera_perspective:381;
    int dx=h->eye[0]+((perspective*sine(angle))>>14)-p->x,dz=h->eye[2]+((perspective*sine(angle+16384))>>14)-p->z;
    int distance=(int)sqrt((double)dx*dx+(double)dz*dz);if(distance<10240)w->camera_bounce=(distance-10240)*40/10240;}
-  int x=p->x+((320*sine(p->yaw))>>14),z=p->z+((320*sine(p->yaw+16384))>>14);
+  int reach=p->object==89?1088:320,height=p->object==89?2112:832;
+  int x=p->x+((reach*sine(p->yaw))>>14),z=p->z+((reach*sine(p->yaw+16384))>>14);
   room=p->room;s=creature_sector(h,&room,x,p->y,z);int floor=s.floor;
-  room=p->room;s=creature_sector(h,&room,x,p->y-832,z);
-  if(floor<p->y || s.ceiling>p->y-832){p->status=2;p->x=ox;p->z=oz;p->y=p->floor;p->fall=p->speed=p->touch=0;world_sound_stop(h,147);}
+  room=p->room;s=creature_sector(h,&room,x,p->y-height,z);
+  if(floor<p->y || s.ceiling>p->y-height){p->status=2;p->x=ox;p->z=oz;p->y=p->floor;p->fall=p->speed=p->touch=0;world_sound_stop(h,147);}
  }else if(p->status==2 && !world_active(p)){
-  const uint8_t *raw=h->level->items.data+24*(p-w->items),*model=tr3_model(h->level,88);
+  const uint8_t *raw=h->level->items.data+24*(p-w->items),*model=tr3_model(h->level,p->object);
   p->x=tr3_i32(raw+4);p->y=tr3_i32(raw+8);p->z=tr3_i32(raw+12);p->room=tr3_u16(raw+2);p->status=0;
   p->animation=tr3_u16(model+16);const uint8_t *a=h->level->animations.data+32*p->animation;p->frame=tr3_i16(a+16);p->state=p->goal=tr3_i16(a+6);p->required=0;
   world_deactivate(w,p);world_link_room(w,p);
@@ -52,8 +54,12 @@ static void world_rolling_ball(Tr3Home *h,Tr3HomeItem *p){
 }
 static void world_jungle_hazard_hit(Tr3Home *h,Tr3HomeItem *p,int state,HomeContact *coll){
  HomeWorld *w=h->level->home_world;
-  if(p->object==90 || p->object==107 || p->object==111 || p->object==116){if(creature_push_enabled(state) && p->object!=90)creature_push(h,p,coll);return;}
-  if(p->object==114 || (p->object==88 && p->status!=1)){if(creature_push_enabled(state))creature_push(h,p,coll);return;}
+  if(p->object==120){if(p->status!=1 && creature_push_enabled(state))creature_push(h,p,coll);return;}
+  if(p->object==106){if(h->water!=1){int push=creature_push_enabled(state);creature_contact_response(h,p,coll,(push?0x10:0)|(push && creature_spaz_enabled(state)?0x20:0));}return;}
+  if(p->object==110){world_train_hit(h,p);return;}
+  if(p->object==101){if(creature_push_enabled(state))creature_push(h,p,coll);return;}
+  if(p->object==282 || p->object==86 || p->object==121 || (p->object>=349 && p->object<=353) || p->object==373 || p->object==58 || p->object==106 || p->object==119 || p->object==120 || p->object==90 || p->object==94 || p->object==107 || p->object==108 || p->object==111 || p->object==116){if(creature_push_enabled(state) && p->object!=90 && (p->object!=94 || p->status!=1))creature_push(h,p,coll);return;}
+  if(p->object==114 || ((p->object==88 || p->object==89) && p->status!=1)){if(creature_push_enabled(state))creature_push(h,p,coll);return;}
   if(p->object==87){
    if(h->health<0)return;
    int blood=tr3_nav_random(&w->control_random)/24576;
@@ -78,8 +84,8 @@ static void world_jungle_hazard_contacts(Tr3Home *h,int state,int oldx,int oldy,
   Tr3HomeItem *p=w->items+i;
   int adjacent=p->room==h->room;
   for(unsigned j=0;!adjacent && j<room->portals.count;j++)adjacent=p->room==tr3_u16(room->portals.data+32*j);
-  if(!adjacent)continue;
-  if((p->object!=87 && p->object!=88 && p->object!=114 && p->object!=90 && p->object!=107 && p->object!=111 && p->object!=116) || p->status==3 || abs(h->x-p->x)>=4096 || abs(h->y-p->y)>=4096 || abs(h->z-p->z)>=4096 || !creature_bounds(h,p,100))continue;
+  if(!adjacent || (p->object==101 && (p->flags&0x100)) || (p->object==120 && p->status==2))continue;
+  if((p->object!=282 && p->object!=86 && p->object!=121 && (p->object<349 || p->object>353) && p->object!=373 && p->object!=110 && p->object!=101 && p->object!=58 && p->object!=106 && p->object!=119 && p->object!=120 && p->object!=87 && p->object!=88 && p->object!=89 && p->object!=114 && p->object!=90 && p->object!=94 && p->object!=107 && p->object!=108 && p->object!=111 && p->object!=116) || p->status==3 || abs(h->x-p->x)>=4096 || abs(h->y-p->y)>=4096 || abs(h->z-p->z)>=4096 || !creature_bounds(h,p,100))continue;
   p->touch=(int)creature_touch(h,p);if(!p->touch)continue;
   world_jungle_hazard_hit(h,p,state,&coll);
  }
@@ -94,5 +100,7 @@ static void world_fish_control(Tr3Home *h,Tr3HomeItem *p){
  HomeWorld *w=h->level->home_world;int n=p->health;
  if((unsigned)n>=8 || w->fish.shoal[n].yrange<=0)return;
  Tr3FishTarget target={.aggressive=p->object==338,.attack=p->object==338 && h->room==p->room,.x=p->x,.y=p->y,.z=p->z,.enemy_x=h->x,.enemy_y=h->y,.enemy_z=h->z,.cooldown=w->fish_cooldown,.blood=world_fish_blood,.user=h};
- fish_tick_target(&w->fish,n,&w->control_random,&target);w->fish_cooldown=target.cooldown;h->health=(int16_t)(h->health-target.damage);
+ Tr3Home feeding=*h;
+ if(w->campaign_level==6 && p->object==338)for(unsigned i=0;i<w->count;i++){Tr3HomeItem *q=w->items+i;if(q->object==38 && q->item_flags[1]){target.attack=2;target.enemy_x=q->x;target.enemy_y=q->y;target.enemy_z=q->z;feeding.room=q->room;target.user=&feeding;break;}}
+ fish_tick_target(&w->fish,n,&w->control_random,&target);w->fish_cooldown=target.cooldown;if(target.attack!=2)h->health=(int16_t)(h->health-target.damage);
 }

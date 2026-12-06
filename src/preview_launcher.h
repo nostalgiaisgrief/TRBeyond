@@ -112,16 +112,16 @@ static void launcher_xr_panel(const TombVrInput *input){
     xr.panel=(XrPosef){{0,(float)sin(yaw/2),0,(float)cos(yaw/2)},{(float)(head->p[0]-sin(yaw)*1.8),(float)(head->p[1]-xr.floor_offset),(float)(head->p[2]-cos(yaw)*1.8)}};
     xr.panel_open=1;
 }
-static int launcher_run(const TombLauncherGame *games,int count,int vr_requested,const char *shot,int test_tr3){
+static int launcher_run(const TombLauncherGame *games,int count,int vr_requested,const char *shot,int test_game){
     char path[MAX_PATH],last[16];snprintf(path,sizeof path,"%s/launcher.ini",install_root);
     GetPrivateProfileStringA("Launcher","last_game","",last,sizeof last,path);
     TombLauncherSelection selection=tomb_launcher_select(games,count,last);
-    if(test_tr3 && !(selection.available&(1u<<2)))return -1;
+    if(test_game && !(selection.available&(1u<<(test_game+1))))return -1;
     if(selection.current<0){MessageBoxA(NULL,"No supported game data was found. Run the installer to import an owned copy of Tomb Raider.","Tomb Raider Beyond",MB_OK|MB_ICONINFORMATION);return -1;}
     if(!launcher_window_open()){launcher_window_close();return -1;}
     TombLauncherStyle style={0};
     if(!games[selection.style].open_style(&style)){launcher_window_close();return -1;}
-    if(!shot && !test_tr3){toggle_fullscreen(launcher_window.window);ShowWindow(launcher_window.window,SW_SHOW);pad_init();}
+    if(!shot && !test_game){toggle_fullscreen(launcher_window.window);ShowWindow(launcher_window.window,SW_SHOW);pad_init();}
     SetTimer(launcher_window.window,1,500,NULL);
     if(vr_requested && !xr_open())MessageBoxA(launcher_window.window,xr.error,"Virtual Reality unavailable",MB_OK|MB_ICONWARNING);
     unsigned previous=0;int first=1,capture_ok=0;launcher_input=0;launcher_quit=0;
@@ -137,7 +137,7 @@ static int launcher_run(const TombLauncherGame *games,int count,int vr_requested
         }
         int focused=xr.instance?xr.state==XR_SESSION_STATE_FOCUSED:GetActiveWindow()==launcher_window.window;
         unsigned action=focused?launcher_input|(first?0:buttons&~previous):0;launcher_input=0;previous=buttons;first=0;
-        if(test_tr3)action=selection.current<count && !strcmp(games[selection.current].id,"TR3")?TOMB_RING_SELECT:32;
+        if(test_game)action=selection.current==test_game+1?TOMB_RING_SELECT:32;
         if(action&16)tomb_launcher_move(&selection,count,-1);if(action&32)tomb_launcher_move(&selection,count,1);
         if(action&TOMB_RING_BACK)launcher_quit=1;
         if(action&TOMB_RING_SELECT){
@@ -165,6 +165,6 @@ static int launcher_run(const TombLauncherGame *games,int count,int vr_requested
     if(shot || launcher_quit){launcher_window_close();return shot?(capture_ok?-2:-1):-2;}
     /* Do not reveal a title background while the selected game initializes. */
     glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);SwapBuffers(launcher_window.dc);
-    if(!test_tr3)WritePrivateProfileStringA("Launcher","last_game",games[selection.current].id,path);
+    if(!test_game)WritePrivateProfileStringA("Launcher","last_game",games[selection.current].id,path);
     return selection.current;
 }

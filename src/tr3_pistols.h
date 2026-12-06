@@ -32,13 +32,14 @@ static int pistol_approach(int value,int target){return value<target-1820?(int16
 static void pistol_aim(Tr3PistolArm *a,int yaw,int pitch){a->yaw=pistol_approach(a->yaw,a->lock?yaw:0);a->pitch=pistol_approach(a->pitch,a->lock?pitch:0);a->roll=0;}
 /* Pistol-specific recoil branch of AnimatePistols 448650. Returns a shot
    request at the same point where the original calls FireWeapon. */
-static int pistol_cadence(Tr3PistolArm *a,int base,unsigned keys,int target){
+static int pistol_cadence_rate(Tr3PistolArm *a,int base,unsigned keys,int target,int recoil){
     int frame=a->frame,shot=0;
     if(!a->lock && (!(keys&64) || target>=0)){
         if(frame>=24)frame=4;else if(frame>0 && frame<=4)frame--;
     }else if(frame>=0 && frame<4)frame++;
     else if(frame==4){if(keys&64){shot=1;frame=24;}}
-    else if(frame>=24){frame++;if(frame==33)frame=4;}
+    else if(frame>=24){frame++;if(frame==24+recoil)frame=4;}
     pistol_frame(a,base,frame);return shot;
 }
+static inline int pistol_cadence(Tr3PistolArm *a,int base,unsigned keys,int target){return pistol_cadence_rate(a,base,keys,target,9);}
 #endif

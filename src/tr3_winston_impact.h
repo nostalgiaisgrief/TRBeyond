@@ -18,15 +18,15 @@ static void winston_ricochet(Tr3Spark out[2],uint32_t *random,const int point[3]
     }
 }
 /* Dry-room blood, 42e2fd -> 42c7e0, for the ordinary butler. */
-static int winston_blood(Tr3Spark out[13],uint32_t *random,const int point[3],int yaw){
-    int count=(tr3_nav_random(random)&7)+6;
+static int winston_blood_count(Tr3Spark out[13],uint32_t *random,const int point[3],int yaw,int count,int flags){
     for(int i=0;i<count;i++){
         Tr3Spark *s=out+i;memset(s,0,sizeof *s);s->on=1;s->sr=224;s->sb=32;s->dr=192;s->db=24;s->fade=s->fade_black=8;s->life=s->start_life=24;s->blend=1;s->dynamic=255;
         s->x=point[0]+(tr3_nav_random(random)&31)-16;s->y=point[1]+(tr3_nav_random(random)&31)-16;s->z=point[2]+(tr3_nav_random(random)&31)-16;
         int a=((yaw>>4)+(tr3_nav_random(random)&31)-16)&4095,speed=tr3_nav_random(random)&15;
         s->vz=(int16_t)((tr3_particle_trig[a*2+1]*speed)>>5);s->vx=(int16_t)((-tr3_particle_trig[a*2]*speed)>>5);
-        s->vy=(int16_t)(-128-(tr3_nav_random(random)&255));s->friction=4;s->flags=4;s->scalar=3;s->gravity=(tr3_nav_random(random)&31)+31;
+        s->vy=(int16_t)(-128-(tr3_nav_random(random)&255));s->friction=4;s->flags=flags;s->scalar=3;s->gravity=(tr3_nav_random(random)&31)+31;
         s->sw=s->width=s->sh=s->height=2;s->dw=2-(tr3_nav_random(random)&1);s->dh=2-(tr3_nav_random(random)&1);
     }
     return count;
 }
+static int winston_blood(Tr3Spark out[13],uint32_t *random,const int point[3],int yaw){int count=(tr3_nav_random(random)&7)+6;return winston_blood_count(out,random,point,yaw,count,4);}

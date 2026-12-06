@@ -34,6 +34,19 @@
 !/tools/ps1_picture.py
 !/tools/prepare_movies.py
 !/tools/inspect_reference.py
+!/tools/import_tr4_angkor.py
+!/tools/import_tr4_playable.py
+!/tools/import_tr4_startup.py
+!/tools/import_tr4_title.py
+!/tools/tr4_assets/*.py
+!/tools/tr4_container.py
+!/tools/tr4_scene.py
+!/tools/tr4_lighting.py
+!/tools/tr4_water.py
+!/tools/import_tr5_title.py
+!/tools/tr5_container.py
+!/tools/tr5_scene.py
+!/tools/tr5_disc.py
 
 # OpenXR dependency and required licence.
 !/third_party/openxr/include/openxr/*.h
@@ -50,3 +63,4 @@
 !/third_party/cJSON/LICENSE
 !/tools/custom_import.py
 !/tools/build-custom-import.ps1
+

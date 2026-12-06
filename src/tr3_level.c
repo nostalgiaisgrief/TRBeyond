@@ -61,6 +61,11 @@ Tr3Level *tr3_load(const char *path,char *error,size_t cap){
     l->animated_textures=span(&r,4,2);l->textures=span(&r,4,20);l->items=span(&r,4,24);
     take(&r,8192,1);l->cinematic_frames=span(&r,2,16);span(&r,2,1);
     l->sound_map=take(&r,370,2);l->sound_details=span(&r,4,8);l->sample_indices=span(&r,4,4);
+    if(!r.bad && r.pos<r.size){
+        const uint8_t *tag=take(&r,1,8);
+        if(r.bad || memcmp(tag,"TR3PS1V1",8) || count(&r,4)!=l->tile_count)goto fail;
+        l->ps1_water_tiles=take(&r,l->tile_count,131072);
+    }
     if(r.bad || r.pos!=r.size)goto fail;
     l->parsed=r.pos;
     for(uint32_t i=0;i<l->items.count;i++)if(tr3_u16(l->items.data+i*24)==0){l->lara=(int)i;break;}

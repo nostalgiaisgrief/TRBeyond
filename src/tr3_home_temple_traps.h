@@ -1,6 +1,57 @@
+/* DoLotsOfBlood 42e3b0: Z/Y/X scatter precedes each blood allocation. */
+static void world_fan_blood(Tr3Home *h,const Tr3HomeItem *p,int count){
+ HomeWorld *w=h->level->home_world;for(int i=0;i<count;i++){int point[3];point[2]=h->z+256-((tr3_nav_random(&w->control_random)*512)>>15);point[1]=h->y-256-((tr3_nav_random(&w->control_random)*512)>>15);point[0]=h->x+256-((tr3_nav_random(&w->control_random)*512)>>15);creature_blood_point(h,h->room,point,p->yaw+16384);}
+}
 /* Owned controllers: ceiling spikes 46d650, blade 46db30, falling ceiling 46eb20. */
 static void world_temple_trap(Tr3Home *h,Tr3HomeItem *p){
  HomeWorld *w=h->level->home_world;
+ /* Spinning blade 46d7c0. The owned executable only reads/clears 62711c;
+    no instruction sets that suppression global, so contact always damages. */
+ if(p->object==106){
+  if(p->touch){h->health=(int16_t)(h->health-50);h->hit=1;for(int i=0;i<3;i++){int point[3];point[2]=h->z+256-((tr3_nav_random(&w->control_random)*512)>>15);point[1]=h->y-256-((tr3_nav_random(&w->control_random)*512)>>15);point[0]=h->x+256-((tr3_nav_random(&w->control_random)*512)>>15);creature_blood_point(h,h->room,point,h->yaw);}}
+  world_animate(h->level,p);return;
+ }
+ /* Fan (119), GeneralControl 46d340. Thames contact is lethal. */
+ if(p->object==119 || p->object==120){
+  if(world_active(p) && !(p->flags&0x100)){
+   p->goal=0;
+   if(p->touch&6){
+    if(w->campaign_level==9){h->health=-1;tr3_nav_random(&w->control_random);world_fan_blood(h,p,5);}
+    else h->health=(int16_t)(h->health-200);
+    h->hit=1;tr3_nav_random(&w->control_random);world_fan_blood(h,p,3);
+   }else world_sound(h,p->object==119?215:217,p->room,p->x,p->y,p->z,p->object==119);
+  }else if(p->goal!=1){if(p->object==119)world_sound(h,216,p->room,p->x,p->y,p->z,1);p->goal=1;}
+  world_animate(h->level,p);if(p->status==2)world_deactivate(w,p);return;
+ }
+ /* Falling block 46e890: the support remains until the falling state,
+    and activation only arms the block when Lara is standing on its top. */
+ if(p->object==83){
+  if(!p->state){if(h->y!=p->y-512){p->status=0;world_deactivate(w,p);return;}p->goal=1;}
+  else if(p->state==1)p->goal=2;
+  else if(p->state==2 && p->goal!=3)p->gravity=1;
+  world_animate(h->level,p);if(p->status==2){world_deactivate(w,p);return;}
+  int room=p->room;Sector s=creature_sector(h,&room,p->x,p->y,p->z);p->floor=s.floor;p->room=room;world_link_room(w,p);
+  if(p->state==2 && p->y>=p->floor){p->gravity=0;p->goal=3;p->y=p->floor;p->fall=0;}return;
+ }
+ /* Rolling blade 46d850: a missing floor ahead reverses the blade after
+    its return animation. It does not use the rolling-ball clearance. */
+ if(p->object==108){
+  int moving=p->state==2;
+  if(moving){
+   if(p->goal!=1){int room=p->room;Sector s=creature_sector(h,&room,p->x+((1536*sine(p->yaw))>>14),p->y,p->z+((1536*sine(p->yaw+16384))>>14));if(s.floor==-32512)p->goal=1;}
+   if(p->touch){h->health=(int16_t)(h->health-100);h->hit=1;for(int n=0;n<2;n++)jungle_blood(h,h->x,h->y-512,h->z,h->yaw);}
+  }else if(world_active(p))p->goal=2;
+  world_animate(h->level,p);int room=p->room;Sector s=creature_sector(h,&room,p->x,p->y,p->z);p->y=p->floor=s.floor;p->room=room;world_link_room(w,p);
+  if(moving && p->state==1)p->yaw=(int16_t)(p->yaw+32768);return;
+ }
+ if(p->object==94){
+  p->goal=world_active(p)?1:0;
+  if(p->goal && p->state==1 && p->touch){
+   h->health=(int16_t)(h->health-400);h->hit=1;
+   for(int y=0;y<3;y++)for(int side=0;side<2;side++)creature_blood(h,p,side,side?71:-23,y==0?0:y==1?10:-10,-1718);
+  }
+  world_animate(h->level,p);return;
+ }
  if(p->object==116){
   if(world_active(p) && p->status!=2){int y=p->y+(p->item_flags[0]==1?10:5),room=p->room;Sector s=creature_sector(h,&room,p->x,y,p->z);
    if(s.floor<y+1024){p->status=2;world_sound_stop(h,147);}else{p->y=y;p->room=room;world_link_room(w,p);world_sound(h,147,p->room,p->x,p->y,p->z,0);}}

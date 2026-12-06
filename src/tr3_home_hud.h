@@ -57,24 +57,33 @@ static void home_hud_bar_draw(int kind,int percent,int w){
         glBegin(GL_QUADS);glVertex2i(x1,y1);glVertex2i(x2+1,y1);glVertex2i(x2+1,y2+1);glVertex2i(x1,y2+1);glEnd();
     }
 }
-static void home_hud_draw(int w,int h){
-    glDisable(GL_DEPTH_TEST);glDisable(GL_ALPHA_TEST);glDisable(GL_CULL_FACE);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
-    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,w,h,0,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
-    int flash=(visual_tick/6)&1;
-    if(home_health_time || home.health<=250 || home.poison)home_hud_bar_draw(1,home.health<=250 && !flash?0:(home.health>0?home.health/10:0),w);
-    if(home.water==1 || home.water==2)home_hud_bar_draw(2,home.air<=450 && !flash?0:(home.air>0?home.air*100/1800:0),w);
-    if(home.sprint_energy<120)home_hud_bar_draw(0,home.sprint_energy*100/120,w);
-    home_course_draw(w);
-    int ammo=tr3_home_weapon_ammo(&home),pose[9];
-    if(ammo>=0 && tr3_home_gun_pose(&home,0,pose)==4 && font_base>=0){
-        char text[24];snprintf(text,sizeof text,"%5d",ammo/6);Tr3MenuGlyph glyphs[128];int n=tr3_menu_text_layout(text,630-tr3_menu_text_width(text),50,glyphs);
-        glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);glPushMatrix();glScaled(w/640.,h/480.,1);
+/* Uniform glyph scale, anchored to the gameplay viewport's right edge. */
+static void home_ammo_text(const char *text,int w,int h){
+        Tr3MenuGlyph glyphs[128];int n=tr3_menu_text_layout(text,630-tr3_menu_text_width(text),50,glyphs);
+        glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);glPushMatrix();
+        double scale=fmin(w/640.,h/480.);
+        glTranslated(w-640*scale,0,0);glScaled(scale,scale,1);
         for(int i=0;i<n;i++){
             Tr3MenuGlyph g=glyphs[i];if(g.glyph<0 || g.glyph>=110)continue;const uint8_t *sp=level->sprites.data+16*(font_base+g.glyph);
             double u=(sp[2]+.5)/256.,v=(sp[3]+.5)/256.,du=(tr3_u16(sp+4)+1)/65536.-1/256.,dv=(tr3_u16(sp+6)+1)/65536.-1/256.;glBindTexture(GL_TEXTURE_2D,textures[tr3_u16(sp)]);
             for(int shadow=1;shadow>=0;shadow--){glBegin(GL_QUADS);for(int k=0;k<4;k++){int right=k==1||k==2,bottom=k>=2;if(shadow)glColor3f(0,0,0);else home_text_colour(0,bottom);glTexCoord2d(u+right*du,v+bottom*dv);glVertex2i(g.x+shadow+tr3_i16(sp+8+4*right),g.y+shadow+tr3_i16(sp+10+4*bottom));}glEnd();}
         }
         glPopMatrix();
+}
+static void home_hud_draw(int w,int h){
+    glDisable(GL_DEPTH_TEST);glDisable(GL_ALPHA_TEST);glDisable(GL_CULL_FACE);glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);
+    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,w,h,0,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
+    int flash=(visual_tick/6)&1;
+    if(home_health_time || home.health<=250 || home.poison)home_hud_bar_draw(1,home.health<=250 && !flash?0:(home.health>0?home.health/10:0),w);
+    Tr3CourseSnapshot vehicle;const Tr3HomeItem *ridden=tr3_home_course(&home,&vehicle) && vehicle.vehicle>=0?tr3_home_item(&home,vehicle.vehicle):NULL;
+    if(home.water==1 || home.water==2 || (ridden && ridden->object==19))home_hud_bar_draw(2,home.air<=450 && !flash?0:(home.air>0?home.air*100/1800:0),w);
+    if(home.sprint_energy<120)home_hud_bar_draw(0,home.sprint_energy*100/120,w);
+    int exposure=tr3_home_exposure(&home);if(exposure<600 && (exposure<0 || exposure>=150 || !flash))home_hud_bar_draw(3,exposure<0?0:exposure/6,w);
+    home_course_draw(w);
+    int ammo=tr3_home_weapon_ammo(&home),pose[9];
+    if(ammo>=0 && tr3_home_gun_pose(&home,0,pose)==4 && font_base>=0){
+        char text[24];snprintf(text,sizeof text,"%5d",tr3_home_gun_type(&home)==4?ammo/6:ammo);
+        home_ammo_text(text,w,h);
     }
     glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
 }

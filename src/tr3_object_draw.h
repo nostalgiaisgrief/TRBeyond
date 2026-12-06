@@ -5,7 +5,7 @@
    This affects mesh submission only: controllers, triggers and effects live. */
 static inline int tr3_object_draws_mesh(int object){
     switch(object){
-    case 24:case 47:case 48:case 74:case 75:case 76:case 77:case 78:case 79:case 91:case 92:case 283:case 286:
+    case 24:case 47:case 48:case 74:case 75:case 76:case 77:case 78:case 79:case 80:case 81:case 91:case 92:case 283:case 286:
     case 289:case 290:case 292:case 297:case 304:case 305:case 307:
     case 313:case 319:case 320:case 321:case 322:case 324:case 325:
     case 326:case 327:case 328:case 329:case 330:case 331:case 332:

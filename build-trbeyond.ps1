@@ -49,16 +49,20 @@ $optimization = if ($Debug) { '-O0' } else { '-O2' }
 $outputName = if ($Debug) { 'tomb_preview_debug.exe' } else { 'tomb_preview.exe' }
 $sourceNames = @('enemies.c','creature_move.c','navigation.c','creature.c','pistols.c','hazards.c','dos_camera.c','object_contact.c','objects.c','slide.c','sound_win.c','sound.c','coop_lan.c','preview.c','room_visibility.c','gym.c','follow_camera.c','air.c','water.c','ledge.c','playtest.c','movement.c','animation.c','ground.c','collision.c','terrain.c','static.c','preview_pose.c','preview_camera.c','level.c','visual.c','lara_start.c','geometry.c','item_height.c')
 $sourceNames += 'tr3_home.c','tr3_title.c','tr3_level.c','vr.c','shooter.c','atlantean.c','cinematic.c','movie.c','folly.c','peru.c','render_interpolation.c','lighting.c','ui_dialog.c','save.c','city.c','combat.c','combat_fixture.c','interface.c','ring.c','text.c','inventory.c','pickup.c','pickup_runtime.c','progression.c'
+$sourceNames += 'tr3_movie.c','tr4_title.c','tr4_cutscene.c','tr4_gameplay.c','tr5_title.c'
+$sourceNames += 'tr4_runtime.c','tr4_host.c','tr4_options.c','tr4_startup.c'
 $sources = $sourceNames | ForEach-Object { Join-Path $PSScriptRoot "src\$_" }
 $sources += (Join-Path $PSScriptRoot 'src/tr2_level.c'),(Join-Path $PSScriptRoot 'src/tr2_menu.c')
 # TR2 object contact, triggers and camera form one dependency graph.
 $tr2Gameplay = @('shooter','control','fixed','skeleton','hair','lighting','geometry','animation','contact','object_contact','ground','air','climb','ladder','water','camera','world','home_objects','navigation','inventory','traps','block','boat','snowmobile','hazards','combat','flare','enemy','home','audio','save')
 $sources += $tr2Gameplay | ForEach-Object { Join-Path $PSScriptRoot "src/tr2_$_.c" }
-& $compiler cc -target x86_64-windows-gnu -std=c11 $optimization -g -Wall -Wextra -Werror -pedantic @sources (Join-Path $PSScriptRoot 'third_party/cJSON/cJSON.c') -lws2_32 -lwinhttp -lwindowscodecs -lole32 @testDefines $versionResource -I (Join-Path $PSScriptRoot 'third_party/SDL3/include') (Join-Path $PSScriptRoot 'third_party/SDL3/lib/SDL3.lib') -lopengl32 -lgdi32 -luser32 -lwinmm -lavrt '-Wl,--subsystem,windows' -o (Join-Path $PSScriptRoot "build\$outputName")
+& $compiler cc -target x86_64-windows-gnu -std=c11 $optimization -g -Wall -Wextra -Werror -pedantic @sources (Join-Path $PSScriptRoot 'third_party/cJSON/cJSON.c') -lws2_32 -lwinhttp -lwindowscodecs -lole32 @testDefines $versionResource -I (Join-Path $PSScriptRoot 'third_party/SDL3/include') (Join-Path $PSScriptRoot 'third_party/SDL3/lib/SDL3.lib') -lopengl32 -lgdi32 -luser32 -lwinmm -ldsound -lavrt '-Wl,--subsystem,windows' -o (Join-Path $PSScriptRoot "build\$outputName")
 if ($LASTEXITCODE -ne 0) { throw "Preview compilation failed: $LASTEXITCODE" }
 Write-Output "Built $outputName"
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'third_party/SDL3/bin/SDL3.dll') -Destination (Join-Path $PSScriptRoot 'build/SDL3.dll') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'third_party/openxr/bin/openxr_loader.dll') -Destination (Join-Path $PSScriptRoot 'build/openxr_loader.dll') -Force
+& $compiler cc -target x86-windows-gnu -std=c11 $optimization -Wall -Wextra -Werror (Join-Path $PSScriptRoot 'src/tr4_startup_player.c') -o (Join-Path $PSScriptRoot 'build/tr4-startup-player.exe') -luser32 -lgdi32 -ldsound -ldxguid
+if($LASTEXITCODE -ne 0){throw 'TR4 startup decoder adapter compilation failed'}
 if($BuildOnly -or -not $RunTests){return}
 $equipmentProcess = Start-Process -FilePath (Join-Path $PSScriptRoot "build/$outputName") -ArgumentList '--consistent-weapons-test' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Wait -PassThru
 if ($equipmentProcess.ExitCode -ne 0) { throw 'Consistent Weapons transition or cinematic regression failed' }
@@ -97,7 +101,7 @@ if ($LASTEXITCODE -ne 0) { throw "Camera test compilation failed: $LASTEXITCODE"
 if ($LASTEXITCODE -ne 0) { throw "Camera orientation test failed: $LASTEXITCODE" }
 
 $playtestName = if ($Debug) { 'playtest_test_debug.exe' } else { 'playtest_test.exe' }
-$playtestSources = $sources | Where-Object { [IO.Path]::GetFileName($_) -notin @('preview.c','sound_win.c','coop_lan.c','tr2_menu.c','tr2_home.c','tr2_audio.c','tr3_title.c') }
+$playtestSources = $sources | Where-Object { [IO.Path]::GetFileName($_) -notin @('preview.c','sound_win.c','coop_lan.c','tr2_menu.c','tr2_home.c','tr2_audio.c','tr3_title.c','tr4_title.c','tr5_title.c') }
 & $compiler cc -target x86_64-windows-gnu -std=c11 $optimization -g -Wall -Wextra -Werror -pedantic -I (Join-Path $PSScriptRoot 'src') @playtestSources (Join-Path $PSScriptRoot 'tests\playtest_test.c') -o (Join-Path $PSScriptRoot "build\$playtestName")
 if ($LASTEXITCODE -ne 0) { throw "Ground integration test compilation failed: $LASTEXITCODE" }
 & (Join-Path $PSScriptRoot "build\$playtestName") (Join-Path $PSScriptRoot 'work\reference-assets\DATA\GYM.PHD') (Join-Path $PSScriptRoot 'work\reference-assets\sine.bin')

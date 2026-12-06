@@ -58,7 +58,7 @@ void tr3_controls_key(int key,unsigned info,int down){
  if(down && (info&(1u<<30)) && !c_down[key])return;
  if(scan && (key==VK_SHIFT || key==VK_CONTROL || key==VK_MENU)){int base=key==VK_SHIFT?0:key==VK_CONTROL?2:4;int side=key==VK_SHIFT?scan==0x36:ext!=0;c_modifiers[base+side]=(unsigned char)down;down=c_modifiers[base] || c_modifiers[base+1];}
  int edge=down && !c_down[key];c_down[key]=(unsigned char)down;if(!down)c_block[key]=0;
- if(edge && !c_wait && !c_screen && !sound_screen && !c_paused && !save_screen && home_phase==HOME_PLAY && (key==VK_F5 || key==VK_F6)){save_open(key==VK_F5);return;}
+ if(edge && !c_wait && !c_screen && !sound_screen && !detail_screen && !c_paused && !save_screen && home_phase==HOME_PLAY && (key==VK_F5 || key==VK_F6)){save_open(key==VK_F5);return;}
  if(c_wait && edge){
   if(key==VK_ESCAPE)c_wait=0;
   else if(key==VK_BACK){if(c_device)c_bind_pad(c_row-1,0);else c_bind_key(c_row-1,-1);c_save();c_wait=0;}
@@ -66,9 +66,9 @@ void tr3_controls_key(int key,unsigned info,int down){
   c_block_all();
  }
 }
-static unsigned c_actions(uint64_t pad){
+static unsigned c_actions(uint64_t pad,int menu){
  unsigned actions=0;
- for(int i=0;i<C_COUNT;i++)if((c_keys[i]>=0 && c_down[c_keys[i]] && !c_block[c_keys[i]]) || (c_bind[i] && (pad&c_bind[i])==c_bind[i]))actions|=1u<<i;
+ for(int i=0;i<C_COUNT;i++)if((!(menu && (i<4 || i==C_DRAW)) && c_keys[i]>=0 && c_down[c_keys[i]] && !c_block[c_keys[i]]) || (c_bind[i] && (pad&c_bind[i])==c_bind[i]))actions|=1u<<i;
  /* A chord consumes its component pad bindings; keyboard remains independent. */
  for(int i=0;i<C_COUNT;i++)if(c_bind[i] && (c_bind[i]&(c_bind[i]-1)) && (pad&c_bind[i])==c_bind[i])
   for(int j=0;j<C_COUNT;j++)if(j!=i && c_bind[j] && c_bind[j]!=c_bind[i] && (c_bind[i]&c_bind[j])==c_bind[j] && !(c_keys[j]>=0 && c_down[c_keys[j]] && !c_block[c_keys[j]]))actions&=~(1u<<j);
@@ -86,7 +86,7 @@ unsigned tr3_controls_poll(int focused,unsigned *held){
  if(c_pad && !SDL_GamepadConnected(c_pad)){SDL_CloseGamepad(c_pad);c_pad=NULL;c_raw=0;if(home_phase==HOME_PLAY)c_paused=1;}
  if(!c_pad){int count=0;SDL_JoystickID *ids=SDL_GetGamepads(&count);for(int i=0;i<count;i++){SDL_Gamepad *p=SDL_OpenGamepad(ids[i]);if(p && c_read(p)){c_pad=p;break;}if(p)SDL_CloseGamepad(p);}SDL_free(ids);}
  c_raw=c_pad?c_read(c_pad):0;c_block_pad&=c_raw;
- int context=home_phase*16+c_screen*8+c_paused*4+save_screen;
+ int context=home_phase*64+detail_screen*32+sound_screen*16+c_screen*8+c_paused*4+save_screen;
  if(!focused){memset(c_modifiers,0,sizeof c_modifiers);memset(c_down,0,sizeof c_down);c_block_all();if(c_pad)SDL_RumbleGamepad(c_pad,0,0,0);*held=0;return 0;}
  if(context!=c_context){c_block_all();c_context=context;if(c_pad)SDL_RumbleGamepad(c_pad,0,0,0);}
  if(c_wait){
@@ -94,8 +94,14 @@ unsigned tr3_controls_poll(int focused,unsigned *held){
   if(c_device){c_capture|=raw;if(c_capture && !raw){c_bind_pad(c_row-1,c_capture);c_capture=0;c_wait=0;c_save();c_block_all();}}
   *held=0;return 0;
  }
- unsigned actions=c_actions(c_raw&~c_block_pad),edge=actions&~c_previous;c_previous=actions;
  int playing=!save_screen && (home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT);
+ int movie=home_phase==HOME_STARTUP || home_phase==HOME_END_MOVIE || home_phase==HOME_LEVEL_MOVIE;
+ unsigned actions=c_actions(c_raw&~c_block_pad,!playing && !movie),edge=actions&~c_previous;c_previous=actions;
+ if(movie){
+  *held=0;unsigned input=actions?1u:0u;
+  if((actions&(1u<<C_INVENTORY)) || (c_down[VK_ESCAPE] && !c_block[VK_ESCAPE]))input|=2;
+  return input;
+ }
  if(playing && (edge&(1u<<C_PAUSE))){c_paused=!c_paused;c_block_all();*held=0;return 0;}
  if(c_paused){if(edge&(1u<<C_INVENTORY)){c_paused=0;c_block_all();}*held=0;return 0;}
  unsigned nav=0;if(actions&(1u<<C_FORWARD))nav|=16;if(actions&(1u<<C_BACK))nav|=32;
@@ -105,6 +111,11 @@ unsigned tr3_controls_poll(int focused,unsigned *held){
  /* Enter/Escape are UI navigation only, never fallback gameplay actions. */
  if(!playing && c_down[VK_RETURN] && !c_block[VK_RETURN])nav|=TOMB_RING_SELECT;
  if(!playing && c_down[VK_ESCAPE] && !c_block[VK_ESCAPE])nav|=TOMB_RING_BACK;
+ if(!playing){
+  static const int keys[]={VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_NUMPAD8,VK_NUMPAD2,VK_NUMPAD4,VK_NUMPAD6,VK_DECIMAL};
+  static const unsigned bits[]={16,32,TOMB_RING_LEFT,TOMB_RING_RIGHT,16,32,TOMB_RING_LEFT,TOMB_RING_RIGHT,TOMB_RING_BACK};
+  for(unsigned i=0;i<sizeof keys/sizeof *keys;i++)if(c_down[keys[i]] && !c_block[keys[i]])nav|=bits[i];
+ }
  unsigned result=nav&~c_nav_previous;c_nav_previous=nav;
  if(playing){
   result=0;
@@ -123,7 +134,7 @@ static void c_open(void){c_screen=1;c_row=c_age=c_wait=0;c_block_all();}
 static void c_tick(unsigned buttons){
  if(c_age<16){c_age++;if(home_phase>=HOME_PLAY)inventory_select_age=c_age;return;}
  if(c_wait)return;
- if(buttons&TOMB_RING_BACK){c_screen=0;inventory_selected=inventory_select_age=0;c_block_all();return;}
+ if(buttons&TOMB_RING_BACK){c_screen=0;menu_return(1,HOME_OPTIONS);c_block_all();return;}
  int last=C_COUNT+1+c_device;
  if(buttons&16)c_row=(c_row+last)%(last+1);
  if(buttons&32)c_row=(c_row+1)%(last+1);

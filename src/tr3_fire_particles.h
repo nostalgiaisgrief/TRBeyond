@@ -102,6 +102,16 @@ static int tr3_flame_jet(Tr3Spark pool[192],unsigned *cursor,Tr3Hair *rng,Tr3Bub
     if(tr3_dynamic_count<32)tr3_dynamic_lights[tr3_dynamic_count++]=(Tr3DynamicLight){b->x+((random&15)<<5)+(tr3_visual_trig[a]*length>>12),b->y+(random&240)*2,b->z+((random>>3)&480)+(tr3_visual_trig[a+1]*length>>12),(uint16_t)((b->flag?6:13)*256),0,1,(uint8_t)((random&7)+24),(uint8_t)(((random>>4)&3)+12),0};
     return length;
 }
+/* FlameControl type 2, 46f6d0: two alternating positions, changed every 9–12 ticks. */
+static void tr3_flame_moving(Tr3Spark pool[192],unsigned *cursor,Tr3Hair *rng,Tr3Bubble *b,unsigned wibble,int lara_x,int lara_z,int sprite){
+    static const uint8_t positions[2][16]={{9,9,24,9,40,9,55,9,9,24,24,24,40,24,55,24},{9,40,24,40,40,40,55,40,9,55,24,55,40,55,55,55}};
+    int random=tr3_hair_random(rng);
+    if(!b->counter){b->counter=(tr3_hair_random(rng)&3)+8;int next=tr3_hair_random(rng)&63;if(next==b->flag)next=(next+13)&63;b->flag=next;}else --b->counter;
+    int which=!!(wibble&4),index=which?(b->flag>>3):(b->flag&7);
+    int x=b->x+((positions[which][index*2]-32)<<4),z=b->z+((positions[which][index*2+1]-32)<<4);
+    if(abs(x-lara_x)<=16384 && abs(z-lara_z)<=16384)tr3_flame_spark(tr3_spark_allocate(pool,cursor),rng,x,b->y,z,-1,2,sprite);
+    if(tr3_dynamic_count<32)tr3_dynamic_lights[tr3_dynamic_count++]=(Tr3DynamicLight){b->x+((random&15)<<5),b->y+(random&240)*2,b->z+((random>>3)&480),8*256,0,1,(uint8_t)((random&7)+24),(uint8_t)(((random>>4)&3)+12),0};
+}
 static void tr3_fire_emitter(Tr3Spark pool[192],unsigned *cursor,Tr3Hair *rng,int x,int y,int z,int yaw,int type,unsigned wibble,int lara_x,int lara_z,int sprite){
     int random=tr3_hair_random(rng),dx=0,dz=0;
     if(type==1){unsigned a=((unsigned)yaw>>3)&8190;dx=tr3_visual_trig[a]*288>>12;dz=tr3_visual_trig[a+1]*288>>12;}

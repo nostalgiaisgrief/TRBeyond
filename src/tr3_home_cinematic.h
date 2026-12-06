@@ -1,4 +1,4 @@
-/* CUT1 controllers 41ab80/41b1d0, FindCinematicRoom 41ac20 and camera 41b090.
+/* Cinematic controllers 41ab80/41b1d0, FindCinematicRoom 41ac20 and camera 41b090.
    Cinematic coordinates are relative to the initial Lara placement. */
 static int cinematic_room(const Tr3Level *l,int x,int y,int z){
  for(unsigned i=0;i<l->room_count;i++){
@@ -26,7 +26,9 @@ int tr3_home_cinematic_step(Tr3Home *h,int frame,int lens[2]){
  int room=cinematic_room(l,point[3]>>14,point[7]>>14,point[11]>>14);if(room>=0)h->room=room;
  advance(h);
  for(unsigned i=0;i<w->count;i++){
-  Tr3HomeItem *p=w->items+i;if(p->object!=148)continue;
+  /* Object setup 4662fd..46631e assigns the same controller to 148..157.
+     CUT6/CUT9 use several of these actors, not only the first slot. */
+  Tr3HomeItem *p=w->items+i;if(p->object<148 || p->object>157)continue;
   p->x=w->camera_pose[0];p->y=w->camera_pose[1];p->z=w->camera_pose[2];p->yaw=h->yaw;
   const uint8_t *f=world_item_frame(l,p);int x=tr3_i16(f+12),y=tr3_i16(f+14),z=tr3_i16(f+16);
   room=cinematic_room(l,p->x+((x*sine(p->yaw+16384)+z*sine(p->yaw))>>14),p->y+y,p->z+((z*sine(p->yaw+16384)-x*sine(p->yaw))>>14));if(room>=0)p->room=room;

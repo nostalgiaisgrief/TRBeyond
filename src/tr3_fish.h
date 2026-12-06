@@ -12,6 +12,12 @@ static void fish_setup_level(Tr3FishSchool *s,int n,int level){
     if(level==1 && n==0){s->shoal[n].xrange=2560;s->shoal[n].zrange=5632;s->shoal[n].yrange=768;}
     /* SetupShoal 4300a4, owned table 4c5570. Temple uses slots 0..2. */
     if(level==2 && n<3){static const int16_t ranges[3][3]={{1536,1536,512},{1536,4608,512},{1536,7680,1024}};s->shoal[n].xrange=ranges[n][0];s->shoal[n].zrange=ranges[n][1];s->shoal[n].yrange=ranges[n][2];}
+    /* SetupShoal 4300f3: all eight River Ganges entries at 4c5580. */
+    if(level==3 && n<8){static const uint8_t ranges[8][3]={{4,12,1},{0,12,2},{8,4,2},{4,8,1},{4,16,2},{4,24,1},{12,4,1},{16,4,1}};s->shoal[n].xrange=(ranges[n][0]+2)*256;s->shoal[n].zrange=(ranges[n][1]+2)*256;s->shoal[n].yrange=ranges[n][2]*256;}
+    /* Crash's one shoal: owned SetupShoal table 4c55bc = {20,4,6}. */
+    if(level==6 && n==0){s->shoal[n].xrange=5632;s->shoal[n].zrange=1536;s->shoal[n].yrange=1536;}
+    /* Madubu's two shoals, owned SetupShoal 43022e/table 4c55c0. */
+    if(level==7 && n<2){static const uint8_t ranges[2][3]={{16,16,8},{4,8,5}};s->shoal[n].xrange=(ranges[n][0]+2)*256;s->shoal[n].zrange=(ranges[n][1]+2)*256;s->shoal[n].yrange=ranges[n][2]*256;}
 }
 static void fish_init(Tr3FishSchool *s,int n,uint32_t *seed){
     Tr3Shoal *l=s->shoal+n;Tr3Fish *f=s->fish+n;

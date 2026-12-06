@@ -25,8 +25,10 @@ static int gun_los(const Tr3Home *h,const int from[3],const int to[3],int from_r
 }
 /* Mutable LOS endpoint, 422370. The two axis passes run even if the
    first clips; -1 means blocked on the near face, 0 on the far face. */
+static int gun_rooms[1024],gun_room_count;
 static int gun_clip_axis(const Tr3Home *h,const int from[4],int to[4],int axis){
     int other=2-axis,delta=to[axis]-from[axis];if(!delta)return 1;
+    gun_rooms[0]=from[3];gun_room_count=1;
     int step=delta>0?1:-1,du=(to[other]-from[other])*1024/delta,dy=(to[1]-from[1])*1024/delta;
     int edge=step>0?from[axis]|1023:from[axis]&~1023,offset=edge-from[axis];
     int u=from[other]+((int32_t)((uint32_t)du*(uint32_t)offset)>>10),y=from[1]+((int32_t)((uint32_t)dy*(uint32_t)offset)>>10),room=from[3],previous=room;
@@ -35,13 +37,14 @@ static int gun_clip_axis(const Tr3Home *h,const int from[4],int to[4],int axis){
             int xyz[3];xyz[axis]=edge+side*step;xyz[other]=u;xyz[1]=y;Tr3Home probe=*h;probe.room=room;
             Sector sector=actor_sector(&probe,xyz[0],y,xyz[2]);room=sector.room;
             if(y>sector.floor || y<sector.ceiling){to[axis]=edge;to[other]=u;to[1]=y;to[3]=side?previous:room;return side?0:-1;}
-            if(!side)previous=room;
+            if(!side){previous=room;if(gun_rooms[gun_room_count-1]!=room && gun_room_count<1024)gun_rooms[gun_room_count++]=room;}
         }
         edge+=step*1024;u+=step*du;y+=step*dy;
     }
     to[3]=room;return 1;
 }
 static int gun_clip(const Tr3Home *h,const int from[4],int to[4]){
+    gun_rooms[0]=from[3];gun_room_count=1;
     int axis=abs(to[2]-from[2])>abs(to[0]-from[0])?0:2;
     int first=gun_clip_axis(h,from,to,axis),second=gun_clip_axis(h,from,to,2-axis);if(!second)return 0;
     Tr3Home probe=*h;probe.room=to[3];Sector sector=actor_sector(&probe,to[0],to[1],to[2]);to[3]=sector.room;probe.room=to[3];

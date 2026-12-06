@@ -37,7 +37,7 @@ static void world_flare_spawn(Tr3Home *h,int thrown){
     HomeWorld *w=h->level->home_world;unsigned n=h->level->items.count;
     while(n<w->count && w->items[n].status!=3)n++;
     if(n==w->count){if(w->count>=world_capacity(h->level))return;w->count++;}
-    Tr3HomeItem *p=w->items+n;memset(p,0,sizeof *p);p->object=179;p->other_room=-1;p->linked_room=-1;
+    Tr3HomeItem *p=w->items+n;memset(p,0,sizeof *p);p->object=179;p->health=256;p->other_room=-1;p->linked_room=-1;
     int point[]={-16,32,42};world_flare_point(h,point);
     Sector at=actor_sector(h,point[0],point[1],point[2]);p->room=at.room;
     p->x=point[0];p->y=point[1];p->z=point[2];p->yaw=(int16_t)(h->yaw-(thrown?0:8192));
@@ -57,8 +57,8 @@ static void world_flare_bounce(Tr3Home *h,Tr3HomeItem *p,int ox,int oy,int oz){
             int xface=xc && (!zc || abs(ox-p->x)<abs(oz-p->z));
             p->yaw=(int16_t)(xface?-p->yaw:32768-p->yaw);p->speed>>=1;p->x=ox;p->y=oy;p->z=oz;
         }else if(!slope){
-            if(p->fall>16){p->fall=-(p->fall>>2);if(p->fall< -100)p->fall=-100;}
-            else if(p->fall>0){p->fall=0;p->speed-=3;if(p->speed<0)p->speed=0;}
+            if(p->fall>16){if(p->object==311)p->fall=(p->fall>>1)-p->fall;else{p->fall=-(p->fall>>2);if(p->fall< -100)p->fall=-100;}}
+            else if(p->fall>0){p->fall=0;p->speed-=p->object==311?1:3;if(p->object==311){p->required=1;p->pitch=0;}if(p->speed<0)p->speed=0;}
             p->y=at.floor;
         }else{
             p->speed-=p->speed>>2;
@@ -109,7 +109,7 @@ static void world_flares(Tr3Home *h,unsigned keys){
     if(!f->equipped && ((keys&TR3_FLARE) || f->pending) && !h->hands_busy && !w->pistols.status && w->flare_count && h->health>0){f->equipped=1;f->status=2;f->frame=0;f->pending=0;}
     else if(f->equipped && !f->status && !h->hands_busy && (keys&TR3_FLARE))f->status=3;
     if(!f->equipped)return;
-    if(((keys&32) || w->gun_request) && !f->status && !h->hands_busy && w->pistols_owned && !(h->state==71 && w->gun_request==4)){world_flare_spawn(h,0);memset(f,0,sizeof *f);return;}
+    if(((keys&32) || w->gun_request) && !f->status && !h->hands_busy && w->pistols_owned && !(h->state==71 && w->gun_request>=4)){world_flare_spawn(h,0);memset(f,0,sizeof *f);return;}
     if(h->health<=0){f->status=0;return;}
     if(f->status==2 || f->status==5){
         if(h->state==67 || h->state==39){world_flare_held(h);f->control=0;f->frame=93;}

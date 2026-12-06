@@ -2,7 +2,9 @@
    PC functions: above-water driver 43e800, animation dispatcher 44d2a0,
    chase target 4198fc and camera orbit 417ca3. Units are original game units. */
 #include "tr3_home.h"
+#include "tr3_cold.h"
 #include "tr3_poison.h"
+#include "tr3_death.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +58,8 @@ static void animation_sounds(Tr3Home *h){
         unsigned op=tr3_u16(h->level->commands.data+2*at++);
         if(op>=7 || at+words[op]>h->level->commands.count)return;
         const uint8_t *p=h->level->commands.data+2*at;at+=words[op];
+        if(op==6 && tr3_u16(p)==h->frame && (tr3_u16(p+2)&0x3fff)==32 && h->frame_sink)
+            h->frame_sink(h->sound_user,h,TR3_FRAME_FOOTPRINT,tr3_u16(p+2)&0xc000,tr3_home_draw_random(h));
         if(op==6 && tr3_u16(p)==h->frame && (tr3_u16(p+2)&0x3fff)==12)h->hands_busy=0;
         if(op==6 && tr3_u16(p)==h->frame && (tr3_u16(p+2)&0x3fff)==0){
             /* Turn180 effect, original 42ece0. */
@@ -116,6 +120,9 @@ static Sector sector_read(const Tr3Level *l,int room,int x,int z,int horizontal)
         if(world_closed(l,s))return (Sector){room,-32512,-32512,255,255,0,0,0,0,-32512,-32512,0,0,0};
         int base_floor=world_block_floor(l,s,(int8_t)s[5]*256);
         int floor=base_floor,ceiling=(int8_t)s[7]*256,next=-1;
+        int death_height=l->home_world?tr3_death_height(((HomeWorld *)l->home_world)->campaign_level):0;
+        /* GetHeight 420ea1 substitutes a deep floor for the authored void. */
+        floor=tr3_death_floor(floor,death_height);
         int tx=0,tz=0,climb=0,monkey=0,pit_split=0,sky_split=0,type=0;
         unsigned index=tr3_u16(s);
         while(index && index<l->floors.count){
@@ -207,10 +214,46 @@ static Sector actor_sector(const Tr3Home *h,int x,int y,int z){
        sky links; testing each intermediate split changes stacked-room heights. */
     for(unsigned i=0;i<h->level->room_count && high.sky!=255 && at.sky_split!=1;i++)high=sector_read(h->level,high.sky,x,z,0);
     at.climb=low.climb;at.monkey=low.monkey;at.floor=low.floor;at.ceiling=high.ceiling;at.tilt_x=low.tilt_x;at.tilt_z=low.tilt_z;at.type=low.type;
-    world_object_heights(h,low.room,x,y,z,&at.floor,&at.ceiling,&at.type);
+    world_object_heights(h,low.room,x,y,z,&at.floor,&at.ceiling,&at.type,NULL);
     return at;
 }
 #include "tr3_home_collision.h"
+/* IsRoomOutside 4233b0, using the room order of the 4666c0 spatial lists. */
+static int home_weather_outside(void *user,int x,int y,int z,int *last_room,int ps1){
+    const Tr3Home *h=user;int candidate=-1,count=0;
+    if(x<0 || z<0 || x>=108*1024 || z>=108*1024)return -2;
+    int cx=(x>>12)*4096,cz=(z>>12)*4096;
+    for(unsigned i=0;i<h->level->room_count && i<255;i++){
+        const Tr3Room *r=h->level->rooms+i;
+        if(cx+4096<=r->x+1024 || cx>=r->x+((int)r->nx-1)*1024 || cz+4096<=r->z+1024 || cz>=r->z+((int)r->nz-1)*1024)continue;
+        if(count++>=64)break;
+        if(candidate<0 && y>r->top && y<r->bottom && x>r->x+1024 && x<r->x+((int)r->nx-1)*1024 && z>r->z+1024 && z<r->z+((int)r->nz-1)*1024)candidate=(int)i;
+    }
+    /* The owned lookup reads a single-room encoded entry as an offset into
+       the FF-filled table. Preserve that rejection (verified on both maps). */
+    if(candidate<0 || (!ps1 && count==1))return -2;
+    Tr3Home query=*h;query.room=candidate;Sector at=actor_sector(&query,x,y,z);
+    if(at.floor==-32512 || y>at.floor || y<at.ceiling)return -2;
+    int flags=h->level->rooms[candidate].flags;
+    if(!(flags&33))return (unsigned)*last_room<h->level->room_count && (h->level->rooms[*last_room].flags&1)?-4:-3;
+    *last_room=candidate;return flags&1?2:1;
+}
+int tr3_home_rain_outside(void *user,int x,int y,int z,int *last_room){return home_weather_outside(user,x,y,z,last_room,0);}
+int tr3_home_ps1_outside(void *user,int x,int y,int z,int *last_room){return home_weather_outside(user,x,y,z,last_room,1);}
+int tr3_home_footprint(const Tr3Home *h,int foot,int point[3]){
+    /* PS1 GetLaraJointPos 18648 takes semantic joint IDs: ID 5 walks
+       bone offsets 04/14/24 (mesh 3), ID 6 walks 34/44/54 (mesh 6).
+       These are not the draw-skeleton mesh indices used by this API. */
+    int m[12];tr3_home_visual_joint(h,foot==0x4000?3:6,0,m);
+    for(int i=0;i<3;i++)point[i]=m[i*4+3]>>14;
+    Sector at=actor_sector(h,point[0],point[1],point[2]);
+    const uint8_t *s=world_sector(h->level,at.room,point[0],point[2]);
+    if(!s || (tr3_u16(s+2)&15)>=5 || at.floor==-32512)return 0;
+    Sector low=sector(h->level,at.room,point[0],point[2]);
+    for(unsigned i=0;i<h->level->room_count && low.pit!=255 && low.pit_split!=1;i++)low=sector_read(h->level,low.pit,point[0],point[2],0);
+    int support=0;world_object_heights(h,low.room,point[0],point[1],point[2],&low.floor,&low.ceiling,&low.type,&support);
+    if(support)return 0;point[1]=at.floor;return 1;
+}
 int tr3_home_floor(const Tr3Home *h,int x,int y,int z){return actor_sector(h,x,y,z).floor;}
 int tr3_home_ceiling(const Tr3Home *h,int x,int y,int z){return actor_sector(h,x,y,z).ceiling;}
 int tr3_home_visual_room(const Tr3Home *h,int x,int y,int z){return actor_sector(h,x,y,z).room;}
@@ -376,21 +419,68 @@ static int ground_vault(Tr3Home *h,int x,int z){return ground_vault_contact(h,x,
 #include "tr3_home_creature.h"
 #include "tr3_home_monkey.h"
 #include "tr3_home_tiger.h"
+#include "tr3_home_axe.h"
+#include "tr3_home_croc.h"
+#include "tr3_home_compy.h"
+#include "tr3_home_raptor.h"
+#include "tr3_home_raptor_emitter.h"
+#include "tr3_home_vulture.h"
+
 #include "tr3_home_cobra.h"
 #include "tr3_home_quad.h"
 #include "tr3_home_targeting.h"
 #include "tr3_home_gun_spheres.h"
+#include "tr3_home_debris.h"
 #include "tr3_home_shiva.h"
+#include "tr3_home_tony.h"
+#include "tr3_home_trex.h"
 #include "tr3_home_creature_contact.h"
+#include "tr3_home_blowpipe.h"
+#include "tr3_home_rat.h"
+#include "tr3_home_dog.h"
+#include "tr3_home_lizard.h"
+#include "tr3_home_antarctica.h"
+#include "tr3_home_puna.h"
+#include "tr3_home_kayak.h"
 #include "tr3_home_jungle_hazards.h"
 #include "tr3_home_temple_traps.h"
+#include "tr3_home_luds_objects.h"
 #include "tr3_home_guns.h"
+#include "tr3_home_city_objects.h"
+#include "tr3_home_security_laser.h"
+#include "tr3_home_area51.h"
+#include "tr3_home_orca.h"
+#include "tr3_home_diver.h"
+#include "tr3_home_upv.h"
+#include "tr3_home_boat.h"
+#include "tr3_home_minecart.h"
+#include "tr3_home_mercenary.h"
+#include "tr3_home_london_gunman.h"
+#include "tr3_home_thug.h"
+#include "tr3_home_baton.h"
+#include "tr3_home_prisoner.h"
+#include "tr3_home_compound_baton.h"
+#include "tr3_home_london_guard.h"
+#include "tr3_home_mines_creatures.h"
+#include "tr3_home_tinnos.h"
+#include "tr3_home_willard.h"
+#include "tr3_home_compound_gunman.h"
+#include "tr3_home_security_gun.h"
 #include "tr3_home_pickups.h"
 #include "tr3_home_water_switch.h"
 #include "tr3_home_keys.h"
 #include "tr3_home_zipline.h"
 #include "tr3_home_blocks.h"
 #include "tr3_home_flares.h"
+#include "tr3_home_grenade.h"
+#include "tr3_home_train.h"
+#include "tr3_home_bullet_objects.h"
+#include "tr3_home_harpoon.h"
+#include "tr3_home_rocket.h"
+#include "tr3_home_sophia.h"
+#include "tr3_home_biggun.h"
+#include "tr3_home_crash_objects.h"
+#include "tr3_home_london_objects.h"
 /* Landing damage, original 444c20: quadratic over the final 14 speed units. */
 static int land_damage(Tr3Home *h){
     int excess=h->fall-140;
@@ -643,8 +733,18 @@ static int crawl_collision(Tr3Home *h,int angle,int old_x,int old_y,int old_z){
     return 1;
 }
 static void move_lara(Tr3Home *h,unsigned keys){
-    if(h->level->home_world && ((HomeWorld *)h->level->home_world)->shiva_lara_extra){camera_control(h);advance(h);h->health=h->air=-1;camera(h,0);return;}
+    if(h->level->home_world && ((HomeWorld *)h->level->home_world)->shiva_lara_extra){
+        HomeWorld *w=h->level->home_world;camera_control(h);
+        if(w->shiva_lara_extra>=2 && h->state==0){
+            /* extra state 0, 441ca0: restore standing and release the hands. */
+            set_anim(h,103,-1);h->state=h->goal=2;h->hands_busy=0;
+            w->shiva_lara_extra=0;w->pistols.status=0;
+        }
+        advance(h);if(w->shiva_lara_extra==1)h->health=h->air=-1;camera(h,0);return;
+    }
     int old_x=h->x,old_y=h->y,old_z=h->z;
+    int death_height=h->level->home_world?tr3_death_height(((HomeWorld *)h->level->home_world)->campaign_level):0;
+    if(death_height && h->y>=death_height)h->health=-1;
     if(h->health<=0)h->health=-1; /* LaraControl 44cd3a. */
     if((keys&3)==3)keys|=TR3_ROLL;
     if((keys&12)==12)keys&=~12u;
@@ -748,9 +848,9 @@ static void move_lara(Tr3Home *h,unsigned keys){
         limit=546;goal=h->goal;
         if(goal==52 || goal==11)goal=3;
         if(goal!=8 && goal!=2 && goal!=1){
-            if(keys&TR3_ACTION)goal=11;
+            if((keys&TR3_ACTION) && !h->hands_busy)goal=11;
             if((keys&TR3_ROLL) || backward)goal=68;
-            if(walk)goal=52;
+            if(walk && !h->hands_busy)goal=52;
             if(h->fall>131)goal=9;
         }
         break;
@@ -766,7 +866,7 @@ static void move_lara(Tr3Home *h,unsigned keys){
     case 29:
         /* 441730: falling backwards can request reach while Action is held. */
         turn=0;goal=h->fall>131?9:h->goal;
-        if(keys&TR3_ACTION)goal=11;
+        if((keys&TR3_ACTION) && !h->hands_busy)goal=11;
         break;
     case 80:
         if(h->animation==258)h->hands_busy=1;
@@ -928,6 +1028,7 @@ static void move_lara(Tr3Home *h,unsigned keys){
         /* 442e40 samples collision during a climb. Animation commands own the root. */
         h->speed=animation_speed(h);
         h->x+=(h->speed*sine(travel_angle))>>14;h->z+=(h->speed*sine(travel_angle+16384))>>14;
+        if(h->state==87){Sector room=actor_sector(h,h->x,h->y-381,h->z);if(room.room>=0)h->room=room.room;}
         camera(h,0);return;
     }
     if((old_state==19 || old_state==54) && h->state==2){
@@ -964,9 +1065,10 @@ static void move_lara(Tr3Home *h,unsigned keys){
             if(h->state==10 && h->goal==10){
                 int shelf=c.front.floor> -850 && c.front.floor< -650 && !c.hit_static;
                 if(forward && shelf && c.front.floor>=c.front.ceiling && c.left2.floor>=c.left2.ceiling && c.right2.floor>=c.right2.ceiling)h->goal=walk?54:19;
+                else if(forward && h->animation==96 && h->frame==tr3_u16(anim(h)+16)+21 && c.mid.ceiling<=-256){set_anim(h,187,-1);h->goal=10;}
+                else if((keys&(TR3_FORWARD|TR3_CROUCH)) && shelf && c.front.floor-c.front.ceiling>=-256 && c.left2.floor-c.left2.ceiling>=-256 && c.right2.floor-c.right2.ceiling>=-256)h->goal=87;
                 else if(h->animation==96 && h->frame==tr3_u16(anim(h)+16)+21){
-                    if(forward && c.mid.ceiling<=-256){set_anim(h,187,-1);h->goal=10;}
-                    else if(backward){set_anim(h,188,-1);h->goal=10;}
+                    if(backward){set_anim(h,188,-1);h->goal=10;}
                 }
             }
             h->ledge=h->y+frame_bound(h,4);h->speed=speed;h->gravity=h->fall=0;
@@ -1004,7 +1106,7 @@ static void move_lara(Tr3Home *h,unsigned keys){
         }
         if(!(keys&TR3_ACTION)){
             set_anim(h,28,-1);h->frame+=9;h->goal=28;h->y+=frame_bound(h,6);
-            h->gravity=1;h->speed=2;h->fall=1;
+            h->gravity=1;h->speed=2;h->fall=1;h->hands_busy=0;
         }else{
             Sector head=actor_sector(h,h->x,h->y-762,h->z);
             int dx,dz;
@@ -1024,6 +1126,15 @@ static void move_lara(Tr3Home *h,unsigned keys){
                 Sector shelf=actor_sector(h,h->x+((256*sine(facing))>>14),h->y-381,
                                     h->z+((256*sine(facing+16384))>>14));
                 if(shelf.floor-shelf.ceiling>=762)h->goal=walk?54:19;
+            }
+            /* HangCollision 442787: a 512-high opening admits the crouched
+               pull-up (87), with clearance checked at all three front probes. */
+            if(h->state==10 && h->goal==10 && (keys&(TR3_FORWARD|TR3_CROUCH)) && !obstructed){
+                HomeContact c={0};c.radius=100;c.positive=32512;c.negative=-384;c.facing=(int16_t)h->yaw;
+                int facing=(int16_t)((h->yaw+8192)&0xc000);
+                home_contact(h,&c,h->x+((4*sine(facing))>>14),h->y,h->z+((4*sine(facing+16384))>>14),h->room,762);
+                if(c.front.floor> -850 && c.front.floor< -650 && !c.hit_static &&
+                   c.front.floor-c.front.ceiling>=-256 && c.left2.floor-c.left2.ceiling>=-256 && c.right2.floor-c.right2.ceiling>=-256)h->goal=87;
             }
         }
         camera(h,0);return;
@@ -1092,12 +1203,21 @@ static void move_lara(Tr3Home *h,unsigned keys){
     camera(h,0);
 }
 
+const Tr3Bat *tr3_home_bats(const Tr3Home *h){HomeWorld *w=h->level->home_world;return w?w->bats:NULL;}
+static void world_bat_sound(void *user,const Tr3Bat *b){Tr3Home *h=user;world_sound(h,157,h->room,b->x,b->y,b->z,0);}
 static void world_effects(Tr3Home *h){
     HomeWorld *inventory=h->level->home_world;
     if(inventory && inventory->enabled){
+        tr3_bats_tick(inventory->bats,inventory->statistics.ticks*4,&inventory->control_random,tr3_nav_random,world_bat_sound,h);
         for(int i=inventory->effects.active.head,next;i!=-1;i=next){
             next=inventory->effects.active.next[i];
             if((inventory->effects.object[i]==366 || inventory->effects.object[i]==367))gun_shell_tick(h,i);
+            else if(inventory->effects.object[i]==306)world_diver_bolt(h,i);
+            else if(inventory->effects.object[i]==369)world_willard_plasma(h,i);
+            else if(inventory->effects.object[i]==368)world_tinnos_bolt(h,i);
+            else if(inventory->effects.object[i]==372)world_sophia_fragment(h,i);
+            else if(inventory->effects.object[i]==307 && inventory->shells[i].direction==1)world_lizard_gas_tick(h,i);
+            else if(inventory->effects.object[i]==307)world_mines_flame_tick(h,i);
             else if(h->frame_sink)h->frame_sink(h->sound_user,h,TR3_FRAME_EFFECTS,i,tr3_home_sound_random(h));
         }
     }
@@ -1126,8 +1246,8 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
         h->head_yaw=abs(h->head_yaw)<364?0:h->head_yaw-h->head_yaw/8;
         h->head_pitch=abs(h->head_pitch)<364?0:h->head_pitch-h->head_pitch/8;
     }
-    int state=h->state;
-    if((keys&TR3_LOOK) && (state==2 || state==10 || state==13 || state==56 || state==71 || state==72 || state==75 || state==80 || state==81 || state==86)){
+    int state=h->state,upv_riding=inventory && inventory->course.vehicle>=0 && inventory->items[inventory->course.vehicle].object==19;
+    if(!upv_riding && (keys&TR3_LOOK) && (state==2 || state==10 || state==13 || state==56 || state==71 || state==72 || state==75 || state==80 || state==81 || state==86)){
         h->looking=1;
         if(keys&TR3_FORWARD){keys&=~TR3_FORWARD;if(h->head_pitch> -6370)h->head_pitch-=364;}
         else if(keys&TR3_BACK){keys&=~TR3_BACK;if(h->head_pitch<5460)h->head_pitch+=364;}
@@ -1135,13 +1255,13 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
     /* Above-water driver sets flag 8 before control; these handlers clear it
        for the following frame (sidesteps, side jumps, death and interactions). */
     h->look_permitted=1;
-    switch(h->state){case 8:case 12:case 21:case 22:case 26:case 27:case 36:case 37:case 39:case 40:case 41:case 42:case 43:case 44:case 67:h->look_permitted=0;break;}
+    if(!upv_riding)switch(h->state){case 8:case 12:case 21:case 22:case 26:case 27:case 36:case 37:case 39:case 40:case 41:case 42:case 43:case 44:case 67:h->look_permitted=0;break;}
     /* ResetLook 444800 also restores the torso with readied weapons. */
     if(h->hands_busy!=1 && world_vehicle(h)<0){h->torso_yaw=h->head_yaw;h->torso_pitch=h->head_pitch;}
     if(h->state==80 || h->state==81 || h->state==84 || h->state==85 || h->state==86)h->torso_yaw=h->torso_pitch=0;
     if(inventory && inventory->enabled)inventory->camera_defer=1;
-    if(world_quad_step(h,keys)){
-        if(inventory)inventory->camera_defer=0;camera(h,0);return;
+    if(world_minecart_step(h,keys) || world_boat_step(h,keys) || world_biggun_step(h,keys) || world_quad_step(h,keys) || world_kayak_step(h,keys) || world_upv_step(h,keys)){
+        if(inventory)inventory->camera_defer=0;camera(h,0);goto finish_step;
     }
     int contact_state=h->state,contact_x=h->x,contact_y=h->y,contact_z=h->z;
     move_lara(h,keys);
@@ -1151,9 +1271,15 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
     world_water_switches(h,keys);
     world_pickups(h,keys);
     world_keyholes(h,keys);
+    world_detonator_collision(h,contact_state,contact_x,contact_y,contact_z);
     world_zipline_mount(h,keys);
     world_blocks_collision(h,keys);
+    world_boat_mount(h,keys,contact_x,contact_y,contact_z);
+    world_minecart_mount(h,keys,contact_x,contact_y,contact_z);
     world_quad_mount(h,keys);
+    world_kayak_collision(h,keys,contact_state,contact_x,contact_y,contact_z);
+    world_biggun_mount(h,keys);
+    world_upv_mount(h,keys,contact_state,contact_x,contact_y,contact_z);
     world_flares(h,keys);
     world_guns(h,keys);
     if(h->state==19){
@@ -1163,6 +1289,9 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
     Sector s=actor_sector(h,h->x,h->y,h->z);
     if(s.room>=0)world_triggers(h,s.room);
     if(inventory && inventory->enabled){inventory->camera_defer=0;camera(h,0);}
+finish_step:
+    if(inventory && (inventory->campaign_level==16 || inventory->campaign_level==17)){int exposure=tr3_home_exposure(h);exposure=tr3_cold_step(exposure,h->water,&h->health);inventory->campaign_reserved=(inventory->campaign_reserved&0x3ffffu)|((unsigned)(exposure+2)<<18);}
+    world_flood_tick(h);
     if(inventory && inventory->enabled){
         uint32_t dx=(uint32_t)(h->x-stat_x),dy=(uint32_t)(h->y-stat_y),dz=(uint32_t)(h->z-stat_z);
         inventory->statistics.distance+=(uint32_t)sqrt((double)(dx*dx+dy*dy+dz*dz));
@@ -1174,3 +1303,8 @@ void tr3_home_step(Tr3Home *h,unsigned keys){
 
 #include "tr3_home_save.h"
 
+
+/* Presentation identity: fixed shots must cut rather than sweep. */
+int tr3_home_camera_shot(const Tr3Home *h){
+ const HomeWorld *w=h->level?h->level->home_world:NULL;return w && w->fixed_active?w->fixed_index+1:0;
+}

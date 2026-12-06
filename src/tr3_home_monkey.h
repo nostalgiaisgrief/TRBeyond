@@ -12,25 +12,26 @@ static int monkey_same_zone(Tr3Home *h,HomeCreature *c,const Tr3HomeItem *q){
 /* GetAITarget 416b60. -1 denotes Lara, -2 no target. */
 static void monkey_target(Tr3Home *h,HomeCreature *c){
  HomeWorld *w=h->level->home_world;Tr3HomeItem *p=w->items+c->index;int type=-1,marker=0;
- if(c->ai&1){c->enemy=-1;if(!c->alerted)return;c->ai&=~1;if(c->ai&2)c->ai|=8;}
+ if(c->ai&1){c->enemy=-1;if(!c->alerted)return;c->ai&=~1;if(c->ai&2)c->ai|=8;if(p->object!=71)return;}
  if(c->ai&4){if(c->alerted || c->hurt){c->ai&=~4;if(c->ai&2)c->ai|=8;return;}type=c->patrol?79:76;marker=1;}
  else if(c->ai&2){if(!(c->ai&8) && !c->hurt){c->enemy=-1;return;}type=75;marker=1;}
  else if(c->ai&16){if(c->hurt){c->enemy=-1;c->alerted=1;c->ai&=~16;return;}if(p->hit){c->ai&=~16;return;}type=78;marker=1;}
- else if(c->carried<0)type=c->ai==8?227:176;
+ else if(p->object==71 && c->carried<0)type=c->ai==8?227:176;
  if(type<0)return;
  if(c->enemy>=0 && w->items[c->enemy].object==type){
   Tr3HomeItem *q=w->items+c->enemy;
-  if(marker && type!=75 && abs(q->x-p->x)<768 && abs(q->y-p->y)<768 && abs(q->z-p->z)<768){
+  if(marker && (type!=75 || p->object!=71) && abs(q->x-p->x)<768 && abs(q->y-p->y)<768 && abs(q->z-p->z)<768){
    if(type==78){c->reached=1;c->ai&=~16;}else{
     Tr3Home trigger=*h;trigger.x=q->x;trigger.y=q->y;trigger.z=q->z;trigger.room=q->room;
-    int room=q->room;creature_sector(h,&room,q->x,q->y,q->z);q->room=room;world_triggers_kind(&trigger,room,1);c->patrol=!c->patrol;
+    int room=q->room;creature_sector(h,&room,q->x,q->y,q->z);q->room=room;world_triggers_kind(&trigger,room,1);
+    if(type==75){c->reached=1;c->enemy=-1;c->ai=(c->ai&~10)|1;c->alerted=0;}else c->patrol=!c->patrol;
    }
   }
   return;
  }
  for(unsigned i=0;i<w->count;i++){
   Tr3HomeItem *q=w->items+i;
-  if(q->object!=type || q->room==255 || (!marker && (q->status==3 || w->item_ai[i] || (q->flags&0x8000))) || (marker && type!=75 && q->yaw!=p->item_flags[3]))continue;
+  if(q->object!=type || q->room==255 || (!marker && (q->status==3 || w->item_ai[i] || (q->flags&0x8000))) || (marker && (type!=75 || p->object!=71) && q->yaw!=p->item_flags[3]))continue;
   if(monkey_same_zone(h,c,q)){c->enemy=(int)i;return;}
  }
 }
@@ -61,7 +62,7 @@ static void world_monkey_control(Tr3Home *h,int index){
  if(p->health<=0){if(p->state!=11){p->animation=base+14;p->frame=tr3_i16(h->level->animations.data+32*p->animation+16);p->state=11;}}
  else{
   p->box=creature_box(h->level,p->room,p->x,p->z);
-  if(p->hit){c->hurt=c->alerted=1;for(int n=2;n<HOME_CREATURES;n++)if(w->creatures[n].enabled)w->creatures[n].alerted=1;}
+  if(p->hit){c->hurt=c->alerted=1;creature_alert_same_type(w,p->object);}
   monkey_target(h,c);if(c->hurt)c->enemy=-1;
   /* CreatureAIInfo supplies Lara when GetAITarget did not find a pickup. */
   if(c->enemy==-2)c->enemy=-1;

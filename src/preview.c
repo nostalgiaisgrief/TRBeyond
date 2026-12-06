@@ -990,7 +990,8 @@ static void draw_lightning(const TombObject *o){
     }
     state->timer=c->required;
     GLdouble view[16];glGetDoublev(GL_MODELVIEW_MATRIX,view);
-    int32_t origin[3]={o->actor.x,o->actor.y,o->actor.z},start[3],ends[3][3];
+    int32_t origin[3],start[3],ends[3][3];
+    if(!tomb_folly_lightning_origin(visual,&o->actor,sine_table,origin))return;
     lightning_view_point(view,origin,start);
     for(int i=0;i<3;i++)lightning_view_point(view,state->ends[i],ends[i]);
     TombLightningSegment segments[24];
@@ -2978,13 +2979,14 @@ static int tr1_main(int argc,char **argv) {
 #include "tr3_home.h"
 static int tr3_available(void){return tr3_title_available(install_root);}
 static int tr3_main(int argc,char **argv){
+    int startup_test=argc>=2 && !strcmp(argv[1],"--tr3-startup-test");
     int new_game_test=argc>=2 && !strcmp(argv[1],"--tr3-new-game-test");
     int controls_test=argc>=2 && !strcmp(argv[1],"--tr3-controls-test");
     int title_home_test=argc>=2 && !strcmp(argv[1],"--tr3-title-home-test");
     int home_test=argc>=2 && !strcmp(argv[1],"--tr3-home-test");
-    int hidden=new_game_test || controls_test || title_home_test || home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
+    int hidden=startup_test || new_game_test || controls_test || title_home_test || home_test || (argc>=2 && !strcmp(argv[1],"--tr3-test"));
     xr_close();
-    if(!tr3_title_begin(!hidden || title_home_test)){
+    if(!(hidden?tr3_title_begin(title_home_test):tr3_title_launch(1))){
         if(hidden)return 1;
         MessageBoxA(launcher_window.window,"Could not load the Tomb Raider III PC title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
         return 1;
@@ -2993,6 +2995,7 @@ static int tr3_main(int argc,char **argv){
         for(int i=0;i<32;i++)tr3_title_tick(0);
         tr3_title_draw(width,height);
         int ok=!IsWindowVisible(launcher_window.window) && glGetError()==GL_NO_ERROR;
+        if(startup_test)ok=tr3_startup_test(width,height) && ok;
         if(new_game_test)ok=tr3_new_game_test(width,height,argc==6?atoi(argv[5]):-1) && ok;
         if(controls_test)ok=tr3_controls_test(width,height) && ok;
         if(title_home_test)ok=tr3_title_home_test(width,height) && ok;
@@ -3001,50 +3004,217 @@ static int tr3_main(int argc,char **argv){
         tr3_title_end();return ok?0:1;
     }
     pad_init();launcher_game_key=tr3_controls_key;
-    unsigned pending=0,tr3_pending_actions=0;
-    LARGE_INTEGER freq,start,now;QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&start);
-    double accumulator=0;launcher_input=0;
+    unsigned pending=0;
+    LARGE_INTEGER freq,start,now,last_present={0};QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&start);
+    double menu_accumulator=0;int timer_resolution=0;launcher_input=0;
     while(!launcher_quit){
         MSG msg;while(PeekMessageA(&msg,NULL,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageA(&msg);}
         unsigned held=0;
         int tr3_focused=GetActiveWindow()==launcher_window.window;
-        pending|=tr3_controls_poll(tr3_focused,&held);
-        if(!tr3_focused)pending=tr3_pending_actions=0;
-        tr3_pending_actions|=held&(32u|TR3_FLARE);held|=tr3_pending_actions;launcher_input=0;
+        pending|=tr3_controls_poll(tr3_focused,&held);launcher_input=0;
         QueryPerformanceCounter(&now);
-        accumulator+=fmin(.25,(double)(now.QuadPart-start.QuadPart)/freq.QuadPart);start=now;
+        double elapsed=fmin(.25,(double)(now.QuadPart-start.QuadPart)/freq.QuadPart);start=now;
+        int limit=tr3_title_framerate();
+        if(tr3_focused && limit && !timer_resolution)timer_resolution=timeBeginPeriod(1)==TIMERR_NOERROR;
+        else if((!tr3_focused || !limit) && timer_resolution){timeEndPeriod(1);timer_resolution=0;}
+        if(!tr3_focused){
+            pending=0;menu_accumulator=0;tr3_home_clock_reset();last_present.QuadPart=0;
+            MsgWaitForMultipleObjectsEx(0,NULL,50,QS_ALLINPUT,MWMO_INPUTAVAILABLE);QueryPerformanceCounter(&start);continue;
+        }
+        menu_accumulator+=elapsed;
         int frame_ticks=0;
-        while(accumulator>=1./60){
-            tr3_title_tick(pending);
+        while(menu_accumulator>=1./60){
+            tr3_title_tick(pending);pending=0;
             if(tr3_title_quit_requested())launcher_quit=1;
             if(tr3_title_clock_reset()){
-                /* Synchronous disk/audio/GL preparation is not gameplay time. */
-                QueryPerformanceCounter(&start);accumulator=0;pending=0;
-                tr3_pending_actions=0;frame_ticks=0;break;
+                /* Synchronous resource loading is neither menu nor gameplay time. */
+                QueryPerformanceCounter(&start);menu_accumulator=elapsed=0;held=0;
+                tr3_home_clock_reset();frame_ticks=0;last_present.QuadPart=0;break;
             }
-            tr3_home_input(held);held&=~(32u|TR3_FLARE);tr3_pending_actions=0;pending=0;accumulator-=1./60;frame_ticks++;
+            menu_accumulator-=1./60;frame_ticks++;
         }
+        tr3_home_update(elapsed,held);
         if(tr3_home_failed()){
             MessageBoxA(launcher_window.window,"Could not load the selected Tomb Raider III level or title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
+            if(timer_resolution)timeEndPeriod(1);
             launcher_game_key=NULL;tr3_controls_close();pad_close();tr3_title_end();return 1;
         }
         RECT client;GetClientRect(launcher_window.window,&client);tr3_title_draw(client.right,client.bottom);
-        SwapBuffers(launcher_window.dc);
+        /* Match TR2B: render pacing and VSync are independent of simulation. */
+        limit=tr3_title_framerate();
+        tomb_frame_limit_wait(last_present,limit==60?1:limit==30?2:0,tomb_presentation_sync(1));
+        SwapBuffers(launcher_window.dc);QueryPerformanceCounter(&last_present);
         tr3_title_presented(frame_ticks);
-        MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     }
+    if(timer_resolution)timeEndPeriod(1);
     launcher_game_key=NULL;tr3_controls_close();pad_close();tr3_title_end();return 0;
+}
+#include "tr4_title.h"
+#include "tr4_angkor.h"
+#include "tr4_startup.h"
+static int tr4_startup_seen;
+static int tr4_available(void){return tr4_title_available(install_root);}
+static void tr4_launcher_key(int key,unsigned bits,int down){
+ (void)key;if(down&&(bits&(1u<<30)))return;
+ tr4_title_key(((bits>>16)&127)|((bits&(1u<<24))?128:0),down);
+}
+static int tr4_main(int argc,char **argv){
+ if(argc>=2&&(!strcmp(argv[1],"--tr4-angkor-test")||!strcmp(argv[1],"--tr4-race-test")||!strcmp(argv[1],"--tr4-seth-test")||!strcmp(argv[1],"--tr4-burial-test"))){
+  int ticks=0,inventory=0,secrets=!strcmp(argv[1],"--tr4-race-test")?8:0;unsigned input=0;const char *shot=NULL,*route=NULL;
+  for(int i=2;i<argc;i++){if(!strcmp(argv[i],"--ticks")&&i+1<argc)ticks=atoi(argv[++i]);else if(!strcmp(argv[i],"--input")&&i+1<argc)input=(unsigned)strtoul(argv[++i],NULL,0);else if(!strcmp(argv[i],"--capture")&&i+1<argc)shot=argv[++i];else if(!strcmp(argv[i],"--route")&&i+1<argc)route=argv[++i];else if(!strcmp(argv[i],"--inventory-test"))inventory|=1;else if(!strcmp(argv[i],"--exit-test"))inventory|=2;else if(!strcmp(argv[i],"--opening-test"))inventory|=4;else if(!strcmp(argv[i],"--inventory-view"))inventory|=8;else if(!strcmp(argv[i],"--without-fog"))inventory|=16;else if(!strcmp(argv[i],"--without-shadow"))inventory|=32;else if(!strcmp(argv[i],"--fog-view"))inventory|=64;else if(!strcmp(argv[i],"--without-texture-animation"))inventory|=128;else if(!strcmp(argv[i],"--without-water"))inventory|=256;else if(!strcmp(argv[i],"--secrets")&&i+1<argc)secrets=atoi(argv[++i]);else if(!strcmp(argv[i],"--pause-view"))inventory|=512;else if(!strcmp(argv[i],"--options-view"))inventory|=1024;}
+  if(secrets<0||secrets>8)return 1;tr4_angkor_test_start(!strcmp(argv[1],"--tr4-burial-test")?4:!strcmp(argv[1],"--tr4-seth-test")?3:!strcmp(argv[1],"--tr4-race-test")?2:1,secrets);
+  tr4_angkor_test_options(route,inventory);
+  if(IsWindowVisible(launcher_window.window))return 1;
+  return tr4_angkor_run(launcher_window.window,launcher_window.dc,install_root,1,ticks,input,shot);
+ }
+restart_tr4_title:;
+ int hidden=argc>=2 && !strcmp(argv[1],"--tr4-title-test");
+ xr_close();
+ int startup_test=0;for(int i=2;i<argc;i++)if(!strcmp(argv[i],"--startup-test"))startup_test=1;
+ if((!hidden&&!tr4_startup_seen)||(hidden&&startup_test)){
+  int result=tr4_startup(launcher_window.window,launcher_window.dc,install_root,hidden,0,0);
+  if(!result&&hidden)result=tr4_startup(launcher_window.window,launcher_window.dc,install_root,1,1,0);
+  if(result){if(result==2)launcher_quit=1;else if(!hidden)MessageBoxA(launcher_window.window,"Could not play The Last Revelation startup. Import the original startup assets and rebuild the player.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);return result==2?0:1;}
+  if(!hidden)tr4_startup_seen=1;
+ }
+
+ if(!tr4_title_begin(!hidden)){
+  if(!hidden)MessageBoxA(launcher_window.window,"Could not load The Last Revelation title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
+  return 1;
+ }
+ if(hidden){
+  int ng_level=0,ng_page=0,ng_row=0;const char *ng_capture=NULL;
+  for(int i=2;i<argc;i++){
+   if(!strcmp(argv[i],"--new-game-level")&&i+1<argc)ng_level=atoi(argv[++i]);
+   else if(!strcmp(argv[i],"--new-game-page")&&i+1<argc)ng_page=atoi(argv[++i]);
+   else if(!strcmp(argv[i],"--new-game-row")&&i+1<argc)ng_row=atoi(argv[++i]);
+   else if(!strcmp(argv[i],"--capture")&&i+1<argc)ng_capture=argv[++i];
+  }
+  if(ng_level||ng_page){
+   if(ng_level<0||ng_level>38||ng_page<0||ng_page>4||ng_row<0||ng_row>37)return 1;
+   int selected_row=ng_level?tr4_title_level_row(ng_level):ng_row;if(selected_row<0)return 1;
+   int steps=ng_level?4:ng_page;for(int j=0;j<steps;j++)tr4_title_tick(TOMB_RING_SELECT);
+   for(int j=0;j<selected_row;j++)tr4_title_tick(32);
+   for(int j=0;j<12;j++)tr4_title_tick(0);
+   tr4_title_draw(width,height);int ok=glGetError()==GL_NO_ERROR;
+   if(ng_capture)ok=capture(ng_capture)&&ok;
+   if(ng_level){tr4_title_tick(TOMB_RING_SELECT);int selected=tr4_title_new_game();ok=selected==ng_level&&ok;tr4_title_end();if(!ok)return 1;tr4_angkor_start_level(selected);tr4_angkor_start_from_slot(-1);tr4_angkor_test_options(NULL,0);return tr4_angkor_run(launcher_window.window,launcher_window.dc,install_root,1,2,0,NULL);}
+   tr4_title_end();return ok?0:1;
+  }
+  int ticks=0;const char *shot=NULL;
+  for(int i=2;i<argc;i++){
+   if(!strcmp(argv[i],"--capture") && i+1<argc)shot=argv[++i];
+   else if(!strcmp(argv[i],"--ticks") && i+1<argc)ticks=atoi(argv[++i]);
+  }
+  int ok=!IsWindowVisible(launcher_window.window);
+  for(int i=0;i<ticks;i++)tr4_title_tick(0);
+  tr4_title_draw(width,height);ok=glGetError()==GL_NO_ERROR && ok;
+  if(shot)ok=capture(shot)&&ok;
+  ok=tr4_title_test()&&ok;tr4_title_end();
+  /* Exercise the TR4 selector skin and a second title load in the same GL context. */
+  TombLauncherStyle style={0};
+  if(!tr4_title_style(&style))return 1;
+  style.draw_selector(3,15,width,height);ok=glGetError()==GL_NO_ERROR && ok;
+  tr4_title_close(&style);
+  if(!tr4_title_begin(0))return 1;
+  tr4_title_draw(width,height);ok=glGetError()==GL_NO_ERROR && ok;
+  if(tr4_angkor_available(install_root)){
+   for(int step=0;step<5;step++)tr4_title_tick(TOMB_RING_SELECT);ok=tr4_title_new_game()==1&&ok;
+   tr4_title_end();if(startup_test)ok=tr4_startup(launcher_window.window,launcher_window.dc,install_root,1,0,12)==0&&ok;tr4_angkor_test_options(NULL,0);
+   ok=tr4_angkor_run(launcher_window.window,launcher_window.dc,install_root,1,120,0,NULL)==0&&ok;
+   if(!tr4_title_begin(0))return 1;
+   tr4_title_draw(width,height);ok=glGetError()==GL_NO_ERROR&&ok;
+  }
+  tr4_title_end();return ok?0:1;
+ }
+ pad_init();launcher_game_key=tr4_launcher_key;launcher_input=0;unsigned previous=launcher_pad(),pending=0;
+ LARGE_INTEGER frequency,start,now;QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&start);double accumulator=0;
+ while(!launcher_quit && !tr4_title_quit()){
+  MSG msg;while(PeekMessageA(&msg,NULL,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageA(&msg);}
+  unsigned buttons=launcher_pad(),action=launcher_input|(buttons&~previous);launcher_input=0;previous=buttons;
+  QueryPerformanceCounter(&now);double elapsed=fmin(.25,(double)(now.QuadPart-start.QuadPart)/frequency.QuadPart);start=now;
+  if(GetActiveWindow()!=launcher_window.window){tr4_title_key(256,0);accumulator=0;pending=0;MsgWaitForMultipleObjectsEx(0,NULL,50,QS_ALLINPUT,MWMO_INPUTAVAILABLE);continue;}
+  accumulator+=elapsed;
+  pending|=action;
+  while(accumulator>=1./30){tr4_title_tick(pending);pending=0;accumulator-=1./30;}
+  RECT client;GetClientRect(launcher_window.window,&client);tr4_title_draw(client.right,client.bottom);SwapBuffers(launcher_window.dc);
+  MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+ }
+ int failed=tr4_title_failed(),new_game=tr4_title_new_game(),load_slot=tr4_title_load_slot();launcher_game_key=NULL;pad_close();tr4_title_end();
+ if(!failed&&new_game==1){int result=tr4_startup(launcher_window.window,launcher_window.dc,install_root,0,0,12);if(result==2){launcher_quit=1;return 0;}if(result)return 1;}
+ if(!failed&&(new_game||load_slot>=0)){tr4_angkor_start_level(new_game);tr4_angkor_start_from_slot(load_slot);failed=tr4_angkor_run(launcher_window.window,launcher_window.dc,install_root,0,0,0,NULL);if(failed==2){launcher_quit=1;return 0;}if(!failed&&!launcher_quit)goto restart_tr4_title;}
+ return failed?1:0;
+}
+#include "tr5_title.h"
+static int tr5_available(void){return tr5_title_available(install_root);}
+static int tr5_main(int argc,char **argv){
+ int hidden=argc>=2 && !strcmp(argv[1],"--tr5-title-test");
+ int audio=!hidden;for(int i=2;i<argc;i++)if(!strcmp(argv[i],"--audio"))audio=1;
+ xr_close();
+ if(!tr5_title_begin(audio)){
+  if(!hidden)MessageBoxA(launcher_window.window,"Could not load Chronicles title assets.","Tomb Raider Beyond",MB_OK|MB_ICONERROR);
+  return 1;
+ }
+ if(hidden){
+  int ticks=0;const char *shot=NULL;
+  for(int i=2;i<argc;i++){
+   if(!strcmp(argv[i],"--capture") && i+1<argc)shot=argv[++i];
+   else if(!strcmp(argv[i],"--ticks") && i+1<argc)ticks=atoi(argv[++i]);
+  }
+  int ok=!IsWindowVisible(launcher_window.window);
+  for(int i=0;i<ticks;i++)tr5_title_tick(0);
+  tr5_title_draw(width,height);ok=glGetError()==GL_NO_ERROR && ok;
+  if(shot)ok=capture(shot)&&ok;
+  ok=tr5_title_test()&&ok;tr5_title_end();
+  /* Exercise the TR5 selector skin and a second title load in the same GL context. */
+  TombLauncherStyle style={0};
+  if(!tr5_title_style(&style))return 1;
+  style.draw_selector(4,31,width,height);ok=glGetError()==GL_NO_ERROR && ok;
+  tr5_title_close(&style);
+  if(!tr5_title_begin(0))return 1;
+  tr5_title_draw(width,height);ok=glGetError()==GL_NO_ERROR && ok;
+  tr5_title_end();return ok?0:1;
+ }
+ pad_init();launcher_input=0;unsigned previous=launcher_pad(),pending=0;
+ LARGE_INTEGER frequency,start,now;QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&start);double accumulator=0;
+ while(!launcher_quit && !tr5_title_quit()){
+  MSG msg;while(PeekMessageA(&msg,NULL,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageA(&msg);}
+  unsigned buttons=launcher_pad(),action=launcher_input|(buttons&~previous);launcher_input=0;previous=buttons;
+  QueryPerformanceCounter(&now);double elapsed=fmin(.25,(double)(now.QuadPart-start.QuadPart)/frequency.QuadPart);start=now;
+  if(GetActiveWindow()!=launcher_window.window){accumulator=0;pending=0;MsgWaitForMultipleObjectsEx(0,NULL,50,QS_ALLINPUT,MWMO_INPUTAVAILABLE);continue;}
+  accumulator+=elapsed;
+  pending|=action;
+  while(accumulator>=1./30){tr5_title_tick(pending);pending=0;accumulator-=1./30;}
+  RECT client;GetClientRect(launcher_window.window,&client);tr5_title_draw(client.right,client.bottom);SwapBuffers(launcher_window.dc);
+  MsgWaitForMultipleObjectsEx(0,NULL,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+ }
+ int failed=tr5_title_failed();pad_close();tr5_title_end();return failed?1:0;
 }
 /* Register game entry points here. Disabled entries have no engine dependency. */
 static const TombLauncherGame launcher_games[]={
  {"TR1","Tomb Raider",tr1_launcher_available,tr1_launcher_style_open,tr1_launcher_style_free,tr1_main},
  {"TR2","Tomb Raider II",tr2_menu_available,tr2_menu_style,tr2_menu_style_free,tr2_main},
  {"TR3","Tomb Raider III",tr3_available,tr3_title_style,tr3_title_close,tr3_main},
- {"TR4","Tomb Raider: The Last Revelation",NULL,NULL,NULL,NULL},
- {"TR5","Tomb Raider Chronicles",NULL,NULL,NULL,NULL}
+ {"TR4","Tomb Raider: The Last Revelation",tr4_available,tr4_title_style,tr4_title_close,tr4_main},
+ {"TR5","Tomb Raider Chronicles",tr5_available,tr5_title_style,tr5_title_close,tr5_main}
 };
 int main(int argc,char **argv){
- if(argc>=2 && (!strcmp(argv[1],"--tr3-new-game-test") || !strcmp(argv[1],"--tr3-controls-test") || !strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test") || !strcmp(argv[1],"--tr3-title-home-test"))){
+ if(argc>=2 && (!strcmp(argv[1],"--tr4-title-test")||!strcmp(argv[1],"--tr4-angkor-test")||!strcmp(argv[1],"--tr4-race-test")||!strcmp(argv[1],"--tr4-seth-test")||!strcmp(argv[1],"--tr4-burial-test"))){
+  source_root_init();tr2_menu_root(install_root);
+  int selected=launcher_run(launcher_games,5,0,NULL,2);
+  if(selected<0)return 1;
+  int result=strcmp(launcher_games[selected].id,"TR4")?1:tr4_main(argc,argv);
+  launcher_window_close();return result;
+ }
+ if(argc>=2 && !strcmp(argv[1],"--tr5-title-test")){
+  source_root_init();tr2_menu_root(install_root);
+  int selected=launcher_run(launcher_games,5,0,NULL,3);
+  if(selected<0)return 1;
+  int result=strcmp(launcher_games[selected].id,"TR5")?1:tr5_main(argc,argv);
+  launcher_window_close();return result;
+ }
+
+ if(argc>=2 && (!strcmp(argv[1],"--tr3-startup-test") || !strcmp(argv[1],"--tr3-new-game-test") || !strcmp(argv[1],"--tr3-controls-test") || !strcmp(argv[1],"--tr3-test") || !strcmp(argv[1],"--tr3-home-test") || !strcmp(argv[1],"--tr3-title-home-test"))){
   if(argc!=2 && !(argc==4 && !strcmp(argv[2],"--capture")) && !(argc==6 && !strcmp(argv[2],"--capture") && !strcmp(argv[4],"--scene")))return 1;
   source_root_init();tr2_menu_root(install_root);
   int selected=launcher_run(launcher_games,5,0,NULL,1);

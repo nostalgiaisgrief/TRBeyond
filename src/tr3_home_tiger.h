@@ -26,4 +26,3 @@ static void world_tiger_control(Tr3Home *h,int index){
  delta=(int16_t)(head-c->head);c->head=(int16_t)(c->head+(delta>910?910:delta< -910?-910:delta));if(c->head>12288)c->head=12288;if(c->head< -12288)c->head=-12288;
  creature_move(h,c,turn);if(p->status==2){p->health=-16384;p->flags|=0x100;}
 }
-
