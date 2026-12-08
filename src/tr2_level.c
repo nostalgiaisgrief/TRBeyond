@@ -130,6 +130,9 @@ Tr2Level *tr2_load(const char *path,char *error,size_t cap){
         if(p[11])goto fail;
         memcpy(l->water_tint,p+8,3);l->water_tint_authored=1;
     }
+    if(!r.bad && r.size-r.pos==8 && !memcmp(r.bytes+r.pos,"TR2GOLD1",8)){
+        take(&r,8,1);l->golden_mask=1;
+    }
     if(r.bad || r.pos!=r.size)goto fail;
     l->parsed=r.pos;
     for(uint32_t i=0;i<l->items.count;i++)if(tr2_u16(l->items.data+i*24)==0){l->lara=(int)i;break;}

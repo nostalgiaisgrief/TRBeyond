@@ -21,8 +21,33 @@ static void settings_named_write(const char *section,const char *name,const char
         WritePrivateProfileStringA(section,legacy,NULL,path);
 }
 
+static void settings_match_visual_preset(void){
+    settings_preset=-1;
+    for(int i=0;i<4;i++)if(settings_detail==(i==1?0:i==2?1:i==3?3:2)
+        && settings_force43==(i!=0) && settings_framerate==(i==0?0:2)
+        && settings_full_colour==(i!=1) && settings_texture_filtering==(i==2)
+        && settings_water_style==(i==0?3:i==3?0:i)
+        && settings_draw_distance==(i==0?DRAW_SMOOTH_FOG:DRAW_ORIGINAL)){
+        settings_preset=i;break;
+    }
+}
+static void settings_match_source_preset(int level,int music,int fmv){
+    int previous=settings_source_preset;settings_source_preset=-1;
+    for(int i=0;i<3;i++){
+        int lp=i==2?0:1,mp=i==1?1:0;
+        if(level==source_choose(source_available,lp)
+            && music==source_choose_media(music_available,i==0?3:mp)
+            && fmv==source_choose_media(fmv_available,mp)){
+            /* Missing sources can make several presets resolve identically.
+               Keep an already matching choice; otherwise use menu order. */
+            if(settings_source_preset<0 || i==previous)settings_source_preset=i;
+        }
+    }
+}
 static void settings_write(void){
     if(!settings_full_colour)settings_texture_filtering=0;
+    settings_match_visual_preset();
+    settings_match_source_preset(source_selected,music_selected,fmv_selected);
     if(front_test)return;
     char path[MAX_PATH],value[32],key[32];settings_path(path);
     pad_settings(path,1);
@@ -126,4 +151,6 @@ static void settings_read(void){
         unsigned v=settings_named_read("FPS",fps_setting_keys[i],key,fps_bindings[i],path);
         if(v>0 && v<256)fps_bindings[i]=v;
     }
+    settings_match_visual_preset();
+    settings_match_source_preset(source_selected,music_selected,fmv_selected);
 }

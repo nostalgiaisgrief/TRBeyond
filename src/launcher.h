@@ -29,8 +29,10 @@ static inline TombLauncherSelection tomb_launcher_select(const TombLauncherGame 
     for(int i=0;i<count;i++)if(games[i].start && games[i].available && games[i].available()){
         s.available|=1u<<i;if(s.current<0)s.current=i;
     }
+    /* Styling follows game order; the remembered game only sets the cursor. */
+    s.style=s.current;
     for(int i=0;i<count;i++)if((s.available&(1u<<i)) && !strcmp(last,games[i].id)){s.current=i;break;}
-    s.style=s.current;return s;
+    return s;
 }
 static inline void tomb_launcher_move(TombLauncherSelection *s,int count,int direction){
     if(s->current<0)return;

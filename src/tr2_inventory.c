@@ -62,7 +62,14 @@ void tr2_inventory_add(Tr2World *w,int id){
     Tr2Inventory *v=w->inventory;Tr2Combat *g=w->combat;if(id<0 || id>=265)return;
     if(id==152){v->count[151]++;return;}
     int weapon=tr2_inventory_weapon(id);
-    if(weapon){if(v->count[id]){v->count[id]++;return;}if(weapon>1){int ammo_id=id+7;g->ammo[weapon]+=packs[weapon]*(1+v->count[ammo_id]);v->count[ammo_id]=0;for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id==id)w->objects[i].id=ammo_id;}v->count[id]=1;return;}
+    if(weapon){
+        if(v->count[id]){v->count[id]++;return;}
+        if(weapon>1){int ammo_id=id+7;g->ammo[weapon]+=packs[weapon]*(1+v->count[ammo_id]);v->count[ammo_id]=0;for(uint32_t i=0;i<w->count;i++)if(w->objects[i].id==id)w->objects[i].id=ammo_id;}
+        /* Inv_AddItem 424456: only a newly acquired shotgun fills an
+           empty back mesh. Other rifles wait until drawn/holstered. */
+        if(weapon==4 && !g->back_weapon)g->back_weapon=4;
+        v->count[id]=1;return;
+    }
     weapon=tr2_inventory_weapon(id-7);
     if(weapon>1 && v->count[ids[weapon]]){g->ammo[weapon]+=packs[weapon];return;}
     v->count[id]+=id==151?6:1;

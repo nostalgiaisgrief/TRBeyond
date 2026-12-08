@@ -24,6 +24,7 @@ int tr2_spider_decide(Tr2Object *o,Tr2EnemyDecision *c);
 int tr2_tiger_decide(Tr2Object *o,Tr2EnemyDecision *c,int lara_speed);
 int tr2_crow_decide(Tr2Object *o,Tr2EnemyDecision *c,int floor);
 int tr2_trex_decide(Tr2Object *o,Tr2EnemyDecision *c,int bite,int facing);
+int tr2_gold_decide(Tr2Object *o,Tr2Creature *c,const Tr2EnemyInfo *i,int lara_health,uint32_t touch,uint32_t *random,int *blood,int *tilt);
 int tr2_enemy_enable(const Tr2Level *l,Tr2World *w,int index);
 void tr2_eel_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara,uint32_t touch);
 void tr2_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara);

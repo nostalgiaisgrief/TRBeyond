@@ -996,9 +996,13 @@ static void draw_lightning(const TombObject *o){
     for(int i=0;i<3;i++)lightning_view_point(view,state->ends[i],ends[i]);
     TombLightningSegment segments[24];
     int count=tomb_lightning_build(&state->bolt,start,(const int32_t (*)[3])ends,segments);
-    glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_LINE_BIT|GL_DEPTH_BUFFER_BIT);
+    glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_LINE_BIT|GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT|GL_LIGHTING_BIT);
     glDisable(GL_TEXTURE_2D);glDisable(GL_BLEND);glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);
     glDepthMask(GL_FALSE);glLineWidth(1);
+    if(settings_full_colour){
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        glShadeModel(GL_SMOOTH);
+    }
     float colours[2][3]={{0,0,1},{1,1,1}};
     if(!settings_full_colour && !visual->rgba_tiles){
         for(int colour=0;colour<2;colour++){
@@ -1022,6 +1026,22 @@ static void draw_lightning(const TombObject *o){
            Full resolution enlarges the DOS High reference presentation. */
         int reference_width=settings_detail==0?320:settings_detail==3?384:640;
         double thickness=(double)(reference_width/(segment->branch?16:6));
+        if(settings_full_colour){
+            /* 3dfx TOMB.EXE 587d8: two Gouraud strips meet at a white
+               centre, with blue outer edges and source-alpha blending.
+               Renderer setup 5621f supplies constant alpha 127/255. */
+            const float alpha=127.f/255.f;
+            glBegin(GL_QUADS);
+            glColor4f(0,0,1,alpha);lightning_vertex(segment->a,0);
+            glColor4f(1,1,1,alpha);lightning_vertex(segment->a,thickness*.5);
+            lightning_vertex(segment->b,thickness*.5);
+            glColor4f(0,0,1,alpha);lightning_vertex(segment->b,0);
+            glColor4f(1,1,1,alpha);lightning_vertex(segment->a,thickness*.5);
+            glColor4f(0,0,1,alpha);lightning_vertex(segment->a,thickness);
+            lightning_vertex(segment->b,thickness);
+            glColor4f(1,1,1,alpha);lightning_vertex(segment->b,thickness*.5);
+            glEnd();continue;
+        }
         glColor3fv(colours[0]);glBegin(GL_QUADS);
         lightning_vertex(segment->a,0);lightning_vertex(segment->a,thickness);
         lightning_vertex(segment->b,thickness);lightning_vertex(segment->b,0);glEnd();

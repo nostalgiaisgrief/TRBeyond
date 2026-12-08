@@ -34,6 +34,8 @@ try {
     Copy-Item -LiteralPath third_party/SDL3/LICENSE.txt -Destination "$payload/SDL3-LICENSE.txt" -Force
     & $Python tools/prepare_ub.py data_reference_files/TR1/UB/DATA "$payload/Source/TR1/UB"
     if ($LASTEXITCODE -ne 0) { throw 'Unfinished Business asset preparation failed' }
+    & $Python tools/prepare_gm.py data_reference_files/TR2/GM/data "$payload/Source/TR2/GM"
+    if ($LASTEXITCODE -ne 0) { throw 'Golden Mask asset preparation failed' }
     # Remove documentation staged by earlier builds; only runtime files ship.
     Get-ChildItem -LiteralPath $payload -File -Filter '*.md' | ForEach-Object {
         Remove-Item -LiteralPath $_.FullName

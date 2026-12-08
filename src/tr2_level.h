@@ -44,6 +44,7 @@ typedef struct Tr2Level {
     int camera_control_valid,camera_control_state,camera_control_extra,camera_control_water,camera_control_vehicle;
     Tr2AiState *ai;
     int cinematic_room_reset;
+    int golden_mask; /* Prepared campaign metadata; not a save layout field. */
 } Tr2Level;
 
 uint16_t tr2_u16(const uint8_t *p);

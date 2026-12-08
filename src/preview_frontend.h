@@ -21,7 +21,7 @@ static void frontend_detail_cycle(int row,int forward){
     else if(row==6)settings_draw_distance=(settings_draw_distance+(forward?1:DRAW_DISTANCE_COUNT-1))%DRAW_DISTANCE_COUNT;
     else if(row==7){static const int next[4]={3,2,0,1},previous[4]={2,3,1,0};settings_water_style=forward?next[settings_water_style]:previous[settings_water_style];}
 
- settings_preset=-1;
+ settings_match_visual_preset();
 }
 /* Win32/GL adapter for the original option ring and passport.
    Included after font/ring helpers; all gameplay remains in the C runtime. */
@@ -395,7 +395,7 @@ static int frontend_input(unsigned *input){
     if(row==9)source_pending=source_cycle(source_pending,forward?1:-1);
     else if(row==10)music_pending=source_cycle_mask(music_pending,forward?1:-1,music_available);
     else if(row==11)fmv_pending=source_cycle_mask(fmv_pending,forward?1:-1,fmv_available);
-    settings_source_preset=-1;
+    settings_match_source_preset(source_pending,music_pending,fmv_pending);
    }
   }
   if(i->object==96){int *v=option_row?&settings_sound:&settings_music;if(*input&TOMB_RING_LEFT && *v>0)--*v;if(*input&TOMB_RING_RIGHT && *v<10)++*v;}

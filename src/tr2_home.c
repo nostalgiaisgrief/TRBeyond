@@ -1183,6 +1183,7 @@ static void model(uint32_t id,int animation,double ticks,double x,double y,doubl
 }
 /* Shadow sizes written by the PC object setup routine at 43a530. */
 static int shadow_size(int id){
+    if(level && level->golden_mask && id==53)return 0;
     if(id==0)return 160;
     if(id==214 || id==260)return 64;
     if((id>=15 && id<=21) || id==25 || (id>=28 && id<=34) ||
@@ -1677,6 +1678,12 @@ static void render(void){
     world_fog=0;
 }
 
+static int render_eye_room(const Tr2Position *p,int *room){
+    Tr2Height h;Tr2Sector sector;
+    if(!tr2_query(level,p->x,p->y,p->z,p->room,&h,&sector) ||
+       h.floor==TR2_NO_HEIGHT || h.ceiling==TR2_NO_HEIGHT || p->y>h.floor || p->y<h.ceiling)return 0;
+    *room=sector.room;return 1;
+}
 static void update_eye(void){
     const Tr2Camera *previous=render_tick && !memcmp(&camera,&render_camera_current,sizeof camera)?&render_camera_previous:&camera;
     double t=render_alpha,target[3];
@@ -1687,7 +1694,22 @@ static void update_eye(void){
     eye[2]=previous->position.z+t*(camera.position.z-previous->position.z);
     target[0]=previous->target.x+t*(camera.target.x-previous->target.x);target[1]=previous->target.y+t*(camera.target.y-previous->target.y);target[2]=previous->target.z+t*(camera.target.z-previous->target.z);
     render_camera_room=camera.position.room;Tr2Sector sector;
-    if(tr2_find_sector(level,(int)eye[0],(int)eye[1],(int)eye[2],previous->position.room,&sector))render_camera_room=sector.room;
+    if(!cutscene && !world.cinematic_active && !tr2_tps_active(level) && previous!=&camera && t>0 && t<1){
+        Tr2Position displayed={(int)eye[0],(int)eye[1],(int)eye[2],previous->position.room,0};
+        if(!render_eye_room(&displayed,&render_camera_room)){
+            /* Two valid game-tick cameras can straddle a solid corner.
+               GetFloor alone accepts the interpolated point in a blocked
+               sector and can return an unrelated room above it. Clip only
+               the rendered in-between eye; leave original camera ticks alone. */
+            Tr2Position origin={(int)target[0],(int)target[1],(int)target[2],previous->target.room,0};
+            tr2_camera_los(level,&origin,&displayed,0);
+            if(!render_eye_room(&displayed,&render_camera_room)){
+                displayed=previous->position;displayed.y+=previous->shift;
+                render_camera_room=displayed.room;
+            }
+            eye[0]=displayed.x;eye[1]=displayed.y;eye[2]=displayed.z;
+        }
+    }else if(tr2_find_sector(level,(int)eye[0],(int)eye[1],(int)eye[2],previous->position.room,&sector))render_camera_room=sector.room;
     if(tr2_tps_active(level)){
         double pos[3];tr2_tps_anchor(level,&actor,pos);
         if(render_entries && render_tick)for(int j=0;j<3;j++)pos[j]=tps_anchor_track[0][j]+t*(tps_anchor_track[1][j]-tps_anchor_track[0][j]);
@@ -1814,7 +1836,7 @@ static int open_session(const char *root,const char *filename,int level_index,co
     if(!mesh_has_mask || !mesh_radius){tr2_home_close();return 0;}
     if(level_index==0 || level_index==18 || (level->custom.options&TR2_CONSISTENT_WEAPONS)){
         for(int gun=1;gun<=7;gun++)if(!tr2_model(level,tr2_weapon_model(gun))){
-            snprintf(path,sizeof path,"%s/DATA/WALL.TR2",root);
+            snprintf(path,sizeof path,"%s/DATA/%s.TR2",root,level->golden_mask?"LEVEL1":"WALL");
             weapon_assets=tr2_load(path,error,sizeof error);
             if(weapon_assets && weapon_assets->tile_count<=256){upload_pages(weapon_assets,weapon_textures,0);upload_pages(weapon_assets,weapon_water_textures,1);}
             else{if(weapon_assets)tr2_free(weapon_assets);weapon_assets=NULL;fprintf(stderr,"TR2B weapon meshes unavailable: %s\n",path);}

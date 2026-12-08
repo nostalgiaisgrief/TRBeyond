@@ -528,6 +528,7 @@ int tr2_enemy_enable(const Tr2Level *l,Tr2World *w,int index){
     int victim=w->creature_slots[slot];if(victim>=0 && victim!=index){w->objects[victim].status=3;tr2_enemy_disable(w,victim);}w->creature_slots[slot]=index;
     lot->head=lot->tail=lot->target_box=lot->required_box=-1;lot->block=(o->id==25 || o->id==214)?0x8000:0x4000;
     lot->step=(o->id==45 || o->id==32 || o->id==33)?1024:(o->id==36 || o->id==51)?512:(o->id==25 || o->id==28 || o->id==29 || o->id==38 || o->id==47)?20480:256;lot->drop=(o->id==45 || o->id==32 || o->id==33) || o->id==36 || o->id==51?-1024:(o->id==25 || o->id==28 || o->id==29 || o->id==38 || o->id==47)?-20480:-512;lot->fly=(o->id==25 || o->id==28 || o->id==29 || o->id==38 || o->id==47)?16:0;c->maximum_turn=182;
+    if(l->golden_mask && o->id==36){lot->step=256;lot->drop=-512;}
     int zone_index=lot->fly?4:(lot->step>>8)-1;const uint8_t *normal=l->zones.data+zone_index*l->boxes.count*2,*flip=normal+l->boxes.count*10;
     for(uint32_t j=0;j<l->boxes.count;j++){
         lot->nodes[j].exit=lot->nodes[j].next=-1;
@@ -1049,7 +1050,7 @@ static void rider_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
         else if(state>=3 && state<=6)s->control.goal=turn< -364?5:2;
         if(!c->attack && abs(info.angle)<2730 && lara->control.health>0){
             int can=tr2_enemy_targetable(l,s,lara,&info);
-            for(int j=0;j<2;j++)enemy_shoot(l,w,sled,lara,&info,can,0,j);
+            for(int j=0;j<2;j++)enemy_shoot(l,w,sled,lara,&info,can,0,l->golden_mask?1-j:j);
             if(can)c->attack=5;
         }
         if(c->attack){if(s->event_count<16){int n=s->event_count++;s->event_kind[n]=5;s->event_value[n]=43;}c->attack--;}
@@ -1070,6 +1071,7 @@ static void rider_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
 }
 
 #include "tr2_xian_enemies.h"
+#include "tr2_gold_enemies.h"
 
 void tr2_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
     if((uint32_t)index<w->count && w->objects[index].active && tr2_no_enemies_activate(l,w,index))return;
@@ -1078,6 +1080,7 @@ void tr2_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
     if(o->id==52){if(o->active)rider_tick(l,w,index,lara);return;}
     if(!o->active || (o->status!=1 && o->status!=3) || ((o->id<15 || o->id>18) && o->id!=20 && o->id!=21 && o->id!=25 && o->id!=28 && o->id!=29 && o->id!=30 && o->id!=31 && o->id!=34 && o->id!=32 && o->id!=33 && o->id!=36 && o->id!=38 && !tr2_xian_enemy(o->id) && !tr2_tibetan_enemy(o->id) && o->id!=47 && o->id!=49 && o->id!=50 && o->id!=51 && o->id!=39 && o->id!=214))return;
     if(!tr2_enemy_enable(l,w,index)){o->status=3;return;}o->status=1;
+    if(l->golden_mask && (o->id==36 || o->id==37)){gold_animal_tick(l,w,index,lara);return;}
     if(o->id==25 || o->id==28){fish_tick(l,w,index,lara);return;}
     if(tr2_xian_enemy(o->id)){xian_enemy_tick(l,w,index,lara);return;}
     if(tr2_tibetan_enemy(o->id)){tibetan_enemy_tick(l,w,index,lara);return;}

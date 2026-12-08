@@ -31,6 +31,8 @@
 !/tools/import_tr2.py
 !/tools/prepare_tr2_movies.py
 !/tools/prepare_ub.py
+!/tools/prepare_gm.py
+!/tools/tr2_math_tables.py
 !/tools/ps1_picture.py
 !/tools/prepare_movies.py
 !/tools/inspect_reference.py

@@ -122,6 +122,8 @@ int tr2_world_init(Tr2Level *l,Tr2World *w){
         if((o->id>=15 && o->id<=18) || o->id==20 || o->id==21 || o->id==25 || o->id==28 || o->id==29 || o->id==30 || o->id==31 || o->id==34 || (o->id==32 || o->id==33) || o->id==36 || o->id==38 || tr2_xian_enemy(o->id) || tr2_tibetan_enemy(o->id) || o->id==47 || o->id==49 || o->id==50 || o->id==51 || o->id==39 || o->id==214){
             o->status=3;a->control.health=(int16_t)(o->id==19?60:o->id==37?40:o->id==41?100:o->id==43?80:o->id==46?200:o->id==48?45:tr2_tibetan_enemy(o->id)?30:o->id==20?150:o->id==25?30:o->id==28?12:o->id==30?25:(o->id==29 || o->id==31 || o->id==34)?20:(o->id==32 || o->id==33)?27:o->id>=16 && o->id<=18?25:o->id==21?4:o->id==15?10:o->id==36?5:o->id==47?20:(o->id==49 || o->id==50)?50:o->id==38?15:o->id==39?20:100);
         }
+        if(l->golden_mask && o->id==36){a->control.health=10;a->control.frame=96;}
+        if(l->golden_mask && o->id==37)a->control.health=30;
         if(o->id==40){a->x-=512;a->z-=512;}
         if(m && (o->id==41 || o->id==43)){
             o->status=0;o->mesh_mask=0;

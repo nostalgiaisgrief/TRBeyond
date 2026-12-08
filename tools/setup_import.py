@@ -24,7 +24,7 @@ PICTURES = ['TITLEH', 'END', 'CRED1', 'CRED2', 'CRED3', 'EIDOSPC']
 RUNTIME_FILES = ['TombRaiderBeyond.exe', 'TRCustomImport.exe', 'openxr_loader.dll', 'OPENXR-LICENSE.txt', 'SDL3.dll', 'SDL3-LICENSE.txt']
 
 
-def bundled_campaign_files(payload):
+def bundled_ub_files(payload):
     """Only setup-owned UB assets may be replaced; never saves or user data."""
     base = Path(payload)/'Source/TR1/UB'
     if not base.exists():
@@ -40,15 +40,35 @@ def bundled_campaign_files(payload):
     return ['Source/TR1/UB/'+name for name in files + ['import-manifest.json']]
 
 
+def bundled_campaign_files(payload):
+    files = bundled_ub_files(payload)
+    base = Path(payload)/'Source/TR2/GM'
+    if base.exists():
+        from prepare_gm import FILES
+        records = {r['path']: r for r in json.loads((base/'import-manifest.json').read_text())['files']}
+        for name in FILES:
+            file = base/name
+            if not file.is_file() or name not in records or hashlib.sha256(file.read_bytes()).hexdigest() != records[name]['sha256']:
+                raise ValueError(f'Invalid bundled Golden Mask file: {name}')
+        files += ['Source/TR2/GM/'+name for name in FILES + ['import-manifest.json']]
+    return files
+
+
 def install_bundled_campaign(destination, payload):
     files = bundled_campaign_files(payload)
     for name in files:
         target = Path(destination)/name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(payload)/name, target)
-    if files:
-        for folder in ('SAVES', 'AUDIO', 'FMV'):
-            (Path(destination)/'Source/TR1/UB'/folder).mkdir(parents=True, exist_ok=True)
+    bundled_campaign_directories(destination, files)
+
+
+def bundled_campaign_directories(destination, files):
+    for prefix, folders in [('Source/TR1/UB/', ('SAVES', 'AUDIO', 'FMV')),
+                            ('Source/TR2/GM/', ('SAVES',))]:
+        if any(name.startswith(prefix) for name in files):
+            for folder in folders:
+                (Path(destination)/prefix/folder).mkdir(parents=True, exist_ok=True)
 
 
 class Cancelled(Exception):
@@ -338,9 +358,7 @@ def _update_installation(selected, payload, progress=lambda value, text: None, c
             if isinstance(error, PermissionError):
                 raise ValueError('Cannot replace runtime files. Close Tomb Raider Beyond and try again; also check folder permissions. The previous runtime was restored.') from error
             raise
-        if campaign_files:
-            for folder in ('SAVES', 'AUDIO', 'FMV'):
-                (destination/'Source/TR1/UB'/folder).mkdir(parents=True, exist_ok=True)
+        bundled_campaign_directories(destination, campaign_files)
         progress(100, 'Update complete')
         return destination
     finally:

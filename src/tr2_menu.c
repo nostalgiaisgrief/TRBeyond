@@ -30,7 +30,7 @@
 static char asset_root[MAX_PATH],config_path[MAX_PATH];
 static const Tr2MenuHost *host;
 static Tr2Level *level,*title_level;
-static GLuint textures[256],title_textures[256],title_background;
+static GLuint textures[256],title_textures[256],title_background,title_alternate_background;
 static int width=960,height=720,running,menu_mesh_shade,return_to_selector;
 static int title_selection,title_page,title_choice,return_item,return_frame,turning,turn_ticks,ring_exit;
 static int title_music=10,title_effects=10,ring_held_key,title_framerate;
@@ -95,6 +95,7 @@ static int ring_closing(void){return ring_switch || ring_exit==1 || (ring_exit>=
 #include "tr2_sources.h"
 static void asset_path(char path[MAX_PATH],const char *relative){
  const char *root=asset_root;
+ if(campaign_selected && !strcmp(relative,"DATA/LEGAL.PCX"))relative="DATA/LEGALG.PCX";
  if(!strncmp(relative,"AUDIO/",6))root=source_roots[source_selected[1]];
  else if(!strncmp(relative,"FMV/",4))root=source_roots[source_selected[2]];
  snprintf(path,MAX_PATH,"%s/%s",root,relative);
@@ -226,14 +227,15 @@ static void init_geometry(void){
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,256,256,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
     }
 }
-static int picture_load(const char *relative,GLuint *texture){
-    if(source_selected[0]==1){
+static int picture_load_from(const char *root,int ps1,const char *relative,GLuint *texture){
+    char path[MAX_PATH];
+    if(ps1){
         char name[160];
         if(!_stricmp(relative,"DATA/TITLE.PCX"))snprintf(name,sizeof name,"Pictures/PIXUS/TITLEUS.tbi");
         else if(!_stricmp(relative,"DATA/LEGAL.PCX"))snprintf(name,sizeof name,"Pictures/PIXUS/LEGALUS.tbi");
         else if(!_strnicmp(relative,"DATA/CREDIT",11))snprintf(name,sizeof name,"Pictures/PIX/%.8s.tbi",relative+5);
         else{snprintf(name,sizeof name,"Pictures/%s",relative);char *ext=strrchr(name,'.');if(!ext)return 0;strcpy(ext,".tbi");}
-        FILE *f=asset_open(name);if(!f)return 0;unsigned char header[16]={0};int ok=fread(header,1,16,f)==16;
+        snprintf(path,sizeof path,"%s/%s",root,name);FILE *f=fopen(path,"rb");if(!f)return 0;unsigned char header[16]={0};int ok=fread(header,1,16,f)==16;
         unsigned w=tr2_u32(header+8),h=tr2_u32(header+12);
         if(!ok || memcmp(header,"TRBIMG1\0",8) || !w || !h || w>1024 || h>1024){fclose(f);return 0;}
         size_t size=(size_t)w*h*3;unsigned char *rgb=malloc(size);if(!rgb){fclose(f);return 0;}
@@ -241,7 +243,7 @@ static int picture_load(const char *relative,GLuint *texture){
         if(ok){glGenTextures(1,texture);glBindTexture(GL_TEXTURE_2D,*texture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812f);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,w,h,0,GL_RGB,GL_UNSIGNED_BYTE,rgb);}
         free(rgb);return ok;
     }
-    FILE *f=asset_open(relative);if(!f)return 0;fseek(f,0,SEEK_END);long size=ftell(f);rewind(f);
+    snprintf(path,sizeof path,"%s/%s",root,relative);FILE *f=fopen(path,"rb");if(!f)return 0;fseek(f,0,SEEK_END);long size=ftell(f);rewind(f);
     if(size<897 || size>16000000){fclose(f);return 0;}uint8_t *data=malloc((size_t)size);if(!data){fclose(f);return 0;}
     int ok=fread(data,1,(size_t)size,f)==(size_t)size;fclose(f);
     int w=tr2_u16(data+8)-tr2_u16(data+4)+1,h=tr2_u16(data+10)-tr2_u16(data+6)+1,stride=tr2_u16(data+66);
@@ -253,6 +255,10 @@ static int picture_load(const char *relative,GLuint *texture){
     }
     if(ok){glGenTextures(1,texture);glBindTexture(GL_TEXTURE_2D,*texture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812f);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,w,h,0,GL_RGB,GL_UNSIGNED_BYTE,rgb);}
     free(rgb);free(data);return ok;
+}
+static int picture_load(const char *relative,GLuint *texture){
+    if(campaign_selected && !strcmp(relative,"DATA/LEGAL.PCX"))relative="DATA/LEGALG.PCX";
+    return picture_load_from(asset_root,campaign_ps1(),relative,texture);
 }
 static int title_picture(void){return picture_load("DATA/TITLE.PCX",&title_background);}
 static void menu_frame(const Tr2Level *font,const GLuint *pages,float x,float y,float w,float h,int fill){

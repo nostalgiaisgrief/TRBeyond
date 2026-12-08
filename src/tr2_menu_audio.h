@@ -32,14 +32,22 @@ static void audio_close(void){
  audio_device=NULL;free(audio_bank);free(audio_music);free(audio_samples);audio_bank=audio_music=NULL;audio_samples=NULL;
  memset(audio_voices,0,sizeof audio_voices);memset(audio_headers,0,sizeof audio_headers);
 }
-static int audio_open(void){
- size_t size;audio_bank=asset_read("DATA/MAIN.SFX",&size);if(!audio_bank)return 0;
- audio_samples=calloc(level->sample_indices.count,sizeof *audio_samples);if(!audio_samples){audio_close();return 0;}
+static int audio_reload_bank(void){
+ size_t size;unsigned char *bank=asset_read("DATA/MAIN.SFX",&size);if(!bank)return 0;
+ Tr2Sample *samples=calloc(level->sample_indices.count,sizeof *samples);if(!samples){free(bank);return 0;}
  unsigned ordinal=0;for(size_t at=0;at+12<=size;ordinal++){
-  if(memcmp(audio_bank+at,"RIFF",4))break;size_t n=(size_t)tr2_u32(audio_bank+at+4)+8;if(n>size-at || n<12)break;
-  for(unsigned i=0;i<level->sample_indices.count;i++)if(tr2_u32(level->sample_indices.data+i*4)==ordinal)audio_samples[i]=audio_wave(audio_bank+at,n);
+  if(memcmp(bank+at,"RIFF",4))break;size_t n=(size_t)tr2_u32(bank+at+4)+8;if(n>size-at || n<12)break;
+  for(unsigned i=0;i<level->sample_indices.count;i++)if(tr2_u32(level->sample_indices.data+i*4)==ordinal)samples[i]=audio_wave(bank+at,n);
   at+=n+(n&1);
  }
+ /* Retire only effects referencing the old bank. Keep the music voice,
+    its cursor, the output device and already queued audio intact. */
+ memset(audio_voices,0,(TR2_VOICES-1)*sizeof *audio_voices);
+ free(audio_bank);free(audio_samples);audio_bank=bank;audio_samples=samples;
+ return 1;
+}
+static int audio_open(void){
+ if(!audio_reload_bank())return 0;
  WAVEFORMATEX format={WAVE_FORMAT_PCM,2,44100,176400,4,16,0};
  if(waveOutOpen(&audio_device,tomb_sound_output_device(),&format,0,0,CALLBACK_NULL)!=MMSYSERR_NOERROR){audio_device=NULL;audio_close();return 0;}
  for(int i=0;i<TR2_BLOCKS;i++){
