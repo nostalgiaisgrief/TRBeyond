@@ -1,27 +1,39 @@
-# Ignore all files unless allowed below.
-*
-!*/
-
-# Repository files.
+#Project files
+/*
 !/.gitignore
 !/README.md
 !/version.txt
-
-# README images.
-!/images/*.png
-!/images/*.gif
-
-# Game source.
-!/src/*.c
-!/src/*.h
-
-# Game and installer build scripts.
 !/build-trbeyond.ps1
 !/build-setup.ps1
 !/build-release.ps1
-!/tools/build-version.ps1
 
-# Installer and original-game asset import.
+#README images
+!/images/
+/images/*
+!/images/*.png
+!/images/*.gif
+
+#Source
+!/src/
+/src/**
+!/src/**/
+!/src/**/*.c
+!/src/**/*.h
+!/src/**/*.inc
+
+#Build helpers and importers
+!/tools/
+/tools/**
+!/tools/build-sources.ps1
+!/tools/build-version.ps1
+!/tools/build-custom-import.ps1
+!/tools/importers/
+!/tools/importers/**/
+!/tools/importers/**/*.py
+!/tools/installer/
+!/tools/installer/**/
+!/tools/installer/**/*.py
+!/tools/tr4_assets/
 !/tools/setup_wizard.py
 !/tools/setup_import.py
 !/tools/install_layout.py
@@ -29,6 +41,11 @@
 !/tools/convert_ps1.py
 !/tools/import_ps1.py
 !/tools/import_tr2.py
+!/tools/import_tr2_ps1.py
+!/tools/convert_tr2_ps1.py
+!/tools/import_tr3_ps1.py
+!/tools/extract_tr3_visual_tables.py
+!/tools/convert_tr3_ps1.py
 !/tools/prepare_tr2_movies.py
 !/tools/prepare_ub.py
 !/tools/prepare_gm.py
@@ -49,20 +66,25 @@
 !/tools/tr5_container.py
 !/tools/tr5_scene.py
 !/tools/tr5_disc.py
+!/tools/custom_import.py
 
-# OpenXR dependency and required licence.
+#Dependencies
+!/third_party/
+/third_party/**
+!/third_party/**/
+
+#OpenXR
 !/third_party/openxr/include/openxr/*.h
 !/third_party/openxr/bin/openxr_loader.dll
 !/third_party/openxr/LICENSE
 
-# SDL 3.4.20 gamepad dependency (official Windows x64 SDK).
+#SDL3
 !/third_party/SDL3/include/SDL3/*.h
 !/third_party/SDL3/lib/SDL3.lib
 !/third_party/SDL3/bin/SDL3.dll
 !/third_party/SDL3/LICENSE.txt
+
+#cJSON
 !/third_party/cJSON/cJSON.c
 !/third_party/cJSON/cJSON.h
 !/third_party/cJSON/LICENSE
-!/tools/custom_import.py
-!/tools/build-custom-import.ps1
-

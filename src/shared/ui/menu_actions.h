@@ -1,0 +1,16 @@
+#ifndef TOMB_MENU_ACTIONS_H
+#define TOMB_MENU_ACTIONS_H
+
+/* Shared input bits. Each game owns its menu transitions and item selection. */
+enum {
+    TOMB_RING_LEFT = 1,
+    TOMB_RING_RIGHT = 2,
+    TOMB_RING_SELECT = 4,
+    TOMB_RING_BACK = 8,
+    TOMB_MENU_UP = 16, TOMB_MENU_DOWN = 32,
+    TOMB_MENU_PREV = 64, TOMB_MENU_NEXT = 128,
+    TOMB_MENU_DIRECTIONS = TOMB_RING_LEFT | TOMB_RING_RIGHT | TOMB_MENU_UP | TOMB_MENU_DOWN,
+    TOMB_MENU_STANDARD = TOMB_MENU_DIRECTIONS | TOMB_RING_SELECT | TOMB_RING_BACK
+};
+
+#endif

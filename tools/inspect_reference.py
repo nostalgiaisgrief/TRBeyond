@@ -7,56 +7,16 @@ import hashlib
 import json
 import struct
 from pathlib import Path
+from importers.shared.disc import Image
 
 
 def u32(data, offset):
     return struct.unpack_from('<I', data, offset)[0]
 
 
-class Disc:
-    def __init__(self, path):
-        self.file = path.open('rb')
-        pvd = self.read(16, 2048)
-        if pvd[:7] != b'\x01CD001\x01':
-            raise ValueError('Expected ISO 9660 primary volume in raw Mode 1 track')
-        self.volume = pvd[40:72].decode('ascii').strip()
-        self.root = (u32(pvd, 158), u32(pvd, 166))
-
-    def read(self, sector, size):
-        result = bytearray()
-        while len(result) < size:
-            self.file.seek(sector * 2352)
-            raw = self.file.read(2352)
-            if len(raw) != 2352 or raw[15] != 1:
-                raise ValueError(f'Invalid Mode 1 sector: {sector}')
-            result.extend(raw[16:2064])
-            sector += 1
-        return bytes(result[:size])
-
-    def walk(self, sector, size, parent=''):
-        data = self.read(sector, size)
-        pos = 0
-        while pos < len(data):
-            length = data[pos]
-            if not length:
-                pos = (pos // 2048 + 1) * 2048
-                continue
-            record = data[pos:pos + length]
-            if len(record) < 34:
-                raise ValueError('Truncated directory entry')
-            name = record[33:33 + record[32]]
-            pos += length
-            if name in (b'\x00', b'\x01'):
-                continue
-            name = name.decode('ascii').split(';')[0]
-            if '/' in name or '\\' in name or name in ('.', '..'):
-                raise ValueError('Unsafe directory name')
-            path = f'{parent}/{name}'.lstrip('/')
-            extent, count = u32(record, 2), u32(record, 10)
-            if record[25] & 2:
-                yield from self.walk(extent, count, path)
-            else:
-                yield {'path': path, 'sector': extent, 'size': count}
+class Disc(Image):
+    """Legacy raw Mode 1 inspection interface."""
+    volume = Image.label
 
 
 def main():
