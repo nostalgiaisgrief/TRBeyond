@@ -74,7 +74,7 @@ static void save_draw(void){
    c_text_at(0,y,name,0);glPopMatrix();c_text_at(right,y,"OG",0);
   }
  }
- if(list.first)home_menu_text("[",list.top-3,0);
- if(list.first+list.visible<TOMB_MANUAL_SLOTS)home_menu_text("]",list.top+list.height+14,0);
+ if(list.first)home_menu_text("[",menu_arrow_up(list),0);
+ if(list.first+list.visible<TOMB_MANUAL_SLOTS)home_menu_text("]",menu_arrow_down(list),0);
  if(save_error)home_menu_text(save_screen==1?"Unable to save game":"Unable to load game",478,0);
 }

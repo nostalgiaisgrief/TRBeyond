@@ -24,6 +24,7 @@ typedef struct {
 } TrCutFlow;
 
 /* The caller owns the uncompressed archive for the lifetime of the clip. */
+int tr_cut_open_record(TrCutClip *,const uint8_t *,size_t,int id,int last);
 int tr_cut_open(TrCutClip *clip,const uint8_t *archive,size_t bytes,int id);
 int tr_cut_advance(TrCutClip *clip);
 int tr_cut_extra_step(TrCutClip *clip);

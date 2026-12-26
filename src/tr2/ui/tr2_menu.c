@@ -98,7 +98,7 @@ static int ring_closing(void){return ring_switch || ring_exit==1 || (ring_exit>=
 #include "../data/tr2_sources.h"
 static void asset_path(char path[MAX_PATH],const char *relative){
  const char *root=asset_root;
- if(campaign_selected && !strcmp(relative,"DATA/LEGAL.PCX"))relative="DATA/LEGALG.PCX";
+ if(gold_only() && !strcmp(relative,"DATA/LEGAL.PCX"))relative="DATA/LEGALG.PCX";
  if(!strncmp(relative,"AUDIO/",6))root=source_roots[source_selected[1]];
  else if(!strncmp(relative,"FMV/",4))root=source_roots[source_selected[2]];
  snprintf(path,MAX_PATH,"%s/%s",root,relative);
@@ -260,7 +260,7 @@ static int picture_load_from(const char *root,int ps1,const char *relative,GLuin
     free(rgb);free(data);return ok;
 }
 static int picture_load(const char *relative,GLuint *texture){
-    if(campaign_selected && !strcmp(relative,"DATA/LEGAL.PCX"))relative="DATA/LEGALG.PCX";
+    if(gold_only() && !strcmp(relative,"DATA/LEGAL.PCX"))relative="DATA/LEGALG.PCX";
     return picture_load_from(asset_root,campaign_ps1(),relative,texture);
 }
 static int title_picture(void){return picture_load("DATA/TITLE.PCX",&title_background);}

@@ -1,7 +1,8 @@
 #ifndef TR3_FLARE_H
 #define TR3_FLARE_H
 #include <stdint.h>
-typedef struct {int equipped,status,age,frame,control,mesh,body_frame,pending,lit;} Tr3Flare;
+/* Keep the old 32-bit control flag's save footprint. */
+typedef struct {int equipped,status,age,frame;uint16_t control,throw_pending;int mesh,body_frame,pending,lit;} Tr3Flare;
 /* Owned EXE 44b940: flare light, including late-life random ordering. */
 static int tr3_flare_light(uint32_t *seed,const int point[3],int age,int out[7]){
     memset(out,0,7*sizeof *out);if(age>=900)return 0;

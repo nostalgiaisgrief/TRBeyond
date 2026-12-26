@@ -14,7 +14,7 @@ static void show_statistics(void){
  snprintf(values[0],sizeof values[0],"%02u:%02u:%02u",ticks/108000,ticks/1800%60,ticks/30%60);
  /* Final statistics 426a39..426a80: demo levels are already excluded by
     flow_read; exclude training and the final two secret-free levels too. */
- unsigned secret_total=campaign_selected?12:level_count>3?3*(level_count-3):0;
+ unsigned secret_total=combined()?60:gold_only()?12:level_count>3?3*(level_count-3):0;
  if(final)snprintf(values[1],sizeof values[1],"%u %.40s %u",totals.secrets,game_strings[76],secret_total);
  else if(v->secrets&7){
   char *out=values[1];
@@ -55,5 +55,9 @@ static void show_best_times(void){
   }
 }
 static int row_slot(int row,int with_auto){
+ if(restart_visible()){
+  if(!row)return RESTART_SLOT;
+  row--;
+ }
  return with_auto?(row?row-1:TOMB_MANUAL_SLOTS):row;
 }

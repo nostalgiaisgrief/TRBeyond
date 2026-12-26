@@ -118,7 +118,8 @@ static void render_capture(int advance_hair){
     glPopMatrix();render_entry=NULL;render_recording=0;
     render_camera_previous=render_camera_current;render_camera_current=camera;
     int key=world.camera_active==1 || world.camera_active==5?world.camera_index:-1;
-    int cut=render_tick==1 || render_flip!=world.flip_status;
+    /* A FlipMap can swap distant rooms while the camera continues moving. */
+    int cut=render_tick==1;
     if(world.cinematic_active){
         cut|=render_shot_change;
     }else{
@@ -130,7 +131,7 @@ static void render_capture(int advance_hair){
     current_roll=world.cinematic_roll;
     if(cut){render_camera_previous=render_camera_current;previous_fov=current_fov;previous_roll=current_roll;}
     render_cine_frame=frame;
-    render_camera_key=key;render_camera_target=world.camera_target;render_flip=world.flip_status;
+    render_camera_key=key;render_camera_target=world.camera_target;
 }
 /* Reset presentation history without advancing the simulation or emitting audio. */
 void tr2_home_interpolation_reset(void){

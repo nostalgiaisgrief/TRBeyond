@@ -7,6 +7,7 @@ void tr2_home_close(void){
     free(render_entries);render_entries=render_entry=NULL;render_count=0;render_tick=0;render_alpha=1;
     if(level){glDeleteTextures((GLsizei)level->tile_count,textures);glDeleteTextures((GLsizei)level->tile_count,water_textures);if(water_mesh_lists)glDeleteLists(water_mesh_lists,(GLsizei)level->mesh_offsets.count);if(mesh_lists)glDeleteLists(mesh_lists,(GLsizei)level->mesh_offsets.count);tr2_world_free(&world);tr2_free(level);}
     for(int i=0;i<1024;i++){free(water_faces[i]);water_faces[i]=NULL;}
+    for(int i=0;i<1024;i++){free(room_priority[i]);room_priority[i]=NULL;}
     if(weapon_assets){glDeleteTextures((GLsizei)weapon_assets->tile_count,weapon_textures);glDeleteTextures((GLsizei)weapon_assets->tile_count,weapon_water_textures);tr2_free(weapon_assets);weapon_assets=NULL;}
     free(cut_meshes);cut_meshes=NULL;
     free(mesh_has_mask);mesh_has_mask=NULL;
@@ -51,6 +52,7 @@ static void cut_actor(Tr2Actor *a,int id,Tr2Object *object){
         if(effect==26)hair_state.ready=0;
     }
 }
+enum { RESTART_ENTRY=2 };
 static int open_session(const char *root,const char *filename,int level_index,const char *slot,int flags,int item,int extra,int carry,unsigned options,const unsigned char choices[7]){
     char path[MAX_PATH],error[256];
     snprintf(path,sizeof path,"%s/sine.bin",root);if(!tr2_math_load(path))return 0;
@@ -58,18 +60,31 @@ static int open_session(const char *root,const char *filename,int level_index,co
     if(!candidate){fprintf(stderr,"TR2: %s\n",error);return 0;}
     if(!candidate->water_tint_authored)tr2_water_campaign_tint(filename,candidate->water_tint);
     Tr2World fresh={0};Tr2Actor start={0};Tr2Water supply={1800,0};
-    int cinema=level_index<0;
+    int cinema=level_index<0,restart=carry==RESTART_ENTRY;
     if(candidate->tile_count>256 || candidate->lara<0 || (!cinema && !tr2_actor_init(candidate,&start)) || !tr2_world_init(candidate,&fresh)){tr2_free(candidate);return 0;}
     Tr2CampaignTotals totals=cinema || carry?prior_totals:(Tr2CampaignTotals){0};
     if(cinema){start=fresh.objects[candidate->lara].pose;fresh.cinematic_active=1;fresh.cinematic_frame=-1;
         fresh.cinematic_origin=(Tr2Position){start.x,start.y,start.z,start.room,0};fresh.cinematic_yaw=scene_yaw;}
     else {
-        if(carry){
+        if(restart){
+            /* Entry inventory and prior totals also survive a manual save/load.
+               Rebuild the world without awarding starting items a second time. */
+            *fresh.inventory=*world.start_inventory;
+            *fresh.combat=*world.start_combat;
+            tr2_campaign_entry(&fresh);
+            fresh.combat->back_weapon=world.start_combat->back_weapon;
+            *fresh.start_combat=*fresh.combat;
+        }else if(carry){
             Tr2World previous={0};previous.inventory=&carry_inventory;previous.combat=&carry_combat;
             tr2_campaign_carry(&fresh,&previous);totals=tr2_campaign_totals();
+            /* The two extra quest pickup slots have no meaning across editions. */
+            if(level && level->golden_mask!=candidate->golden_mask){
+                fresh.inventory->count[205]=fresh.inventory->count[206]=0;
+                *fresh.start_inventory=*fresh.inventory;
+            }
         }else tr2_campaign_start(&fresh,level_index);
         if(!slot && level_index>1){
-            tr2_campaign_inventory_flags(&fresh,flags);
+            if(!restart)tr2_campaign_inventory_flags(&fresh,flags);
             if(item){tr2_inventory_add(&fresh,item);tr2_campaign_entry(&fresh);}
             if(!tr2_arrival_start(candidate,&fresh,&start,extra)){tr2_world_free(&fresh);tr2_free(candidate);return 0;}
         }
@@ -77,7 +92,7 @@ static int open_session(const char *root,const char *filename,int level_index,co
     if(choices && !carry && !slot && !cinema)tr2_start_weapons(&fresh,choices);
     candidate->custom=(Tr2Customisation){.options=options,.sidearm=fresh.inventory->count[135]?1:0,.last_drawn=fresh.combat->last_weapon};
     if(fresh.combat->weapon==2 || fresh.combat->weapon==3)candidate->custom.sidearm=fresh.combat->weapon;
-    if((cinema || carry) && (carry_custom.options&TR2_CONSISTENT_WEAPONS) && !(flags&1)){
+    if(!restart && (cinema || carry) && (carry_custom.options&TR2_CONSISTENT_WEAPONS) && !(flags&1)){
         candidate->custom=carry_custom;
         candidate->custom.swim_override=candidate->custom.swim_jump_held=candidate->custom.swim_tap_ticks=0;
         candidate->custom.switch_pending=candidate->custom.campaign_home=0;
@@ -102,6 +117,8 @@ static int open_session(const char *root,const char *filename,int level_index,co
     }
     init_draw_distance();
     if(!water_surfaces_init()){tr2_home_close();return 0;}
+    priority_flip=world.flip_status;
+    for(unsigned i=0;i<level->room_count;i++)room_priority[i]=tr2_room_priorities(level->rooms+i);
 
     world.assault_scores=*tr2_scores_saved();
     health_previous=actor.control.health;health_timer=100;death_ticks=death_return=0;
@@ -142,6 +159,9 @@ static int on_home_gate_tiles(const Tr2Actor *a){
     /* ASSAULT room 50: four gravel quads along the west face of the estate gate. */
     return a->room==50 && a->x>=58368 && a->x<59392 && a->z>=68608 && a->z<72704 &&
         a->y==2560 && a->control.health>0 && !(a->control.flags&8);
+}
+int tr2_level_restart(const char *root,const char *file,int index,int extra){
+    return open_session(root,file,index,NULL,0,0,extra,RESTART_ENTRY,level->custom.options,NULL);
 }
 int tr2_level_save(const char *path,int index){return tr2_slot_write(path,index,level,&world,&actor,&water,&prior_totals);}
 int tr2_level_restore(const char *root,const char *file,int index,const char *path){return open_session(root,file,index,path,0,0,0,0,0,NULL);}

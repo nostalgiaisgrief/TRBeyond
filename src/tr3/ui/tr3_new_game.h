@@ -106,6 +106,6 @@ static void ng_draw(void){
   if(row==ng_row[ng_page] && enabled)home_menu_panel(360,16,y);
   home_menu_text(name,y,enabled?0:2);
  }
- if(first>0)home_menu_text("[",top-3,0);
- if(first+visible<count)home_menu_text("]",top+height+14,0);
+ if(first>0)home_menu_text("[",menu_arrow_up(list),0);
+ if(first+visible<count)home_menu_text("]",menu_arrow_down(list),0);
 }

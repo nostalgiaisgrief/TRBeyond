@@ -25,6 +25,7 @@ void tr2_winston_target(const Tr2Level *l,Tr2Creature *c,const Tr2Actor *a,const
 void tr2_enemy_target(const Tr2Level *l,Tr2Creature *c,const Tr2Actor *a,const Tr2Actor *enemy,int box,int enemy_box,int violent,int distance,uint32_t *random);
 void tr2_ground_creature_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int turn,int radius);
 void tr2_creature_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int turn,int radius,int target_y);
+void tr2_creature_move_with_tilt(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int turn,int radius,int target_y,int tilt);
 void tr2_winston_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int turn);
 typedef struct {
     int32_t x,y,z;

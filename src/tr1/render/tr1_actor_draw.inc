@@ -101,10 +101,11 @@ static int draw_lara_actor(const TombObject *clone,const TombPlaytest *player) {
         TombModel extra;if(!tomb_visual_model(visual,5,&extra) || extra.mesh_count!=15)return 0;
         for(int i=0;i<15;i++)selected[i]=(uint16_t)(extra.mesh_start+i);
     }
-    if(!pose_mode && actor->current==51){
+    uint32_t gold_mask=0;
+    if(!pose_mode && !clone && actor->current==51){
         TombModel gold;if(!tomb_visual_model(visual,5,&gold))return 0;
-        uint32_t mask=tomb_midas_gold(actor->frame-level->animations[actor->animation].first_frame-1);
-        for(int j=0;j<15;j++)if(mask&(1u<<j))selected[j]=(uint16_t)(gold.mesh_start+j);
+        gold_mask=tomb_midas_gold(actor->frame-level->animations[actor->animation].first_frame-1);
+        for(int j=0;j<15;j++)if(gold_mask&(1u<<j))selected[j]=(uint16_t)(gold.mesh_start+j);
     }
     /* DOS DrawDoppelganger (293d4) substitutes all fifteen meshes, then calls
        DrawLara with the clone actor and the live Lara head/torso/arm state. */
@@ -142,7 +143,7 @@ static int draw_lara_actor(const TombObject *clone,const TombPlaytest *player) {
     glTranslatef(a.root[0]+fraction*(b.root[0]-a.root[0]),a.root[1]+fraction*(b.root[1]-a.root[1]),a.root[2]+fraction*(b.root[2]-a.root[2]));
     int laura=coop_mode && player==coop.players[1] && !clone;
     laura_mesh=laura?0:-1;
-    rotate_pose(&a,&b,0,fraction); if(!fps)mesh(visual->meshes+selected[0]);
+    rotate_pose(&a,&b,0,fraction); if(!fps)draw_mesh_effect(visual->meshes+selected[0],1,(gold_mask&1)?REFLECT_GOLD:0);
     for(int i=1;i<15;i++) {
         const unsigned char *bone=visual->trees+4*model.tree_word+(i-1)*16;
         int flags=s32(bone);
@@ -168,7 +169,7 @@ static int draw_lara_actor(const TombObject *clone,const TombPlaytest *player) {
         render_parent=parent;laura_mesh=laura?i:-1;
         if(!fps ||
            (i>=9 && i<=10) || ((focus<1 || view_weapon==4) && i>=12 && i<=13))
-            mesh(visual->meshes+selected[i]);
+            draw_mesh_effect(visual->meshes+selected[i],1,(gold_mask&(1u<<i))?REFLECT_GOLD:0);
         laura_mesh=-1;parent=i;
         if(armed && (!fps || (view_weapon==player->weapon_type && lower==0)) && view_weapon!=4 && ((i==10 && player->pistols.right.flash) || (i==13 && player->pistols.left.flash && (!fps || player->shooter.dual))))gun_flash();
     }

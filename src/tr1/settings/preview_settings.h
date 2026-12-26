@@ -26,6 +26,7 @@ static void settings_match_visual_preset(void){
     for(int i=0;i<4;i++)if(settings_detail==(i==1?0:i==2?1:i==3?3:2)
         && settings_force43==(i!=0) && settings_framerate==(i==0?0:2)
         && settings_full_colour==(i!=1) && settings_texture_filtering==(i==2)
+        && settings_ps1_extra_effects==(i==0 || i==3)
         && settings_water_style==(i==0?3:i==3?0:i)
         && settings_draw_distance==(i==0?DRAW_SMOOTH_FOG:DRAW_ORIGINAL)){
         settings_preset=i;break;
@@ -59,6 +60,7 @@ static void settings_write(void){
     if(WritePrivateProfileStringA("Display","texture_filtering",settings_texture_filtering?"1":"0",path))
         WritePrivateProfileStringA("Display","texture_smoothing",NULL,path);
     WritePrivateProfileStringA("Display","draw_distance",draw_distance_names[settings_draw_distance],path);
+    WritePrivateProfileStringA("Display","ps1_extra_effects",settings_ps1_extra_effects?"1":"0",path);
     WritePrivateProfileStringA("Display","water_style",visual_style_names[settings_water_style],path);
     WritePrivateProfileStringA("Display","visual_preset",settings_preset<0?"Custom":preset_names[settings_preset],path);
     WritePrivateProfileStringA("Game","source_preset",settings_source_preset<0?"Custom":source_preset_names[settings_source_preset],path);
@@ -88,6 +90,7 @@ static void settings_apply_preset(int preset){
     settings_framerate=preset==0?0:2;
     settings_full_colour=preset!=1;
     settings_texture_filtering=preset==2;
+    settings_ps1_extra_effects=preset==0 || preset==3;
     settings_water_style=preset==0?3:preset==3?0:preset;
     settings_draw_distance=preset==0?DRAW_SMOOTH_FOG:DRAW_ORIGINAL;
 }
@@ -121,6 +124,7 @@ static void settings_read(void){
     settings_texture_filtering=settings_named_read("Display","texture_filtering","texture_smoothing",settings_preset==2,path)!=0;
     /* Honour an explicit palette choice in old or hand-edited settings. */
     if(!settings_full_colour)settings_texture_filtering=0;
+    settings_ps1_extra_effects=GetPrivateProfileIntA("Display","ps1_extra_effects",settings_ps1_extra_effects,path)!=0;
     GetPrivateProfileStringA("Display","water_style",visual_style_names[settings_water_style],style,sizeof style,path);
     settings_water_style=1;for(int i=0;i<4;i++)if(!strcmp(style,visual_style_names[i]))settings_water_style=i;
     GetPrivateProfileStringA("Display","draw_distance",draw_distance_names[settings_draw_distance],style,sizeof style,path);

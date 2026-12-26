@@ -9,7 +9,7 @@ static void begin_level_flow(int index){
 static GLuint loading_picture;
 static LARGE_INTEGER loading_started;
 static int loading_begin(int index){
- if(!campaign_ps1())return 1;
+ if(!campaign_ps1() || combined_gold(index))return 1;
  if(index<0 || index>=(int)level_count || !picture_load(loading_pictures[index],&loading_picture))return 0;
  intro_active=2;intro_skip=0;QueryPerformanceCounter(&loading_started);
  media_picture(loading_picture,4,3);SwapBuffers(host->dc);return 1;
@@ -36,7 +36,7 @@ static int start_campaign_level(int index,int carry,int campaign_home){
  memset(home_keys,0,sizeof home_keys);
  if(!loading_begin(index))return 0;
  if(!carry)tr2_shooter.mode=launch_mode;
- int loaded=tr2_level_start(asset_root,level_files[index],index,entry_flags[index],entry_item[index],entry_extra[index],campaign_home,carry,launch_options,launch_weapons);loading_end();if(!loaded)return 0;
+ int loaded=tr2_level_start(level_root(index),level_files[index],native_level(index),entry_flags[index],entry_item[index],entry_extra[index],campaign_home,carry,launch_options,launch_weapons);loading_end();if(!loaded)return 0;
  memset(launch_weapons,0,sizeof launch_weapons);
  tr2_level_rewards(rewards[index]);begin_level_flow(index);if(launch_options&TR2_AUTOSAVE)write_autosave();return 1;
 }
@@ -70,6 +70,10 @@ static int resume_level_flow(void){
     if(launch_options&TR2_SKIP_STATS)break;
     if(running){home_playing=0;campaign_screen=FINAL_RESULTS;menu_reset();}return 1;
    case FLOW_END:
+    if(combined() && current_level==HOME_SWEET_HOME){
+     launch_mode=tr2_shooter.mode;
+     return start_campaign_level(VEGAS,0,0);
+    }
     if(flow_advance && current_level+1<(int)level_count)return start_campaign_level(current_level+1,1,0);
     return return_to_title();
    default:return 0;
@@ -87,8 +91,19 @@ static int home_transition(void){
  }
  memset(home_keys,0,sizeof home_keys);pad_previous=0;ring_held_key=0;
  if(transition==4){
-  int index=slot_levels[slot_cursor];char path[MAX_PATH];slot_path(path,slot_cursor);
-  int loaded=0;if(index>=0 && index<(int)level_count && loading_begin(index)){loaded=tr2_level_restore(asset_root,level_files[index],index,path);loading_end();}
+  int restart=slot_cursor==RESTART_SLOT;
+  int index=restart?current_level:slot_levels[slot_cursor];
+  int loaded=0;
+  if(index>=0 && index<(int)level_count && loading_begin(index)){
+   if(restart){
+    loaded=tr2_level_restart(level_root(index),level_files[index],native_level(index),entry_extra[index]);
+    if(loaded)tr2_level_rewards(rewards[index]);
+   }else{
+    char path[MAX_PATH];slot_path(path,slot_cursor);
+    loaded=tr2_level_restore(level_root(index),level_files[index],native_level(index),path);
+   }
+   loading_end();
+  }
   if(!loaded){slot_error=1;
    ring_exit=0;ring_open=1;title_page=1;title_choice=0;campaign_screen=LOAD_SLOTS;
    RingItem *passport=ring_items+133;
@@ -97,9 +112,15 @@ static int home_transition(void){
    ring_history=0;
    return 1;}
   launch_options=tr2_level_world()->level->custom.options;audio_close();begin_level_flow(index);
-  tr2_home_level_name(level_names[index],0);return 1;
+  if(!restart)tr2_home_level_name(level_names[index],0);return 1;
  }
- if(transition==5){tr2_level_remember();return resume_level_flow();}
+ if(transition==5){
+  /* Tomb2.exe 44C70D..44C712 stops samples and CD audio before gameflow resumes. */
+  tr2_audio_stop_effects();
+  tr2_audio_stop_music();
+  tr2_level_remember();
+  return resume_level_flow();
+ }
  if(transition==6)return resume_level_flow();
  if(transition==1){
   int index=launch_level,from_home=launch_campaign_home;launch_level=launch_campaign_home=0;audio_close();

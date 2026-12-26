@@ -60,6 +60,11 @@ static uint32_t room_vertex_color(const Tr2Room *room,unsigned vertex,const uint
     return tr2_shade_rgb(room_vertex_shade(room,vertex,v,x,y,z,phase),water_style==TR2_WATER_PC && (camera_water || (room->flags&1)));
 }
 static void room_faces(const Tr2Room *room,Tr2Span faces,int n){
+    /* The save may already have swapped the room pair at load time. */
+    int index=(int)(room-level->rooms);
+    if(priority_flip!=world.flip_status && room->alternate>=0)index=room->alternate;
+    const uint8_t *priority=room_priority[index];
+    if(priority && n==3)priority+=room->quads.count;
     int phase=tr2_room_light_phase(level,room,light_phase);
     int wobble=water_style!=TR2_WATER_PS1 && (((room->flags&1)!=0)!=camera_water);
     GLdouble view[16],projection[16];
@@ -93,6 +98,13 @@ static void room_faces(const Tr2Room *room,Tr2Span faces,int n){
         if(collecting_masks && (tr2_texture_sorted(level,descriptor,n) || semi))
             queued=queue_face(n,(int)(room-level->rooms),(water_style && (camera_water || (room->flags&1))?water_textures:textures)[tr2_u16(descriptor+2)&0x7fff],semi?HALF_POLYGON:MASKED_POLYGON);
         if(!queued)set_texture(level,water_style && (camera_water || (room->flags&1))?water_textures:textures,texture);
+        /* Different triangle slopes can round the same plane to distinct
+           depth values. Keep the bias local to the later opaque polygon. */
+        int bias=(!queued && priority)?priority[i]:0;
+        if(bias){
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-0.015625f*bias,-4.f*bias);
+        }
         if(!queued)glBegin(n==4?GL_QUADS:GL_TRIANGLES);
         for(int j=0;j<n;j++){
             const uint8_t *v=room->vertices.data+tr2_u16(p+j*2)*12;
@@ -119,5 +131,6 @@ static void room_faces(const Tr2Room *room,Tr2Span faces,int n){
             if(queued)queue_vertex(queued,j,render_view,px,py,pz,rgb,descriptor+4+j*4);
             else glVertex3d(px-room->x,py,pz-room->z);
         }if(!queued)glEnd();
+        if(bias)glDisable(GL_POLYGON_OFFSET_FILL);
     }glPopMatrix();glPopAttrib();
 }

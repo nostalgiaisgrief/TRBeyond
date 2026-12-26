@@ -10,13 +10,14 @@ static unsigned char *audio_bank,*audio_music;
 static Tr2Sample *audio_samples;
 static Tr2Voice audio_voices[TR2_VOICES];
 static unsigned audio_slot;
-static unsigned char *asset_read(const char *name,size_t *size){
- FILE *f=asset_open(name);if(!f)return NULL;
+static unsigned char *read_asset_file(FILE *f,size_t *size){
+ if(!f)return NULL;
  if(fseek(f,0,SEEK_END)){fclose(f);return NULL;}long n=ftell(f);rewind(f);
  if(n<=0 || n>256*1024*1024){fclose(f);return NULL;}
  unsigned char *p=malloc((size_t)n);if(!p){fclose(f);return NULL;}
  *size=fread(p,1,(size_t)n,f);fclose(f);if(*size!=(size_t)n){free(p);return NULL;}return p;
 }
+static unsigned char *asset_read(const char *name,size_t *size){return read_asset_file(asset_open(name),size);}
 static Tr2Sample audio_wave(const unsigned char *p,size_t size){
  Tr2Sample s={0};int pcm=0;if(size<12 || memcmp(p,"RIFF",4) || memcmp(p+8,"WAVE",4))return s;
  for(size_t at=12;at+8<=size;){unsigned n=tr2_u32(p+at+4);if(n>size-at-8)break;

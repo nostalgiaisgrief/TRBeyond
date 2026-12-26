@@ -15,6 +15,7 @@ int tr2_quick_weapon(int item);
 int tr2_level_use(int item,int request);
 void tr2_level_sunset(int enabled);
 int tr2_level_keys_requested(void);
+int tr2_level_restart(const char *root,const char *file,int index,int extra);
 int tr2_level_save(const char *path,int index);
 int tr2_level_restore(const char *root,const char *file,int index,const char *save);
 void tr2_level_rewards(const int rewards[27]);

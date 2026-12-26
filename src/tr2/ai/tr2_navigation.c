@@ -179,6 +179,9 @@ int tr2_creature_biff(const Tr2World *w,int index,int radius){
 }
 /* CreatureAnimation 0x40f500 and BadFloor 0x40f3b0. */
 void tr2_creature_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int turn,int radius,int target_y){
+    tr2_creature_move_with_tilt(l,o,lot,box,turn,radius,target_y,0);
+}
+void tr2_creature_move_with_tilt(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int turn,int radius,int target_y,int tilt){
     Tr2Actor *a=&o->pose;int ox=a->x,oy=a->y,oz=a->z;
     tr2_object_animate(l,o);if(o->status==2){o->active=0;return;}if(box<0){a->x=ox;a->y=oy;a->z=oz;return;}
     int bounds[6]={0};tr2_actor_bounds(l,a,bounds);int y=a->y+bounds[2],room=a->room;
@@ -225,7 +228,15 @@ void tr2_creature_move(const Tr2Level *l,Tr2Object *o,Tr2Lot *lot,int box,int tu
         }
     }else if(xpos<radius){if(bad_floor(l,lot,x-radius,y,z,height,next_height,room))sx=radius-xpos;}
     else if(xpos>1024-radius){if(bad_floor(l,lot,x+radius,y,z,height,next_height,room))sx=1024-xpos-radius;}
-    a->x+=sx;a->z+=sz;if(sx || sz)a->yaw=tr2_word(a->yaw+turn);
+    a->x+=sx;a->z+=sz;
+    if(sx || sz){
+        a->yaw=tr2_word(a->yaw+turn);
+        /* Tomb2.exe 0x40fb48 calls CreatureTilt with twice the supplied tilt. */
+        if(tilt){
+            int delta=tr2_word(8*tilt-a->control.roll);
+            a->control.roll=tr2_word(a->control.roll+clamp(delta,-546,546));
+        }
+    }
     Tr2World *w=l->world;int index=-1;
     if(w && (uintptr_t)o>=(uintptr_t)w->objects && (uintptr_t)o<(uintptr_t)(w->objects+w->count))index=(int)(o-w->objects);
     if(index>=0 && tr2_creature_biff(w,index,radius)){a->x=ox;a->y=oy;a->z=oz;return;}

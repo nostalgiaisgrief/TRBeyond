@@ -5,7 +5,7 @@ static void load_view_pose(const float pose[16]){
     double matrix[16];tomb_render_view_pose(render_view,pose,matrix);glLoadMatrixd(matrix);
 }
 static Tr2Camera render_camera_previous,render_camera_current;
-static int render_camera_key,render_camera_target,render_flip,render_cine_frame;
+static int render_camera_key,render_camera_target,render_cine_frame;
 static int render_shot_change;
 static int previous_fov,current_fov,previous_roll,current_roll;
 static double view_fov=80,view_roll;

@@ -1,3 +1,4 @@
+#include "../../shared/controls/flare_throw.h"
 /* Owned executable: CreateFlare 44bd90, draw/undraw 44bfd0/44c150,
    FlareControl 44c440 and projectile terrain response 44afb0. */
 static int world_flare_light(Tr3Home *h,const int point[3],int age){
@@ -107,10 +108,12 @@ static void world_flares(Tr3Home *h,unsigned keys){
     HomeWorld *w=h->level->home_world;if(!w || !w->enabled)return;Tr3Flare *f=&w->flare;
     if((keys&TR3_FLARE) && w->flare_count && !f->equipped && w->pistols.status==4){f->pending=1;w->pistols.status=3;}
     if(!f->equipped && ((keys&TR3_FLARE) || f->pending) && !h->hands_busy && !w->pistols.status && w->flare_count && h->health>0){f->equipped=1;f->status=2;f->frame=0;f->pending=0;}
-    else if(f->equipped && !f->status && !h->hands_busy && (keys&TR3_FLARE))f->status=3;
+    if(!f->equipped || f->status || h->hands_busy || h->health<=0 || world_vehicle(h)>=0)f->throw_pending=0;
     if(!f->equipped)return;
     if(((keys&32) || w->gun_request) && !f->status && !h->hands_busy && w->pistols_owned && !(h->state==71 && w->gun_request>=4)){world_flare_spawn(h,0);memset(f,0,sizeof *f);return;}
     if(h->health<=0){f->status=0;return;}
+    if(!f->status && !h->hands_busy && world_vehicle(h)<0 &&
+       tomb_flare_throw(&f->throw_pending,keys&TR3_FLARE,f->frame))f->status=3;
     if(f->status==2 || f->status==5){
         if(h->state==67 || h->state==39){world_flare_held(h);f->control=0;f->frame=93;}
         else{
@@ -135,7 +138,9 @@ static void world_flares(Tr3Home *h,unsigned keys){
         if(f->frame>=1 && f->frame<21)world_flare_held(h);
     }else{
         int control=world_flare_arm(h);
-        if(!control)f->control=0;
+        /* Keep counting down even if Lara starts running again. */
+        if(f->throw_pending){f->control=control;f->frame=(f->frame==109)?0:f->frame+1;}
+        else if(!control)f->control=0;
         else if(!f->control){f->control=1;f->frame=95;}
         else if(f->frame && ++f->frame==110)f->frame=0;
         world_flare_held(h);

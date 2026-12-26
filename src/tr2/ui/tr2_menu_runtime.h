@@ -39,7 +39,8 @@ static char level_names[256][128],level_files[256][128];
 static char item_labels[256][10][96],cut_files[32][128],game_strings[96][128],pc_strings[80][128],loading_pictures[256][128];
 enum FlowCommand { FLOW_MOVIE=3, FLOW_CUT=5, FLOW_RESULTS=6, FLOW_END=9, FLOW_TRACK=10, FLOW_FINALE=15, FLOW_ANGLE=16 };
 /* Script byte offsets are 16-bit. Keep the validated continuation after each START_LEVEL. */
-static uint16_t flow_words[32768],flow_after_level[256];
+enum { GOLD_RESULTS_SCRIPT=32768 };
+static uint16_t flow_words[GOLD_RESULTS_SCRIPT+2],flow_after_level[256];
 static unsigned flow_cursor;
 static int flow_track,flow_angle,flow_advance;
 static int credits_present(void);
@@ -71,17 +72,18 @@ static void campaign_overlay(void){
  if(campaign_screen==RESULTS || campaign_screen==FINAL_RESULTS){show_statistics();return;}
  int saving=campaign_screen==SAVE_SLOTS;
  int with_auto=!saving && autosave_visible() && slot_levels[TOMB_MANUAL_SLOTS]>=0;
- int count=TOMB_MANUAL_SLOTS+with_auto;
+ int count=TOMB_MANUAL_SLOTS+with_auto+restart_visible();
  MenuList list=menu_list(count,slot_row(slot_cursor,with_auto),&slot_first);
  menu_frame(level,textures,130,list.top,380,list.height,1);
  menu_frame(level,textures,132,list.top+2,376,20,1);
  title_text(list.top+18,game_strings[saving?5:4],0);
- if(list.first)title_text(list.top-3,"[",0);
- if(list.first+list.visible<count)title_text(list.top+list.height+14,"]",0);
+ if(list.first)title_text(menu_arrow_up(list),"[",0);
+ if(list.first+list.visible<count)title_text(menu_arrow_down(list),"]",0);
  for(int i=0;i<list.visible;i++){
   int slot=row_slot(list.first+i,with_auto),y=menu_row(list,i);
-  if(slot==slot_cursor)menu_frame(level,textures,140,y-14,360,16,1);
+  if(slot==slot_cursor)menu_frame(level,textures,140,y-13,360,13,1);
   char label[180];
+  if(slot==RESTART_SLOT){title_text(y,"Restart Current Level",0);continue;}
   if(slot_levels[slot]<0){snprintf(label,sizeof label,"- EMPTY SLOT %d -",slot+1);title_text(y,label,0);continue;}
   const char *name=level_names[slot_levels[slot]];
   if(slot==TOMB_MANUAL_SLOTS){snprintf(label,sizeof label,"Autosave - %s",name);name=label;}
@@ -112,11 +114,11 @@ static int campaign_input(int key){
  if(step){
   int with_auto=campaign_screen==LOAD_SLOTS && autosave_visible() && slot_levels[TOMB_MANUAL_SLOTS]>=0;
   int row=slot_row(slot_cursor,with_auto)+step;
-  if(row>=0 && row<TOMB_MANUAL_SLOTS+with_auto){slot_cursor=row_slot(row,with_auto);scroll_to_slot(with_auto);}
+  if(row>=0 && row<TOMB_MANUAL_SLOTS+with_auto+restart_visible()){slot_cursor=row_slot(row,with_auto);scroll_to_slot(with_auto);}
  }
  if(confirm){
-  if(campaign_screen==LOAD_SLOTS && slot_levels[slot_cursor]<0)return 1;
-  remembered_slot=slot_cursor;
+  if(campaign_screen==LOAD_SLOTS && slot_cursor!=RESTART_SLOT && slot_levels[slot_cursor]<0)return 1;
+  if(slot_cursor!=RESTART_SLOT)remembered_slot=slot_cursor;
   if(campaign_screen==LOAD_SLOTS){
    campaign_screen=PLAY;title_page=return_frame=0;return_item=1;ring_exit=7;
    if(death_passport)menu_sound(111);
@@ -139,11 +141,11 @@ static void selector_draw(int current,unsigned available,int w,int h){
  for(int i=0;i<5;i++)title_text((float)(219+i*18),names[i],available&(1u<<i)?i==current:-1);
  title_text(327,"Quit",current==5);
 }
-void tr2_menu_root(const char *root){snprintf(gold_root,sizeof gold_root,"%s/Source/TR2/GM",root);snprintf(asset_root,sizeof asset_root,"%s/Source/TR2/PC",root);snprintf(config_path,sizeof config_path,"%s/Config/TR2/settings.ini",root);for(int s=0;s<2;s++)snprintf(source_roots[s],MAX_PATH,"%s/Source/TR2/%s",root,source_names[s]);}
+void tr2_menu_root(const char *root){snprintf(combined_saves,sizeof combined_saves,"%s/Source/TR2/Combined",root);snprintf(gold_root,sizeof gold_root,"%s/Source/TR2/GM",root);snprintf(asset_root,sizeof asset_root,"%s/Source/TR2/PC",root);snprintf(config_path,sizeof config_path,"%s/Config/TR2/settings.ini",root);for(int s=0;s<2;s++)snprintf(source_roots[s],MAX_PATH,"%s/Source/TR2/%s",root,source_names[s]);}
 int tr2_menu_available(void){
  sources_load();
  if(!source_mask[0] || !source_mask[1] || !source_mask[2])return 0;
- if(source_selected[0]==1 || campaign_selected)return 1;
+ if(source_selected[0]==1 || gold_only())return 1;
  const char *files[]={"DATA/TITLE.TR2","DATA/TITLE.PCX","DATA/LEGAL.PCX","DATA/TOMBPC.DAT","DATA/MAIN.SFX","AUDIO/track60.wav","FMV/LOGO.bmv","FMV/ANCIENT.bmv"};
  for(unsigned i=0;i<sizeof files/sizeof *files;i++){FILE *f=asset_open(files[i]);if(!f)return 0;fclose(f);}return 1;
 }

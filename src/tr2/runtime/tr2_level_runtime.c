@@ -1,5 +1,6 @@
 #include "../modes/tr2_shooter.h"
 #include "../render/tr2_transparency.h"
+#include "../render/tr2_room_priority.h"
 /* TR2 level runtime. Behaviour authority: PC/Tomb2.exe fd9c91d1... .
  * The abandoned viewer supplies renderer research, not application/menu policy. */
 #define WIN32_LEAN_AND_MEAN
@@ -61,6 +62,8 @@ static int texture_effects;
 void tr2_home_texture_effects(int style){texture_effects=style==1;}
 void tr2_home_gun_flare_style(int style){gun_flare_style=style==1;}
 static uint8_t *water_faces[1024];
+static uint8_t *room_priority[1024];
+static int priority_flip;
 static int water_faces_flip;
 void tr2_home_water_style(int style){water_style=style>=0 && style<TR2_WATER_STYLE_COUNT?style:0;}
 void tr2_home_force43(int enabled){force43=!!enabled;}

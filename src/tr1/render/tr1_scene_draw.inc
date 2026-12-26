@@ -1,5 +1,5 @@
 static int draw(void) {
-    crystal_scene_ready=0;
+    reflection_scene_ready=0;
     render_track=SIZE_MAX;
     /* Every world frame owns its depth state, including after 2D presentation. */
     glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_SCISSOR_TEST);glDisable(GL_POLYGON_OFFSET_FILL);
@@ -78,7 +78,13 @@ static int draw(void) {
         }
     }
     glDisable(GL_SCISSOR_TEST);
-    if(!cinema_mode)draw_shadows();
+    int midas_reflection=settings_ps1_extra_effects && !cinema_mode && !pose_mode &&
+        (actor->current==51 || (coop_connected && partner.lara.actor.current==51));
+    int defer_shadow=midas_reflection || (settings_ps1_extra_effects && caves && (play.gameplay_options&TOMB_SAVE_CRYSTALS));
+    if(!cinema_mode){
+        if(!defer_shadow)draw_lara_shadow();
+        draw_object_shadows();
+    }
     const TombPlaytest *viewer=coop_connected && play.lara.health<=0 && partner.lara.health>0?&partner:&play;
     if(caves)for(size_t i=0;i<objects.count;i++) {
         const TombObject *o=objects.items+i;
@@ -90,6 +96,10 @@ static int draw(void) {
             else if(!draw_object(o)){fprintf(stderr,"object draw failed: %d animation %d frame %d\n",o->object,o->actor.animation,o->actor.frame);return 0;}
         }
     }
+    /* Crystals capture during object drawing. Midas needs the same view
+       before the shadow or any partially transformed body parts are drawn. */
+    if(midas_reflection && !reflection_scene_ready)bind_reflection_scene();
+    if(!cinema_mode && defer_shadow)draw_lara_shadow();
     if(caves && objects.hazards)for(int i=0;i<TOMB_DART_CAPACITY;i++) {
         const TombObject *o=&objects.hazards->darts[i].item;if(!o->active)continue;
         if(render_visible(1+objects.count+(size_t)i,o->actor.room)) {

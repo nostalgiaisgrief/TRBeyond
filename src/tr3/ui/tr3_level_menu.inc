@@ -58,7 +58,7 @@ static void detail_draw(void){
   else if(setting==14)value=detail_ps1_effects?"On":"Off";
   int source=detail_source_index(setting);if(source>=0)value=tr3_sources[source]?"PS1":"PC";
   if(row==detail_row)home_menu_panel(448,20,y);
-  snprintf(line,sizeof line,"%s: %s",source>=0?tr3_source_labels[source]:setting==14?"PS1 Extra Effects":setting==12?"Particle Size":detail_option_labels[setting],value);c_text_at(110,y,line,detail_editable(setting)?0:2);
+  snprintf(line,sizeof line,"%s: %s",source>=0?tr3_source_labels[source]:setting==14?DETAIL_PS1_EXTRA_EFFECTS:setting==12?"Particle Size":detail_option_labels[setting],value);c_text_at(110,y,line,detail_editable(setting)?0:2);
  }
 }
 static void home_records_draw(void){

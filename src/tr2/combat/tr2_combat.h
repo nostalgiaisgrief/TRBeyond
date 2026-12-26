@@ -3,7 +3,10 @@
 #include "../runtime/tr2_runtime.h"
 typedef struct {int16_t locked,yaw,pitch,roll;} Tr2ArmAim;
 typedef struct {Tr2ArmAim aim;int16_t frame,flash;} Tr2GunArm;
-typedef struct {int weapon,requested,target,ammo[9],shots,hits;Tr2GunArm arms[2];int16_t yaw,pitch,torso_yaw,torso_pitch;uint16_t meshes;Tr2Actor rifle;int rifle_active;int back_weapon,last_weapon,flare_age,flare_control,flare_timer;int uzi_sound[2];int rifle_sound,harpoon_reload;} Tr2Combat;
+typedef struct {int weapon,requested,target,ammo[9],shots,hits;Tr2GunArm arms[2];int16_t yaw,pitch,torso_yaw,torso_pitch;uint16_t meshes;Tr2Actor rifle;int rifle_active;int back_weapon,last_weapon,flare_age;
+    /* Share the old 32-bit control flag's save footprint. */
+    uint16_t flare_control,flare_throw_pending;
+    int flare_timer;int uzi_sound[2];int rifle_sound,harpoon_reload;} Tr2Combat;
 int tr2_weapon_model(int weapon);
 int tr2_rifle_state(Tr2Combat *g,Tr2Actor *a,uint32_t input,int frame);
 int tr2_pistol_sound(Tr2Combat *g,int arm,int frame,int action,int target,int fired,int previous_shot);

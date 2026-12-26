@@ -1,13 +1,21 @@
-static GLuint title_backdrop(void){
- /* Match TR1B: preview the highlighted campaign, retain it during setup,
-    and show the base title again outside the campaign setup pages. */
- int selected=new_game_page==CAMPAIGN?campaign_cursor:new_game_page>=MODE?campaign_selected:0;
- if(selected==campaign_selected)return title_background;
- if(!title_alternate_background){
-  const char *root=selected?gold_root:source_roots[source_selected[0]];
-  picture_load_from(root,!selected && source_selected[0]==1,"DATA/TITLE.PCX",&title_alternate_background);
- }
+static int preview_campaign(void){
+ if(new_game_page==CAMPAIGN)return campaign_cursor;
+ if(new_game_page>=MODE || (combined() && campaign_screen==LOAD_SLOTS))return campaign_selected;
+ return CAMPAIGN_BASE;
+}
+static GLuint campaign_picture(int gold){
+ if(gold==gold_only())return title_background;
+ if(!title_alternate_background)
+  picture_load_from(campaign_root(gold),!gold && source_selected[0]==1,"DATA/TITLE.PCX",&title_alternate_background);
  return title_alternate_background?title_alternate_background:title_background;
+}
+static GLuint title_backdrop(void){return campaign_picture(preview_campaign()==CAMPAIGN_GOLD);}
+static void backdrop_strip(GLuint texture,int top,int bottom,float v){
+ glBindTexture(GL_TEXTURE_2D,texture);
+ glBegin(GL_QUADS);
+ glTexCoord2f(0,0);glVertex2i(0,top);glTexCoord2f(1,0);glVertex2i(640,top);
+ glTexCoord2f(1,v);glVertex2i(640,bottom);glTexCoord2f(0,v);glVertex2i(0,bottom);
+ glEnd();
 }
 static void title_scene(int full_w,int full_h){
  reflection_ready=0;
@@ -15,8 +23,12 @@ static void title_scene(int full_w,int full_h){
  if(home_session)inventory_background();
  int vw=full_w,vh=full_w*3/4;if(vh>full_h){vh=full_h;vw=full_h*4/3;}
  vw=(int)((int64_t)vw*width/full_w);vh=(int)((int64_t)vh*height/full_h);glViewport((width-vw)/2,(height-vh)/2,vw,vh);
- if(!home_session){menu_flat();glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,title_backdrop());glColor3f(1,1,1);
- glBegin(GL_QUADS);glTexCoord2f(0,0);glVertex2i(0,0);glTexCoord2f(1,0);glVertex2i(640,0);glTexCoord2f(1,1);glVertex2i(640,480);glTexCoord2f(0,1);glVertex2i(0,480);glEnd();}
+ if(!home_session){menu_flat();glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glColor3f(1,1,1);
+  if(preview_campaign()==CAMPAIGN_COMBINED){
+   backdrop_strip(campaign_picture(0),0,240,.5f);
+   backdrop_strip(campaign_picture(1),240,480,.5f);
+  }else backdrop_strip(title_backdrop(),0,480,1);
+ }
  if(new_game_page || (campaign_screen!=PLAY && campaign_screen!=LOAD_SLOTS && campaign_screen!=SAVE_SLOTS))return;
  menu_projection();
  if(title_texture_effects)for(int i=0;i<ring_count() && !reflection_ready;i++){
@@ -46,7 +58,7 @@ static void title_ui(void){
  if(title_page==5 && !ring_exit){title_text(464,ring_name(title_selection),0);glViewport(0,0,width,height);return;}
  if(title_page && !page_ready())return;
  if(!title_page){if(ring_open==1 && !turning && !return_item && !ring_exit)title_text(464,ring_name(title_selection),title_disabled(ring_id(title_selection))?-1:0);}
- else if(title_page==1)title_text(464,title_choice==0?"Load Game":title_choice==1?(home_session?"Save Game":"New Game"):(home_session?"Exit to Title":"Exit Game"),(title_choice==0 && !slots_available && (home_session || !gold_available())) || (title_choice==1 && (home_session?!current_level:(default_level()<0)))?-1:0);
+ else if(title_page==1)title_text(464,title_choice==0?"Load Game":title_choice==1?(home_session?"Save Game":"New Game"):(home_session?"Exit to Title":"Exit Game"),(title_choice==0 && !slots_available && (home_session || !expansion_available)) || (title_choice==1 && (home_session?!current_level:(default_level()<0)))?-1:0);
  else if(title_page==CHEATS_PAGE){
   int rows=ingame_cheats==2?FUN_COUNT:ingame_cheats==1?CHEAT_COUNT+8:ENHANCEMENT_COUNT,top=(480-42-18*rows)/2,can_skip=current_level || tr2_home_campaign_exit();
   menu_frame(level,textures,ingame_cheats==1?30:130,top,ingame_cheats==1?580:380,42+18*rows,1);
@@ -82,12 +94,12 @@ static void title_ui(void){
    char line[128];const char *value;
    if(title_choice==row)menu_frame(level,textures,96,y-14,448,20,1);
    if(setting<2){int preset=setting?visual_preset:source_preset;value=preset<0?"Custom":tr2_preset_names[preset];}
-   else if(setting==14)value=title_texture_effects?"PS1":"PC";
+   else if(setting==14)value=title_texture_effects?"On":"Off";
    else if(setting==13)value=title_gun_flare_style?"PS1":"PC";
    else if(setting==12)value=title_inventory_background?"PS1":"PC";
-   else if(setting>=9)value=setting==9 && campaign_selected?"PC (Golden Mask)":source_names[source_selected[setting-9]];
+   else if(setting>=9)value=setting==9 && gold_only()?"PC (Golden Mask)":source_names[source_selected[setting-9]];
    else value=setting==7?draw_distance_names[title_draw_distance]:setting==8?(title_water_style==2?"PC+PS1":title_water_style==1?"PS1":"PC"):setting==2?resolution_labels[title_resolution]:setting==3?(title_force43?"On":"Off"):setting==6?(title_filtering?"On":"Off"):title_framerate==0?"Off":title_framerate==1?"60":"30";
-   snprintf(line,sizeof line,"%s: %s",setting==14?"Texture Effects":setting==13?"Gun / Flare Style":setting==12?"Inventory Background":detail_option_labels[setting],value);menu_text_at(110,y,line,0,0);
+   snprintf(line,sizeof line,"%s: %s",setting==14?DETAIL_PS1_EXTRA_EFFECTS:setting==13?"Gun / Flare Style":setting==12?"Inventory Background":detail_option_labels[setting],value);menu_text_at(110,y,line,0,0);
   }
  }else if(title_page==4 && controls_mode){
   static int first;first=menu_scroll(first,title_choice,tps_rows(),MENU_CONTROL_ROWS);

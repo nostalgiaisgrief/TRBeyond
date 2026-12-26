@@ -8,6 +8,7 @@ static uint64_t render_tick;
 static size_t render_secondary=SIZE_MAX;
 static int render_recording,render_node,render_parent;
 static void shadow_floor_reset(void);
+static void capture_lara_shadow(void);
 static void render_reset(void){shadow_floor_reset();free(render_tracks);render_tracks=NULL;render_count=0;render_tick=0;render_track=SIZE_MAX;tomb_shooter_anchor(&play,shooter_current);memcpy(shooter_previous,shooter_current,sizeof shooter_current);}
 static void render_select(size_t track,const TombActor *actor,int snap_yaw){
     render_track=cinema_mode?SIZE_MAX:track;render_node=0;render_parent=-1;
@@ -80,6 +81,7 @@ static int render_capture(void){
     TombLighting saved_light=model_light;GLdouble saved_view[16];memcpy(saved_view,lighting_view,sizeof saved_view);
     glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();glGetDoublev(GL_MODELVIEW_MATRIX,lighting_view);
     int ok=lara();
+    capture_lara_shadow();
     if(caves)for(size_t i=0;i<objects.count;i++){
         const TombObject *o=objects.items+i;
         if(tomb_object_supported(o->object) && !tomb_pickup_object(o->object) && (o->actor.flags&6)!=6)ok=draw_object(o) && ok;

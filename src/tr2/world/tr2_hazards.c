@@ -75,7 +75,8 @@ void tr2_tibet_trap_tick(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *la
     if(o->id==71 && o->status==2 && o->timer>=210)o->active=0;
 }
 void tr2_snow_explode(const Tr2Level *l,Tr2World *w,Tr2Object *o){
-    if(w->lara && w->vehicle>=0 && w->objects+w->vehicle==o && tr2_invincible(l,w->lara))return;
+    /* After ejection the vehicle index still drives the empty sled until impact. */
+    if(!(o->flags&256) && w->lara && w->vehicle>=0 && w->objects+w->vehicle==o && tr2_invincible(l,w->lara))return;
     Tr2Actor *s=&o->pose;
     effect(w,229,-2,s->x,s->y,s->z,s->room);
     tr2_object_fragments(l,w,o,UINT32_MAX-3u);

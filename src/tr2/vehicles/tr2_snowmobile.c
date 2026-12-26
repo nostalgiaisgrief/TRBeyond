@@ -230,7 +230,7 @@ static void rider_state(const Tr2Level *l,Tr2Object *o,Tr2Actor *a,int hit,uint3
     case 3:if(!(input&TR2_RIGHT))a->control.goal=0;break;
     case 4:
         if(s->fall_speed<=0 || o->snow.left_fall<=0 || o->snow.right_fall<=0){sound(s,203);a->control.goal=0;}
-        else if(s->fall_speed>154)a->control.goal=tr2_invincible(l,a)?4:10;
+        else if(s->fall_speed>154)a->control.goal=10;
         break;
     }
 }
@@ -242,10 +242,6 @@ void tr2_snow_view_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *a,uint
     const uint8_t *rider=tr2_model(l,10),*sled=tr2_model(l,13);
     if(!rider || !sled)return;
     int rb=tr2_u16(rider+16),sb=tr2_u16(sled+16);
-    /* Enabling protection during a pending fatal fall keeps Lara aboard. */
-    if(a->control.current==10 && !(o->flags&256) && tr2_invincible(l,a)){
-        tr2_set_animation(l,a,rb+8,0);a->control.current=a->control.goal=4;
-    }
     int hit=dynamics(l,w,o,a),left[3],right[3];
     int lh=sample(l,s,550,-260,left),rh=sample(l,s,550,260,right);
     Tr2Height h;Tr2Sector sector;
@@ -311,15 +307,20 @@ void tr2_snow_view_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *a,uint
         a->pitch=a->control.roll=a->gun_status=0;w->vehicle=-1;
     }else if(state==10 && (s->y==o->floor || a->control.frame==tr2_i16(l->animations.data+a->control.animation*32+18))){
         tr2_set_animation(l,a,23,0);a->control.current=9;
+        int protected_landing=s->y==o->floor && tr2_invincible(l,a);
         if(s->y==o->floor){
-            a->control.goal=8;a->fall_speed=154;a->speed=0;
-            tr2_snow_explode(l,w,o);
+            a->control.goal=protected_landing?9:8;a->fall_speed=154;a->speed=0;
+            if(protected_landing){
+                /* Impact ended the ejection early. Leave an intact, mountable sled. */
+                w->vehicle=-1;s->speed=0;
+                tr2_set_animation(l,s,sb+15,0);s->control.current=s->control.goal=8;
+            }else tr2_snow_explode(l,w,o);
         }else{
             a->control.goal=9;a->y-=200;a->fall_speed=s->fall_speed;a->speed=s->speed;
             if(!tr2_invincible(l,a))sound(a,30);
         }
         a->pitch=a->control.roll=a->gun_status=0;a->control.flags|=8;a->move_angle=s->yaw;
-        o->flags|=256;
+        if(!protected_landing)o->flags|=256;
     }
 }
 void tr2_snow_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *a,uint32_t input){

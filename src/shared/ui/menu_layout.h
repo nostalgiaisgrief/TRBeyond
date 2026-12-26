@@ -15,14 +15,20 @@ static inline int menu_scroll(int first,int selected,int count,int limit){
     if(selected>=first+limit)return selected-limit+1;
     return first;
 }
-static inline MenuList menu_list(int count,int selected,int *offset){
-    int visible=count>MENU_LIST_ROWS?MENU_LIST_ROWS:count;
+static inline MenuList menu_list_frame(int visible,int first){
     int height=40+MENU_ROW_STEP*visible;
-    int first=menu_scroll(offset?*offset:0,selected,count,MENU_LIST_ROWS);
-    if(offset)*offset=first;
     return (MenuList){(480-height)/2,height,first,visible};
 }
-static inline int menu_row(MenuList list,int row){return list.top+38+row*MENU_ROW_STEP;}
+static inline MenuList menu_list(int count,int selected,int *offset){
+    int visible=count>MENU_LIST_ROWS?MENU_LIST_ROWS:count;
+    int first=menu_scroll(offset?*offset:0,selected,count,MENU_LIST_ROWS);
+    if(offset)*offset=first;
+    return menu_list_frame(visible,first);
+}
+/* Centre the row highlights below the 22-unit heading. Text uses baselines. */
+static inline int menu_row(MenuList list,int row){return list.top+48+row*MENU_ROW_STEP;}
+static inline int menu_arrow_up(MenuList list){return list.top-7;}
+static inline int menu_arrow_down(MenuList list){return list.top+list.height+23;}
 static inline int menu_detail_height(int count){
     return 42+MENU_DETAIL_STEP*(count>MENU_DETAIL_ROWS?MENU_DETAIL_ROWS:count);
 }

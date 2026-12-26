@@ -1,24 +1,26 @@
-/* PS1 object 83 samples the display buffer as a 16-bit texture page.
-   Snapshot the current view on its first visible crystal, before drawing it. */
-static GLuint crystal_scene;
-static int crystal_scene_ready,crystal_width,crystal_height;
-static void bind_crystal_scene(void){
-    if(!crystal_scene)glGenTextures(1,&crystal_scene);
-    glBindTexture(GL_TEXTURE_2D,crystal_scene);
-    if(crystal_scene_ready)return;
+/* PS1 SLUS_001.52 uses the same display texture for crystals and Midas.
+   Capture once per view, before the first reflective mesh. */
+enum { REFLECT_CRYSTAL=-6, REFLECT_GOLD=-7 };
+static GLuint reflection_scene;
+static int reflection_scene_ready,reflection_width,reflection_height;
+static void bind_reflection_scene(void){
+    if(!reflection_scene)glGenTextures(1,&reflection_scene);
+    glBindTexture(GL_TEXTURE_2D,reflection_scene);
+    if(reflection_scene_ready)return;
     GLint viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
-    if(crystal_width!=viewport[2] || crystal_height!=viewport[3]){
-        crystal_width=viewport[2];crystal_height=viewport[3];
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,crystal_width,crystal_height,0,GL_RGB,GL_UNSIGNED_BYTE,NULL);
+    if(reflection_width!=viewport[2] || reflection_height!=viewport[3]){
+        reflection_width=viewport[2];reflection_height=viewport[3];
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,reflection_width,reflection_height,0,GL_RGB,GL_UNSIGNED_BYTE,NULL);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812f /* GL_CLAMP_TO_EDGE */);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f /* GL_CLAMP_TO_EDGE */);
     }
-    glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,viewport[0],viewport[1],crystal_width,crystal_height);
-    crystal_scene_ready=1;
+    glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,viewport[0],viewport[1],reflection_width,reflection_height);
+    reflection_scene_ready=1;
 }
-static void draw_mesh(const TombMeshView *m,int world_space) {
+static void draw_mesh_effect(const TombMeshView *m,int world_space,int reflection) {
+    if(!settings_ps1_extra_effects)reflection=0;
     int interpolated=0;
     if(render_track<render_count){
         int slot=render_node++,identity=(int)(m-visual->meshes);float matrix[16];
@@ -55,8 +57,8 @@ static void draw_mesh(const TombMeshView *m,int world_space) {
             }
             unsigned material=u16(face+2*n);
             const unsigned char *texture=NULL;
-            if(crystal_render){
-                glEnable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);bind_crystal_scene();
+            if(reflection){
+                glEnable(GL_TEXTURE_2D);glDisable(GL_ALPHA_TEST);bind_reflection_scene();
             }else if(group<2) {
                 texture=visual->textures+20*tomb_visual_texture(visual,material&32767,effect_ticks);
                 glEnable(GL_TEXTURE_2D);
@@ -75,7 +77,7 @@ static void draw_mesh(const TombMeshView *m,int world_space) {
             if(m->vertex_stride==8 && translucent!=room_translucent_pass)continue;
             light_Uniform1i(shade_surface,translucent);
             if(water_surface && !translucent)glEnable(GL_ALPHA_TEST);
-            light_Uniform1i(shade_material,crystal_render?-6:texture?(lighting_rgba()?-4:-1):(int)(material&255));
+            light_Uniform1i(shade_material,reflection?reflection:texture?(lighting_rgba()?-4:-1):(int)(material&255));
             if(translucent){glDisable(GL_ALPHA_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}
             glBegin(n==4?GL_QUADS:GL_TRIANGLES);
             for(int j=0;j<n;j++) {
@@ -117,7 +119,7 @@ static void draw_mesh(const TombMeshView *m,int world_space) {
                 /* PS1 UVs use quad-strip order even though converted faces
                    use perimeter order. Triangles retain their three UVs. */
                 int uv=visual->level->asset.edition==2 && n==4 && j>=2?5-j:j;
-                if(crystal_render){
+                if(reflection){
                     const unsigned char *normal=m->normals && index<m->normal_count?m->normals+index*6:NULL;
                     double x=normal?s16(normal):0,y=normal?s16(normal+2):0,z=normal?s16(normal+4):0;
                     double u=128+floor((matrix[0]*x+matrix[4]*y+matrix[8]*z)/128);
@@ -132,3 +134,5 @@ static void draw_mesh(const TombMeshView *m,int world_space) {
     }
     light_Uniform1i(shade_surface,0);light_Uniform1i(shade_room_far,0);glDisable(GL_CULL_FACE);light_Uniform1i(shade_laura,0);light_UseProgram(0);if(interpolated)glPopMatrix();
 }
+
+static void draw_mesh(const TombMeshView *m,int world_space){draw_mesh_effect(m,world_space,0);}

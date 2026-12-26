@@ -45,9 +45,16 @@ static int legal_present(int test,const char *shot){
 static int credits_present(void){
  LARGE_INTEGER frequency;QueryPerformanceFrequency(&frequency);
  intro_active=2;intro_skip=0;pad_previous=~0u;
- for(int page=campaign_selected?0:1;page<=9 && running;page++){
+ static const struct {int gold,page;} sequence[]={
+  {0,1},{0,2},{0,3},{0,4},{0,5},{0,6},{0,7},{0,8},{1,0},{1,7},{0,9}
+ };
+ int count=combined()?(int)(sizeof sequence/sizeof *sequence):gold_only()?10:9;
+ for(int i=0;i<count && running;i++){
+  int gold=combined()?sequence[i].gold:gold_only();
+  int page=combined()?sequence[i].page:i+!gold;
   char path[32];snprintf(path,sizeof path,"DATA/CREDIT%02d.PCX",page);
-  GLuint picture=0;if(!picture_load(path,&picture)){intro_active=0;return 0;}
+  GLuint picture=0;
+  if(!picture_load_from(campaign_root(gold),!gold && campaign_ps1(),path,&picture)){intro_active=0;return 0;}
   LARGE_INTEGER last,now;QueryPerformanceCounter(&last);double elapsed=0;
   intro_skip=0;
   while(running && !intro_skip && elapsed<1+7.5+10.0/30){

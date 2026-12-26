@@ -25,6 +25,7 @@ int tr3_save_write(const char *path,int index,const Tr3Home *home,const void *ex
  size_t wn=save_world_size(l),n=sizeof *home+wn+l->room_count*2*sizeof(uint32_t)+extra_size;unsigned char *data=calloc(1,n);if(!data)return 0;
  Tr3Home clean=*home;save_clear_callbacks(&clean);memcpy(data,&clean,sizeof clean);
  HomeWorld *w=(HomeWorld *)(data+sizeof clean);memcpy(w,world,wn);w->original_boxes=NULL;w->sound_sink=NULL;w->sound_user=NULL;
+ w->flare.throw_pending=0;
  for(int i=0;i<HOME_CREATURES;i++)w->creatures[i].nodes=NULL;
  for(unsigned i=0;i<world_capacity(l);i++)save_item_encode(l,w->items+i);save_item_encode(l,&w->rifle);
  uint32_t *rooms=(uint32_t *)(data+sizeof clean+wn);

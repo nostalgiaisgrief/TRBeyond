@@ -79,7 +79,6 @@ static void split_clipped_masks(void){
 }
 static void draw_masked_faces(void){
     if(!masked_count)return;
-    for(size_t i=0;i<masked_count;i++)if(masked_faces[i].kind==REFLECTION){reflection_capture();break;}
     split_clipped_masks();
     qsort(masked_faces,masked_count,sizeof *masked_faces,masked_order);
     glPushAttrib(GL_ENABLE_BIT|GL_DEPTH_BUFFER_BIT|GL_POLYGON_BIT|GL_COLOR_BUFFER_BIT|

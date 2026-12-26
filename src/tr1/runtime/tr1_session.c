@@ -178,7 +178,7 @@ static int settings_framerate=0,settings_vsync=1,settings_force43=0;
 /* Visual styles are independent of source IDs; Custom is a preset status. */
 static const char *visual_style_names[]={"PS1","DOS","DOS 3DFX","PS1 Colour with DOS Effect"};
 static const char *preset_names[]={"Optimal","DOS","DOS 3DFX","PS1"};
-static int settings_water_style=3,settings_preset=0,settings_source_preset=0;
+static int settings_water_style=3,settings_ps1_extra_effects=1,settings_preset=0,settings_source_preset=0;
 static const char *source_preset_names[]={"Optimal","DOS","PS1"};
 static int settings_full_colour=1,settings_texture_filtering=0;
 static int water_ps1_colour(void){return settings_water_style==0 || settings_water_style==3;}
@@ -200,7 +200,7 @@ static int binding_wait;
 static void mouse_release(void);
 static void mouse_inventory_begin(void);
 static void inventory_begin(void);
-static int crystal_pending=-1,crystal_held,crystal_render,level_start_save;
+static int crystal_pending=-1,crystal_held,level_start_save;
 static int passport_shortcut,passport_save;
 static void refresh_slots(void);
 static int backdrop_dirty,backdrop_shade,pause_resuming;
@@ -956,7 +956,7 @@ int tr1_main(int argc,char **argv) {
     tr1_lightning_reset();pad_close();xr_close();mouse_release();render_reset();frontend_free();audio_stop();
     tomb_sound_output_close(ring_sound_output);tomb_sound_output_close(sound_output);tomb_sound_bank_free(&sound_bank);
     glDeleteTextures((GLsizei)visual->tile_count,font_tiles);free(font_tiles);glDeleteTextures((GLsizei)(visual->tile_count*2+2),tiles); free(tiles);
-    glDeleteTextures(1,&crystal_scene);
+    glDeleteTextures(1,&reflection_scene);
     glDeleteTextures(2,shadow_textures);
     light_DeleteProgram(shade_program);
     launcher_window_close();

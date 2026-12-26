@@ -1,4 +1,5 @@
 #include "../../shared/controls/shooter_common.h"
+#include "../../shared/controls/flare_throw.h"
 #include "../modes/tr2_shooter.h"
 #include "../world/tr2_world.h"
 #include "../../shared/controls/gun_power.h"
@@ -325,13 +326,16 @@ void tr2_combat_view_tick(const Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t inp
     }
     if(!(l->custom.options&TR2_INFINITE_AMMO))g->harpoon_reload&=1;
     for(int i=0;i<2;i++)if(g->arms[i].flash>0)g->arms[i].flash--;
+    if(g->weapon!=8 || a->gun_status || a->extra_animation || a->control.health<=0 || w->vehicle>=0)
+        g->flare_throw_pending=0;
     if(a->extra_animation)return;
     if(a->control.health<=0){a->gun_status=0;if(g->weapon==8)tr2_flare_tick(l,w,a);return;}
     if(!a->gun_status && (input&32) && g->last_weapon>0 && g->requested==g->weapon)g->requested=g->last_weapon;
-    if((input&0x80000) && (!a->gun_status || a->gun_status==4)){
-        if(g->weapon==8 && !a->gun_status)a->gun_status=3;
-        else if((w->inventory->count[151]>0 || (l->custom.options&TR2_INFINITE_FLARES)))g->requested=8;
-    }
+    if(g->weapon==8 && !a->gun_status){
+        if(g->requested!=8 || (input&32))g->flare_throw_pending=0;
+        else if(tomb_flare_throw(&g->flare_throw_pending,input&0x80000,g->arms[0].frame))a->gun_status=3;
+    }else if((input&0x80000) && (!a->gun_status || a->gun_status==4) &&
+             (w->inventory->count[151]>0 || (l->custom.options&TR2_INFINITE_FLARES)))g->requested=8;
     if(g->weapon==8 && !a->gun_status && (input&32))g->requested=g->last_weapon;
     /* LaraGun tests the currently selected weapon's height before changing
        weapons (42eafb). A blocked request still becomes the selection. */

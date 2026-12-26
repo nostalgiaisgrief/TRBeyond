@@ -1,3 +1,96 @@
+static int draw_scene_objects(const uint8_t *alternate,const uint8_t *visible,int reflectors){
+    int pending=0;
+    for(uint32_t i=0;i<world.count;i++){
+        if((int)i==level->lara)continue;
+        if(i<level->items.count && alternate[tr2_u16(level->items.data+i*24+2)])continue;
+        const Tr2Object *o=world.objects+i;const Tr2Actor *a=&o->pose;
+        if(o->listed_room<0 || (o->flags&0x8000))continue;
+        if(tr2_pickup_id(o->id) && (o->status==2 || o->status==3))continue;
+        if(dummy_draw_item(o->id) || tr2_no_enemies_hidden(level,o->id))continue;
+        int door=o->id>=106 && o->id<=113;
+        if(door?!visible[o->listed_room]:!render_visible_entry(1+i,a->room,visible))continue;
+        if(o->status==3)continue;
+        int spr=sprite_index(o->id);
+        int pickup=spr>=0 && (level->custom.options&TR2_3D_PICKUPS) && tr2_pickup_id(o->id);
+        unsigned model_id=o->id==13 && o->snow.drive.armed?51u:(uint32_t)o->id;
+        if(texture_effects && reflective_model(pickup?(unsigned)tr2_inventory_model(o->id):model_id)){
+            if(!reflectors){pending=1;continue;}
+        }else if(reflectors)continue;
+        if(pickup && draw_pickup_model(o,i))continue;
+        if(spr>=0){
+            /* DrawSpriteItem 4199c0 uses the placed item's two shades via
+               451580, not room ambient/directional light. Its -4096 bias is
+               undone before S_DrawSprite. Both room-origin and sprite
+               distance shading are retained by sprite_item_shade. */
+            int shade=4096;
+            if(i<level->items.count){const uint8_t *item=level->items.data+i*24;shade=tr2_i16(item+18);
+                if(level->rooms[a->room].light_mode)shade+=(tr2_i16(item+20)-shade)*tr2_room_light_phase(level,level->rooms+a->room,light_phase)/31;}
+            sprite(spr,a->x,a->y,a->z,sprite_item_shade(shade,o->listed_room,a->x,a->y,a->z),-1);continue;
+        }
+        const uint8_t *animation=level->animations.data+a->control.animation*32;
+        render_entry=render_entries?render_entries+1+i:NULL;
+        ground_shadow(a,o->id);
+        int light_x=a->x,light_y=a->y,light_z=a->z;render_particle_position(1+i,o->id,&light_x,&light_y,&light_z);
+        /* CalculateObjectLighting (41be89/41bf34) uses the item's authored
+           shades and origin when its first shade is nonnegative. */
+        int shade=-1;
+        if(i<level->items.count && (unsigned)a->room<level->room_count){
+            const uint8_t *shades=level->items.data+i*24+18;
+            if(tr2_i16(shades)>=0)shade=placement_shade(level->rooms+a->room,shades);
+        }
+        int depth=fog_depth(light_x,light_y,light_z);
+        if(shade<0){
+            if(render_entry && render_entry->root.tick==render_tick){
+                int centre[3];
+                for(int axis=0;axis<3;axis++){
+                    int old=render_entry->light_centre[0][axis],now=render_entry->light_centre[1][axis];
+                    centre[axis]=(int)lround(old+render_alpha*(now-old));
+                }
+                light_x=centre[0];light_y=centre[1];light_z=centre[2];
+            }else{
+                int offset[3];tr2_object_light_offset(level,a,offset);
+                light_x=a->x+offset[0];light_y=a->y+offset[1];light_z=a->z+offset[2];
+            }
+        }
+        object_light_at_depth(a->room,light_x,light_y,light_z,shade,depth);
+        model_creature=world.creatures+i;
+        /* TR2 accepts equal depth after room drawing. Retain the existing
+           GL workaround for now: camera-relative transforms alone do not
+           eliminate rasterization differences between coplanar triangles.
+           This bias is not a depth-bias rule found in Tomb2.exe. */
+        if(door){glPushAttrib(GL_POLYGON_BIT);bias_room_overlap();}
+        model(model_id,a->control.animation,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,a->yaw*(360.0/65536),tr2_object_mesh_mask(o),a->pitch,a->control.roll,(o->id==13 || o->id==51)?o->effect_counter:0);model_creature=NULL;
+        if(door)glPopAttrib();
+        if(o->id==22 && o->effect_counter< -100){
+            render_entry=NULL;
+            for(int id=218;id<=219;id++){
+                const uint8_t *bones=tr2_model(level,id);
+                if(bones)model(id,tr2_u16(bones+16),0,a->x,o->lift_origin,a->z,a->yaw*(360.0/65536),
+                               id==218?UINT64_C(0xff3fffff):UINT64_MAX,0,0,0);
+            }
+        }
+        if(o->id==22 || o->id==218){
+            const uint8_t *front=tr2_model(level,o->id),*back=tr2_model(level,o->id+1);
+            if(front && back){int anim=tr2_u16(back+16)+a->control.animation-tr2_u16(front+16);
+                render_entry=render_entries?render_entries+render_hair()+1:NULL;
+                model(o->id+1,anim,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,a->yaw*(360.0/65536),0x1fffff,a->pitch,a->control.roll,0);}
+        }
+    }
+    render_entry=NULL;
+    for(int i=0;i<TR2_MAX_FRAGMENTS;i++){
+        const Tr2Fragment *f=world.fragments+i;if(!f->active || !render_visible_entry(render_fragments()+i,f->room,visible))continue;
+        if(texture_effects && tr2_reflective_face(level,f->mesh,0,-1)){
+            if(!reflectors){pending=1;continue;}
+        }else if(reflectors)continue;
+        int shade=f->shade-4096;if(shade<0)shade=0;
+        object_light(f->room,f->x,f->y,f->z,shade);
+        glPushMatrix();glTranslated(f->x,f->y,f->z);glRotated(f->yaw*(360.0/65536),0,1,0);glRotated(f->pitch*(360.0/65536),1,0,0);glRotated(f->roll*(360.0/65536),0,0,1);
+        if(render_entries)render_sample(&render_entries[render_fragments()+i].root,0,f->object);
+        draw_mesh(f->mesh);glPopMatrix();
+    }
+    return pending;
+}
+
 static void render(void){
     reflection_ready=0;
     if(water_style && water_faces_flip!=world.flip_status)classify_water_surfaces();
@@ -84,86 +177,7 @@ static void render(void){
         for(uint32_t j=0;j<r->sprites.count;j++){const uint8_t *s=r->sprites.data+j*4;const uint8_t *v=r->vertices.data+tr2_u16(s)*12;int x=r->x+tr2_i16(v),y=tr2_i16(v+2),z=r->z+tr2_i16(v+4);sprite(tr2_u16(s+2),x,y,z,room_vertex_shade(r,tr2_u16(s),v,x,y,z,tr2_room_light_phase(level,r,light_phase)),(int)i);}
     }
     glDisable(GL_SCISSOR_TEST);
-    for(uint32_t i=0;i<world.count;i++){
-        if((int)i==level->lara)continue;
-        if(i<level->items.count && alternate[tr2_u16(level->items.data+i*24+2)])continue;
-        const Tr2Object *o=world.objects+i;const Tr2Actor *a=&o->pose;
-        if(o->listed_room<0 || (o->flags&0x8000))continue;
-        if(tr2_pickup_id(o->id) && (o->status==2 || o->status==3))continue;
-        if(dummy_draw_item(o->id) || tr2_no_enemies_hidden(level,o->id))continue;
-        int door=o->id>=106 && o->id<=113;
-        if(door?!visible[o->listed_room]:!render_visible_entry(1+i,a->room,visible))continue;
-        if(o->status==3)continue;
-        int spr=sprite_index(o->id);
-        if(spr>=0 && (level->custom.options&TR2_3D_PICKUPS) && tr2_pickup_id(o->id) && draw_pickup_model(o,i))continue;
-        if(spr>=0){
-            /* DrawSpriteItem 4199c0 uses the placed item's two shades via
-               451580, not room ambient/directional light. Its -4096 bias is
-               undone before S_DrawSprite. Both room-origin and sprite
-               distance shading are retained by sprite_item_shade. */
-            int shade=4096;
-            if(i<level->items.count){const uint8_t *item=level->items.data+i*24;shade=tr2_i16(item+18);
-                if(level->rooms[a->room].light_mode)shade+=(tr2_i16(item+20)-shade)*tr2_room_light_phase(level,level->rooms+a->room,light_phase)/31;}
-            sprite(spr,a->x,a->y,a->z,sprite_item_shade(shade,o->listed_room,a->x,a->y,a->z),-1);continue;
-        }
-        const uint8_t *animation=level->animations.data+a->control.animation*32;
-        render_entry=render_entries?render_entries+1+i:NULL;
-        ground_shadow(a,o->id);
-        int light_x=a->x,light_y=a->y,light_z=a->z;render_particle_position(1+i,o->id,&light_x,&light_y,&light_z);
-        /* CalculateObjectLighting (41be89/41bf34) uses the item's authored
-           shades and origin when its first shade is nonnegative. */
-        int shade=-1;
-        if(i<level->items.count && (unsigned)a->room<level->room_count){
-            const uint8_t *shades=level->items.data+i*24+18;
-            if(tr2_i16(shades)>=0)shade=placement_shade(level->rooms+a->room,shades);
-        }
-        int depth=fog_depth(light_x,light_y,light_z);
-        if(shade<0){
-            if(render_entry && render_entry->root.tick==render_tick){
-                int centre[3];
-                for(int axis=0;axis<3;axis++){
-                    int old=render_entry->light_centre[0][axis],now=render_entry->light_centre[1][axis];
-                    centre[axis]=(int)lround(old+render_alpha*(now-old));
-                }
-                light_x=centre[0];light_y=centre[1];light_z=centre[2];
-            }else{
-                int offset[3];tr2_object_light_offset(level,a,offset);
-                light_x=a->x+offset[0];light_y=a->y+offset[1];light_z=a->z+offset[2];
-            }
-        }
-        object_light_at_depth(a->room,light_x,light_y,light_z,shade,depth);
-        model_creature=world.creatures+i;
-        /* TR2 accepts equal depth after room drawing. Retain the existing
-           GL workaround for now: camera-relative transforms alone do not
-           eliminate rasterization differences between coplanar triangles.
-           This bias is not a depth-bias rule found in Tomb2.exe. */
-        if(door){glPushAttrib(GL_POLYGON_BIT);bias_room_overlap();}
-        model(o->id==13 && o->snow.drive.armed?51u:(uint32_t)o->id,a->control.animation,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,a->yaw*(360.0/65536),tr2_object_mesh_mask(o),a->pitch,a->control.roll,(o->id==13 || o->id==51)?o->effect_counter:0);model_creature=NULL;
-        if(door)glPopAttrib();
-        if(o->id==22 && o->effect_counter< -100){
-            render_entry=NULL;
-            for(int id=218;id<=219;id++){
-                const uint8_t *bones=tr2_model(level,id);
-                if(bones)model(id,tr2_u16(bones+16),0,a->x,o->lift_origin,a->z,a->yaw*(360.0/65536),
-                               id==218?UINT64_C(0xff3fffff):UINT64_MAX,0,0,0);
-            }
-        }
-        if(o->id==22 || o->id==218){
-            const uint8_t *front=tr2_model(level,o->id),*back=tr2_model(level,o->id+1);
-            if(front && back){int anim=tr2_u16(back+16)+a->control.animation-tr2_u16(front+16);
-                render_entry=render_entries?render_entries+render_hair()+1:NULL;
-                model(o->id+1,anim,a->control.frame-tr2_i16(animation+16),a->x,a->y,a->z,a->yaw*(360.0/65536),0x1fffff,a->pitch,a->control.roll,0);}
-        }
-    }
-    render_entry=NULL;
-    for(int i=0;i<TR2_MAX_FRAGMENTS;i++){
-        const Tr2Fragment *f=world.fragments+i;if(!f->active || !render_visible_entry(render_fragments()+i,f->room,visible))continue;
-        int shade=f->shade-4096;if(shade<0)shade=0;
-        object_light(f->room,f->x,f->y,f->z,shade);
-        glPushMatrix();glTranslated(f->x,f->y,f->z);glRotated(f->yaw*(360.0/65536),0,1,0);glRotated(f->pitch*(360.0/65536),1,0,0);glRotated(f->roll*(360.0/65536),0,0,1);
-        if(render_entries)render_sample(&render_entries[render_fragments()+i].root,0,f->object);
-        draw_mesh(f->mesh);glPopMatrix();
-    }
+    int reflectors_pending=draw_scene_objects(alternate,visible,0);
     if(world.hazards){
         for(int i=0;i<TR2_MAX_DARTS;i++){const Tr2Object *d=world.hazards->darts+i;const Tr2Actor *a=&d->pose;if(!d->active || !render_visible_entry(render_darts()+i,a->room,visible))continue;
             const Tr2Level *assets=d->id==248 || d->id==249?tr2_weapon_assets(level,d->id):level;
@@ -180,6 +194,12 @@ static void render(void){
             if(d->id==152 && ((uint16_t)d->timer&32768))draw_flare_flame(-6,6);
             glPopMatrix();}
         for(int i=0;i<TR2_MAX_EFFECTS;i++){const Tr2Fragment *f=world.hazards->effects+i;if(!f->active || !render_visible_entry(render_effects()+i,f->room,visible))continue;if(f->object==240 || f->object==245 || f->object==247){const uint8_t *flash=tr2_model(level,f->object);if(flash){object_light(-1,0,0,0,f->shade);glPushMatrix();load_view_origin(f->x,f->y,f->z);glRotatef(f->yaw*(360.f/65536),0,1,0);glRotatef(f->pitch*(360.f/65536),1,0,0);glRotatef(f->roll*(360.f/65536),0,0,1);if(render_entries)render_sample(&render_entries[render_effects()+i].root,0,f->object);draw_mesh(tr2_u16(flash+6));glPopMatrix();}continue;}int base=sprite_index(f->object);if(base>=0){int x=f->x,y=f->y,z=f->z;render_particle_position(render_effects()+i,f->object,&x,&y,&z);sprite(base-f->mesh,x,y,z,fog_shade(f->shade,fog_depth(x,y,z)),-1);}}
+    }
+    /* A single shared capture excludes all reflective models and Lara.
+       Their opaque faces still write depth before the sorted overlays. */
+    if(reflectors_pending){
+        reflection_capture();
+        draw_scene_objects(alternate,visible,1);
     }
     const uint8_t *anim=level->animations.data+actor.control.animation*32;
     int light_x=actor.x,light_y=actor.y,light_z=actor.z;render_particle_position(0,0,&light_x,&light_y,&light_z);

@@ -25,8 +25,8 @@ static int cut_track_open(TrCutTrack *track,const uint8_t *record,size_t bytes,u
  }
  return 1;
 }
-int tr_cut_open(TrCutClip *clip,const uint8_t *archive,size_t bytes,int id){
- if(!clip||!archive||id<1||id>31||bytes<(size_t)(id+1)*8||memcmp(archive,"(C) DEL!",8))return 0;
+int tr_cut_open_record(TrCutClip *clip,const uint8_t *archive,size_t bytes,int id,int last){
+ if(!clip||!archive||id<1||id>last||id>63||bytes<(size_t)(id+1)*8||memcmp(archive,"(C) DEL!",8))return 0;
  size_t start=cut_u32(archive+id*8),length=cut_u32(archive+id*8+4);
  if(start>bytes||length>bytes-start||length<24)return 0;
  const uint8_t *rec=archive+start;
@@ -38,9 +38,15 @@ int tr_cut_open(TrCutClip *clip,const uint8_t *archive,size_t bytes,int id){
  for(int j=0;j<clip->actor_count;j++){
   const uint8_t *entry=rec+24+j*8;
   TrCutTrack *actor=&clip->actors[j];actor->object=(int16_t)cut_u16(entry+4);
+  /* Chronicles can leave the normal player slot explicitly empty.
+     Keep its index so the remaining actor masks still line up. */
+  if(last>31 && actor->object==-1 && cut_u32(entry)==UINT32_MAX)continue;
   if(!cut_track_open(actor,rec,bytes-start,cut_u32(entry),1+(int16_t)cut_u16(entry+6)))return 0;
  }
  return 1;
+}
+int tr_cut_open(TrCutClip *clip,const uint8_t *archive,size_t bytes,int id){
+ return tr_cut_open_record(clip,archive,bytes,id,31);
 }
 static int cut_word(TrCutAxis *axis,int *out){
  unsigned bit=(unsigned)axis->index*axis->width;

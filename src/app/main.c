@@ -79,6 +79,12 @@ int main(int argc,char **argv){
     }
 
 #endif
+    if(argc>=2 && !strcmp(argv[1],"--tr5-level")){
+        if(argc!=3 && !(argc==5 && !strcmp(argv[3],"--capture")))return 2;
+        if(!layout_prepare() || !launcher_window_open()){launcher_close();return 1;}
+        if(argc==3)ShowWindow(launcher_window.window,SW_SHOW);
+        return start_selected(4,argc,argv);
+    }
     int direct_tr2=0,hidden=0;
     for(int i=1;i<argc;i++){
         if(!strncmp(argv[i],"--tr2",5))direct_tr2=1;

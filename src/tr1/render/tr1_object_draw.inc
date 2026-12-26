@@ -84,7 +84,7 @@ static int draw_object(const TombObject *o) {
     /* Open panels can lie exactly on room walls. Resolve equal-depth surfaces
        in favour of the panel without moving its geometry or collision. */
     if(door){glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);}
-    rotate_pose(&a,&b,0,t);crystal_render=o->object==83;mesh(visual->meshes+m.mesh_start);crystal_render=0;
+    rotate_pose(&a,&b,0,t);draw_mesh_effect(visual->meshes+m.mesh_start,1,o->object==83?REFLECT_CRYSTAL:0);
     GLfloat stack[64][16];int depth=0,parents[64],parent=0;
     for(unsigned i=1;i<m.mesh_count;i++) {
         const unsigned char *bone=visual->trees+4*m.tree_word+(i-1)*16;int flags=s32(bone);

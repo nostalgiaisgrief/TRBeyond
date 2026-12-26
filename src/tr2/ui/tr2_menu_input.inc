@@ -42,7 +42,7 @@ static void title_key(int key){
   else if(confirm && !title_disabled(ring_id(title_selection))){title_choice=0;title_page=ring_id(title_selection)==153?7:ring_id(title_selection)==121?8:home_session && game_ring!=OPTION_RING?9:title_selection==0?1:title_selection==1?4:title_selection==4?(home_session?CHEATS_PAGE:5):3;if(title_page==4)controls_mode=home_session?tr2_shooter.mode:0;if(title_page==CHEATS_PAGE){ingame_cheats=0;title_choice=-1;}menu_sound(ring_selection_sound(ring_id(title_selection)));}
  }else if(title_page==1){
   if((left || up) && title_choice>0){title_choice--;menu_sound(115);}else if((right || down) && title_choice<2){title_choice++;menu_sound(115);}
-  else if(confirm && title_choice==0){if(!home_session && gold_available()){campaign_load=1;campaign_cursor=campaign_selected;new_game_page=CAMPAIGN;}else open_slots(0);}
+  else if(confirm && title_choice==0){if(!home_session && expansion_available){choose_load_campaign();}else open_slots(0);}
   else if(confirm && title_choice==1 && home_session && current_level>0)open_slots(1);
   else if(confirm && title_choice==1 && !home_session && default_level()>=0){memset(starting_weapons,0,sizeof starting_weapons);selected_options=0;gameplay_row=start_cheats=0;enhancement_row=-1;selected_level=default_level();campaign_load=0;campaign_cursor=selected_mode=0;new_game_page=CAMPAIGN;menu_sound(111);}
   else if(confirm && title_choice==2){title_page=0;return_frame=29;return_item=1;ring_exit=2;menu_sound(111);}
@@ -93,7 +93,7 @@ static void title_key(int key){
     source_preset=preset;
     for(int i=0;i<3;i++)if(!source_change(i,source_preset_value(preset,i))){source_preset=-1;break;}
    }else if(choice==1)visual_preset_apply(visual_preset<0?0:(visual_preset+(right?1:2))%3);
-   else if(choice>=11){int category=choice-11;if(source_mask[category]==3 && !(campaign_selected && !category)){source_preset=-1;source_change(category,source_selected[category]^1);}}
+   else if(choice>=11){int category=choice-11;if(source_mask[category]==3 && !(gold_only() && !category)){source_preset=-1;source_change(category,source_selected[category]^1);}}
    else if(choice==8){visual_preset=-1;title_inventory_background=!title_inventory_background;}
    else if(choice==10){visual_preset=-1;title_texture_effects=!title_texture_effects;tr2_home_texture_effects(title_texture_effects);}
    else if(choice==9){visual_preset=-1;title_gun_flare_style=!title_gun_flare_style;tr2_home_gun_flare_style(title_gun_flare_style);}

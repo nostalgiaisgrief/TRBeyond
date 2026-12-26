@@ -1171,11 +1171,20 @@ void tr2_enemy_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
     if(ranged || o->id==30 || o->id==31 || o->id==34 || (o->id==32 || o->id==33)){c->head=(int16_t)tr2_creature_head(c->head,head);int tilt=tr2_word(tilt_target*4-a->control.roll);if(tilt>546)tilt=546;else if(tilt< -546)tilt=-546;a->control.roll=tr2_word(a->control.roll+tilt);}
     if(o->id==20){int tilt=tr2_word(tilt_target*4-a->control.roll);if(tilt>546)tilt=546;else if(tilt< -546)tilt=-546;a->control.roll=tr2_word(a->control.roll+tilt);}
     if(o->id==21)c->head=(int16_t)tr2_creature_head(c->head,head);
-    if(o->id==15 || o->id==39 || o->id==214){c->head=(int16_t)tr2_creature_head(c->head,o->id==214?tr2_asr(head,1):head);if(o->id==214)c->neck=c->head;else{int tilt=tr2_word((o->id==15 && a->control.health>0 && a->control.current==2?turn*4:0)-a->control.roll);if(tilt>546)tilt=546;else if(tilt< -546)tilt=-546;a->control.roll=tr2_word(a->control.roll+tilt);}}
+    int dog_tilt=o->id==15 && a->control.health>0 && a->control.current==2?turn:0;
+    if(o->id==15 || o->id==39 || o->id==214){
+        c->head=(int16_t)tr2_creature_head(c->head,o->id==214?tr2_asr(head,1):head);
+        if(o->id==214)c->neck=c->head;
+        else{
+            int tilt=tr2_word(dog_tilt*4-a->control.roll);
+            if(tilt>546)tilt=546;else if(tilt< -546)tilt=-546;
+            a->control.roll=tr2_word(a->control.roll+tilt);
+        }
+    }
     int x=a->x,y=a->y,z=a->z,room=a->room;
     int check_vault=(o->id==32 || o->id==33) && a->control.current<12;
     a->move_angle=a->yaw;
-    tr2_creature_move(l,o,&c->lot,box,turn,o->id==214?341:o->id==15 || o->id==39?341:(o->id==38 || o->id==47)?204:102,c->target[1]);
+    tr2_creature_move_with_tilt(l,o,&c->lot,box,turn,o->id==214?341:o->id==15 || o->id==39?341:(o->id==38 || o->id==47)?204:102,c->target[1],dog_tilt);
     if(check_vault){Tr2Height height;int floor=a->y;if(tr2_query(l,a->x,a->y,a->z,a->room,&height,NULL))floor=height.floor;
         int vault=tr2_creature_vault_adjust(a,x,y,z,room,floor,260);
         if(vault){const uint8_t *m=tr2_model(l,32);int offset=vault==-4?30:vault==2?28:vault==3?29:27;int state=vault==-4?15:vault==2?13:vault==3?14:12;

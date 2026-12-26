@@ -1,25 +1,36 @@
 static int page_frame(void){return ring_id(title_selection)==133?14+5*title_choice:menu_descriptor(ring_id(title_selection))->open;}
 static int page_ready(void){const RingItem *i=ring_items+ring_id(title_selection);return i->lift==16 && i->yaw==menu_descriptor(ring_id(title_selection))->yaw && i->frame==page_frame();}
 static int item_busy(void){return ring_switch || turn_ticks || turning || return_item || ring_exit || ring_open<1 || (title_page && !page_ready());}
-static int level_enabled(int index){return index==0?(!campaign_selected && home_available):level_available[index];}
+static int level_enabled(int index){return index==0?(!gold_only() && home_available):level_available[index];}
 static int default_level(void){
  if(level_available[1])return 1;
  for(int i=0;i<(int)level_count;i++)if(level_enabled(i))return i;
  return -1;
 }
+static void refresh_levels(void){
+ expansion_available=gold_available();
+ for(int i=0;i<(int)level_count;i++){
+  const char *files[]={level_files[i],"sine.bin","atan.bin",level_movie[i]>=0?flow_movies[level_movie[i]]:NULL};
+  level_available[i]=1;
+  for(int j=0;j<4 && files[j];j++){
+   char path[MAX_PATH];snprintf(path,sizeof path,"%s/%s",j==3?source_roots[source_selected[2]]:level_root(i),files[j]);
+   FILE *file=fopen(path,"rb");if(file)fclose(file);else level_available[i]=0;
+  }
+ }
+ home_available=!gold_only() && level_available[0];
+}
 static int campaign_change(int selected){
- if(selected<0 || selected>1 || (selected && !gold_available()))return 0;
+ if(selected<0 || selected>=CAMPAIGN_COUNT || (selected && !gold_available()))return 0;
  if(selected==campaign_selected)return 1;
  int previous=campaign_selected;title_close();campaign_selected=selected;
- snprintf(asset_root,sizeof asset_root,"%s",selected?gold_root:source_roots[source_selected[0]]);
+ snprintf(asset_root,sizeof asset_root,"%s",campaign_root(selected));
  if(!title_init() || !flow_read() || !audio_reload_bank()){
   title_close();campaign_selected=previous;
-  snprintf(asset_root,sizeof asset_root,"%s",previous?gold_root:source_roots[source_selected[0]]);
+  snprintf(asset_root,sizeof asset_root,"%s",campaign_root(previous));
   if(!title_init() || !flow_read())return 0;
  }
- for(unsigned i=0;i<level_count;i++){FILE *f=asset_open(level_files[i]);level_available[i]=f!=NULL;if(f)fclose(f);}
- home_available=!campaign_selected && level_available[0];scan_slots();
- if(config_path[0])WritePrivateProfileStringA("Game","Campaign",campaign_selected?"1":"0",config_path);
+ refresh_levels();scan_slots();
+ if(config_path[0])WritePrivateProfileStringA("Game","Campaign",combined()?"2":gold_only()?"1":"0",config_path);
  return campaign_selected==selected;
 }
 static void new_game_input(int back,int up,int down,int sideways,int confirm){
@@ -28,10 +39,14 @@ static void new_game_input(int back,int up,int down,int sideways,int confirm){
   else if(new_game_page==STARTING_LEVEL && gameplay_row==GAMEPLAY_CUSTOMISE)new_game_page=ENHANCEMENTS;
   else new_game_page--;menu_sound(112);return;}
  if(new_game_page==CAMPAIGN){
-  if(up || down)campaign_cursor=clamp(campaign_cursor+down-up,0,gold_available()?1:0);
+  if(up || down){
+   int step=down-up;
+   if(step)for(int i=campaign_cursor+step;i>=0 && i<CAMPAIGN_COUNT;i+=step)
+    if(campaign_enabled(i)){campaign_cursor=i;break;}
+  }
   int changed=campaign_cursor!=campaign_selected;
-  if(confirm && campaign_change(campaign_cursor)){
-   if(changed)selected_level=default_level();menu_sound(111);
+  if(confirm && campaign_enabled(campaign_cursor) && campaign_change(campaign_cursor)){
+   if(changed || combined())selected_level=default_level();menu_sound(111);
    if(campaign_load){new_game_page=PASSPORT;open_slots(0);}
    else new_game_page=MODE;
   }
@@ -72,24 +87,24 @@ static void new_game_input(int back,int up,int down,int sideways,int confirm){
 static void new_game_draw(void){
  static const char *const campaigns[]={"Tomb Raider II","Golden Mask","Combined","Custom"};
  static const char *const headings[]={"","Select Campaign","Select Mode","Select Gameplay","Choose Starting Level","Enhancements"};
- int rows=new_game_page==ENHANCEMENTS?(start_cheats==2?FUN_COUNT+1:start_cheats==1?CHEAT_COUNT+8:ENHANCEMENT_COUNT+1):new_game_page==STARTING_LEVEL?(int)level_count-campaign_selected:new_game_page==GAMEPLAY?GAMEPLAY_COUNT:4;
+ int rows=new_game_page==ENHANCEMENTS?(start_cheats==2?FUN_COUNT+1:start_cheats==1?CHEAT_COUNT+8:ENHANCEMENT_COUNT+1):new_game_page==STARTING_LEVEL?(int)level_count-gold_only():new_game_page==GAMEPLAY?GAMEPLAY_COUNT:4;
  static int level_first;
- MenuList list=menu_list(rows,new_game_page==STARTING_LEVEL?selected_level-campaign_selected:0,&level_first);
+ MenuList list=menu_list(rows,new_game_page==STARTING_LEVEL?selected_level-gold_only():0,&level_first);
  int wide=new_game_page==ENHANCEMENTS && start_cheats==1;
- int visible=new_game_page==ENHANCEMENTS?rows:list.visible;
- int top=(480-40-18*visible)/2;
- menu_frame(level,textures,wide?30:130,top,wide?580:380,40+18*visible,1);
+ if(new_game_page==ENHANCEMENTS)list=menu_list_frame(rows,0);
+ int visible=list.visible,top=list.top;
+ menu_frame(level,textures,wide?30:130,top,wide?580:380,list.height,1);
  menu_frame(level,textures,wide?32:132,top+2,wide?576:376,20,1);if(new_game_page==ENHANCEMENTS){
   if(enhancement_row<0)menu_frame(level,textures,wide?40:140,top+4,wide?560:360,16,1);
   title_text(top+18,custom_headings[start_cheats],0);
  }else title_text(top+18,headings[new_game_page],0);
- if(level_first)title_text(top-3,"[",0);
- if(level_first+visible<rows)title_text(top+list.height+14,"]",0);
+ if(level_first)title_text(menu_arrow_up(list),"[",0);
+ if(level_first+visible<rows)title_text(menu_arrow_down(list),"]",0);
  for(int row=0;row<visible;row++){
-  int y=top+38+18*row;
-  int index=level_first+row+(new_game_page==STARTING_LEVEL?campaign_selected:0);
-  int enabled=new_game_page==STARTING_LEVEL?level_enabled(index):new_game_page==GAMEPLAY || new_game_page==ENHANCEMENTS || (new_game_page==MODE?row<2:row==0 || (row==1 && gold_available()));
-  int selected=new_game_page==STARTING_LEVEL?selected_level-campaign_selected:new_game_page==GAMEPLAY?gameplay_row:new_game_page==ENHANCEMENTS?enhancement_row:new_game_page==MODE?selected_mode:campaign_cursor;
+  int y=menu_row(list,row);
+  int index=level_first+row+(new_game_page==STARTING_LEVEL?gold_only():0);
+  int enabled=new_game_page==STARTING_LEVEL?level_enabled(index):new_game_page==GAMEPLAY || new_game_page==ENHANCEMENTS || (new_game_page==MODE?row<2:campaign_enabled(row));
+  int selected=new_game_page==STARTING_LEVEL?selected_level-gold_only():new_game_page==GAMEPLAY?gameplay_row:new_game_page==ENHANCEMENTS?enhancement_row:new_game_page==MODE?selected_mode:campaign_cursor;
   const char *name=new_game_page==CAMPAIGN?campaigns[row]:new_game_page==MODE?new_game_modes[row]:new_game_page==GAMEPLAY?new_game_gameplay[row]:new_game_page==ENHANCEMENTS?"":level_names[index];
   char option[80];
   if(new_game_page==ENHANCEMENTS){
@@ -99,7 +114,7 @@ static void new_game_draw(void){
    else if(start_cheats==1){static const char *const modes[]={"Default","On","Off"};snprintf(option,sizeof option,"Start with %s: %s",gun_names[row-CHEAT_COUNT],modes[starting_weapons[row-CHEAT_COUNT]]);name=option;}
    else{snprintf(option,sizeof option,"%s: %s",enhancement_names[row],selected_options&enhancement_bits[row]?"On":"Off");name=option;}
   }
-  if(level_first+row==selected && enabled)menu_frame(level,textures,wide?40:140,y-14,wide?560:360,16,1);
+  if(level_first+row==selected && enabled)menu_frame(level,textures,wide?40:140,y-13,wide?560:360,13,1);
   title_text(y,name,enabled?0:-1);
  }
 }
@@ -115,17 +130,17 @@ static void open_key_ring(int request){
 }
 static const int quick_weapon_items[]={135,136,137,138,140,141,139};
 static int source_change(int category,int selected){
- if(category==0 && campaign_selected)return 1; /* Gold has only PC levels. */
- if(category<0 || category>=3 || selected<0 || selected>1 || !(source_mask[category]&(1<<selected)))return 0;
+ if(category==0 && gold_only())return 1; /* Gold has only PC levels. */
+ if(category<0 || category>=3 || selected<0 || selected>=CAMPAIGN_COUNT || !(source_mask[category]&(1<<selected)))return 0;
  if(source_selected[category]==selected)return 1;
  int previous=source_selected[category];source_selected[category]=selected;
- if(category==0 && !campaign_selected){
+ if(category==0 && !gold_only()){
   audio_close();title_close();snprintf(asset_root,sizeof asset_root,"%s",source_roots[selected]);
   if(!title_init() || !flow_read()){
    title_close();source_selected[0]=previous;source_preset=-1;snprintf(asset_root,sizeof asset_root,"%s",source_roots[previous]);
    if(!title_init() || !flow_read()){running=0;return 0;}
   }
-  for(int i=0;i<(int)level_count;i++){FILE *f=asset_open(level_files[i]);level_available[i]=f!=NULL;if(f)fclose(f);}home_available=level_available[0];scan_slots();
+  refresh_levels();scan_slots();
   audio_open();audio_title((int)title_track);
  }
  if(category==1){tr2_audio_music_root(source_roots[selected]);audio_close();audio_open();audio_title((int)title_track);}

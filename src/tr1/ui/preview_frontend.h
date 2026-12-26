@@ -4,6 +4,13 @@ static int tr1_level_first,tr1_slot_first,tr1_control_first;
 #include "../../shared/ui/new_game_options.h"
 #include "../custom/preview_custom.h"
 #include "../../shared/ui/detail_options.h"
+/* Keep the shared source label indices while inserting effects after Water Style. */
+enum { TR1_EXTRA_EFFECTS=12 };
+static int frontend_detail_rows(void){return title_mode?13:9;}
+static int frontend_detail_setting(int row){
+ int index=row+(title_mode?0:1);
+ return index==9?TR1_EXTRA_EFFECTS:index>9?index-1:index;
+}
 static void frontend_detail_notice(int row){
  const char *names[]={"","Resolution","Force 4:3","Framerate Limit","Colour Depth","Texture Filtering","Draw Distance","Water Style"};
  const char *value=row==1?(settings_detail==2?"Full":settings_detail==1?"DOS High":settings_detail==3?"PS1":"DOS Low"):
@@ -365,7 +372,7 @@ static int frontend_input(unsigned *input){
   if(*input&TOMB_RING_SELECT){tomb_ring_finish_item(r,73);*input=0;}
  }
  else if(i->object>=95 && i->object<=97){
-  int rows=i->object==95?(title_mode?12:8):i->object==96?2:13;
+  int rows=i->object==95?frontend_detail_rows():i->object==96?2:13;
   if(i->object==95){if(*input&16 && option_row>0)option_row--;if(*input&32 && option_row<rows-1)option_row++;}
   else if(i->object==97){
    if(option_row<0){if(*input&(TOMB_RING_LEFT|TOMB_RING_RIGHT))controls_page=(controls_page+((*input&TOMB_RING_RIGHT)?1:3))%4;if(*input&32)option_row=0;}
@@ -375,7 +382,7 @@ static int frontend_input(unsigned *input){
   }else {if(*input&16 && option_row>0)option_row--;if(*input&32 && option_row<rows-1)option_row++;}
   if(i->object==95 && (*input&(TOMB_RING_LEFT|TOMB_RING_RIGHT))){
    int forward=(*input&TOMB_RING_RIGHT)!=0;
-   int row=option_row+(title_mode?0:1);
+   int row=frontend_detail_setting(option_row);
    if(row==0){
     settings_source_preset=settings_source_preset<0?0:(settings_source_preset+(forward?1:2))%3;
     int level_preferred=settings_source_preset==2?0:1;
@@ -386,7 +393,8 @@ static int frontend_input(unsigned *input){
    }else if(row==1){
     settings_preset=settings_preset<0?0:(settings_preset+(forward?1:3))%4;
     settings_apply_preset(settings_preset);
-   }else if(row<=8)frontend_detail_cycle(row-1,forward);
+   }else if(row==TR1_EXTRA_EFFECTS){settings_ps1_extra_effects=!settings_ps1_extra_effects;settings_match_visual_preset();}
+   else if(row<=8)frontend_detail_cycle(row-1,forward);
    else{
     if(row==9)source_pending=source_cycle(source_pending,forward?1:-1);
     else if(row==10)music_pending=source_cycle_mask(music_pending,forward?1:-1,music_available);
@@ -509,8 +517,8 @@ static MenuList frontend_list(TombDialogEntry *entries,int count,int selected,in
  frontend_entry(entries," ",0);frontend_entry(entries+1,heading,0);
  for(int i=0;i<list.visible;i++)
   entries[i+2]=(TombDialogEntry){0,menu_row(list,i)-240,flags,i+list.first==selected?360:0,16};
- if(list.first)ui_text(0,list.top-243,"[",flags);
- if(list.first+list.visible<count)ui_text(0,list.top+list.height-226,"]",flags);
+ if(list.first)ui_text(0,menu_arrow_up(list)-240,"[",flags);
+ if(list.first+list.visible<count)ui_text(0,menu_arrow_down(list)-240,"]",flags);
  return list;
 }
 static void frontend_save_entry(const TombDialogEntry *entry,const char *text,int mode){
@@ -627,7 +635,7 @@ static void frontend_overlay(void){
    }
   }
  }else if(i->object==95 || i->object==96){
-  int detail=i->object==95,rows=detail?(title_mode?12:8):2;
+  int detail=i->object==95,rows=detail?frontend_detail_rows():2;
   tomb_dialog_layout(i->object,option_row,0,entries);
   if(detail){
    int top=15-menu_detail_height(rows)/2,spacing=MENU_DETAIL_STEP;
@@ -637,7 +645,7 @@ static void frontend_overlay(void){
   }
   frontend_entry(entries," ",0);frontend_entry(entries+1,detail?"Detail Levels":"Set Volumes",0);
   for(int row=0;row<rows;row++){
-   char line[96];int setting=row+(title_mode?0:1);
+   char line[96];int setting=frontend_detail_setting(row);
    if(!detail)snprintf(line,sizeof line,"%c %2d",row==0?'|':'}',row==0?settings_music:settings_sound);
    else {
     const char *value="";
@@ -650,8 +658,9 @@ static void frontend_overlay(void){
     else if(setting==6)value=settings_texture_filtering?"On":"Off";
     else if(setting==7)value=draw_distance_names[settings_draw_distance];
     else if(setting==8)value=visual_style_names[settings_water_style];
+    else if(setting==TR1_EXTRA_EFFECTS)value=settings_ps1_extra_effects?"On":"Off";
     else {unsigned available=setting==9?source_available:setting==10?music_available:fmv_available;value=setting==10 && music_pending==3?"PS1+DOS":available?source_names[setting==9?source_pending:setting==10?music_pending:fmv_pending]:"Unavailable";}
-    snprintf(line,sizeof line,"%s: %s",detail_option_labels[setting],value);
+    snprintf(line,sizeof line,"%s: %s",setting==TR1_EXTRA_EFFECTS?DETAIL_PS1_EXTRA_EFFECTS:detail_option_labels[setting],value);
    }
    if(detail){
     TombDialogEntry *entry=entries+row+2;

@@ -26,6 +26,7 @@ int tr2_slot_write(const char *path,int index,const Tr2Level *l,const Tr2World *
     if(!l->ai || l->ai->count!=w->count)return 0;
     size_t n=length(l,w)+sizeof tr2_shooter+sizeof *totals+sizeof l->custom+(1+3*w->count)*sizeof(int);if(n>UINT32_MAX)return 0;unsigned char *data=calloc(1,n),*p=data;if(!data)return 0;
     State s={0};s.world=*w;s.actor=*a;s.water=*water;s.inventory=*w->inventory;s.hazards=*w->hazards;s.combat=*w->combat;s.start_combat=*w->start_combat;s.start_inventory=*w->start_inventory;
+    s.combat.flare_throw_pending=s.start_combat.flare_throw_pending=0;
     s.world.lara=NULL;s.world.objects=NULL;s.world.level=NULL;s.world.fragments=NULL;s.world.creatures=NULL;s.world.inventory=NULL;s.world.hazards=NULL;s.world.combat=NULL;s.world.start_inventory=NULL;s.world.start_combat=NULL;
     transfer(&p,&s,sizeof s,0);
     for(uint32_t i=0;i<w->count;i++){Tr2Object o=w->objects[i];for(int j=0;j<4;j++)o.door[j].sector=NULL;transfer(&p,&o,sizeof o,0);}

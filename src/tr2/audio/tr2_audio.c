@@ -186,12 +186,13 @@ int tr2_audio_secret_return_test(int level_track){
 
 
 void tr2_audio_pause(int paused){output_paused=paused;if(device){if(paused)waveOutPause(device);else waveOutRestart(device);}tomb_sound_output_update(music_output,inventory_open || output_paused);}
+void tr2_audio_stop_effects(void){
+    memset(voices,0,sizeof voices);
+    if(device)waveOutReset(device);
+}
 void tr2_audio_inventory(int open){
     /* DisplayInventory (422110) stops active samples before the opening cue. */
-    if(open && !inventory_open){
-        memset(voices,0,sizeof voices);
-        if(device)waveOutReset(device);
-    }
+    if(open && !inventory_open)tr2_audio_stop_effects();
     inventory_open=open;tomb_sound_output_update(music_output,inventory_open || output_paused);
 }
 

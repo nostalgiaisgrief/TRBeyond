@@ -8,7 +8,13 @@
 #include <math.h>
 #include <string.h>
 #include "../tr5/ui/tr5_title.h"
+#include "../tr5/runtime/tr5_level.h"
 int tr5_main(int argc,char **argv){
+ if(argc>=3 && !strcmp(argv[1],"--tr5-level")){
+  char *end;long number=strtol(argv[2],&end,10);
+  if(*end || number<1 || number>13)return 2;
+  return tr5_level_preview(install_root,(int)number,argc==5?argv[4]:NULL);
+ }
 #ifdef TOMB_BUILD_TESTS
     const int width=launcher_window.width,height=launcher_window.height;
 #endif

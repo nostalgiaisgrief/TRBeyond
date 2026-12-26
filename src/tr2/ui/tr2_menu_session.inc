@@ -6,11 +6,7 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
  for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--tr2-home")){direct_home=1;skip=1;}else if(!strcmp(argv[i],"--tr2-no-intro"))skip=1;else if(!strcmp(argv[i],"--capture") && i+1<argc)shot=argv[++i];else if(!strcmp(argv[i],"--tr2-page") && i+1<argc)page=atoi(argv[++i]);}
  sources_load();if(!title_init() || !flow_read()){title_close();return 1;}settings_load();menu_reset();home_session=home_playing=pending_transition=0;
  movie_test=test || home_test || gold_test;if(test){char path[MAX_PATH];slot_path(path,0);DeleteFileA(path);remembered_slot=0;}campaign_screen=PLAY;current_level=0;scan_slots();launch_level=launch_campaign_home=0;launch_options=0;
- for(int index=0;index<(int)level_count;index++){
-  level_available[index]=1;int movie=level_movie[index];const char *files[]={level_files[index],"sine.bin","atan.bin",movie>=0?flow_movies[movie]:NULL};
-  for(int i=0;i<4 && files[i];i++){FILE *f=asset_open(files[i]);if(f)fclose(f);else level_available[index]=0;}
- }
- home_available=level_available[0];
+ refresh_levels();
  /* Tests never write to the user's configuration. */
  char saved_config[MAX_PATH];memcpy(saved_config,config_path,sizeof saved_config);if(test || home_test || preset_test || gold_test || source_test_override>=0)config_path[0]=0;tr2_home_score_path(config_path);
  raw_mouse_register(host->window);

@@ -5,7 +5,6 @@ dependency on that project, the original EXE, Python, or an emulator is created.
 """
 import argparse
 import hashlib
-import math
 from pathlib import Path
 from importers.shared.staging import publish_assets, staging
 from importers.shared.manifest import check_cancel, inventory
@@ -13,37 +12,12 @@ import struct
 import zlib
 from .disc import Disc, EXPECTED
 from .scene import load
+from .geometry import export_rooms, triangles
 from importers.shared.executable import exe_data
 
 
 def export_scene(s, cache, authority):
-    def triangles(mesh, vertices, colors):
-        out=[]
-        for f in mesh['quads']+mesh['triangles']:
-            ids=f[:-2];t=s['textures'][f[-2]&16383]
-            for corners in ((0,1,2),(0,2,3)) if len(ids)==4 else ((0,1,2),):
-                row=[]
-                for j in corners:row.extend((*vertices[ids[j]],*t['uv'][j],*colors[ids[j]]))
-                out.append(struct.pack('<2I24f',t['page'],t['attr'],*row))
-        return out
-    statics={v[0]:v for v in s['statics']}
-    with (cache/'scene.bin').open('wb') as f:
-        f.write(struct.pack('<4sII',b'T5S2',len(s['blocks'][0])//262144,len(s['rooms'])))
-        f.write(s['blocks'][0])
-        for r in s['rooms']:
-            vertices=[((r['x']+v[0])/1024,-v[1]/1024,(r['z']+v[2])/1024) for v in r['vertices']]
-            colors=[(((v[6]>>16)&255)/255,((v[6]>>8)&255)/255,(v[6]&255)/255) for v in r['vertices']]
-            tri=triangles(r,vertices,colors)
-            off=208+struct.unpack_from('<I',r['_raw'],16)[0];count=struct.unpack_from('<H',r['_raw'],50)[0]
-            for x,y,z,yaw,shade,flags,obj in struct.iter_unpack('<iii4H',r['_raw'][off:off+count*20]):
-                mesh=s['meshes'][s['mesh_offsets'][statics[obj][1]]]
-                c,sn=math.cos(yaw*math.tau/65536),math.sin(yaw*math.tau/65536)
-                vertices=[((x+c*vx+sn*vz)/1024,-(y+vy)/1024,(z-sn*vx+c*vz)/1024) for vx,vy,vz in mesh['vertices']]
-                colors=[(((shade>>10)&31)*8/255,((shade>>5)&31)*8/255,(shade&31)*8/255)]*len(vertices)
-                tri+=triangles(mesh,vertices,colors)
-            alternate=struct.unpack_from('<h',r['_raw'],0x4c)[0]
-            if alternate>=0 and r['_raw'][0x35]!=0:raise ValueError('Unverified title flip group')
-            f.write(struct.pack('<iI',alternate,len(tri)));f.write(b''.join(tri))
+    export_rooms(s, cache/'scene.bin', title=True)
     with (cache/'models.bin').open('wb') as f:
         models=[m for m in s['moveables'] if m[1]>0]
         f.write(struct.pack('<4sI',b'T5M1',len(models)))
@@ -52,7 +26,7 @@ def export_scene(s, cache, authority):
             f.write(struct.pack('<II',obj,n));f.write(s['arrays']['bones'][bone*4:bone*4+(n-1)*16])
             for j in range(n):
                 m=s['meshes'][s['mesh_offsets'][mesh+j]]
-                tri=triangles(m,m['vertices'],[(1,1,1)]*len(m['vertices']))
+                tri=triangles(s, m,m['vertices'],[(1,1,1)]*len(m['vertices']))
                 f.write(struct.pack('<I',len(tri)));f.write(b''.join(tri))
     b=s['blocks'][3];at=s['boundaries']['cameras'];at+=4+16*struct.unpack_from('<I',b,at)[0]
     count=struct.unpack_from('<I',b,at)[0];flybys=b[at+4:at+4+40*count]
@@ -114,7 +88,7 @@ def export_scene(s, cache, authority):
                 f.write(struct.pack('<'+'H'*len(pose),*(v&65535 for v in pose)))
 
 
-def import_title(iso,exe,output,cancel=None):
+def import_title(iso,exe,output,cancel=None,*,levels=False):
     raw=exe.read_bytes()
     if hashlib.sha256(raw).hexdigest()!=EXPECTED:raise ValueError('Unsupported authority executable')
     required={'DATA/TITLE.TRC','DATA/LOGO512.PAK','DATA/CUTSEQ.BIN','ENGLISH.DAT','SCRIPT.DAT'}
@@ -123,10 +97,17 @@ def import_title(iso,exe,output,cancel=None):
     for track in tracks:
         ptr=struct.unpack('<I',exe_data(raw,0x5108c0+track*4,4))[0]
         name=exe_data(raw,ptr,100).split(b'\0')[0].decode('ascii').upper();required.add('AUDIO/'+name);music.append(name)
+    if levels:
+        for track in (20,96,98,102,103,105,108,110,113,115,131,133):
+            ptr=struct.unpack('<I',exe_data(raw,0x5108c0+track*4,4))[0]
+            required.add('AUDIO/'+exe_data(raw,ptr,100).split(b'\0')[0].decode('ascii').upper())
     with staging(output) as stage:
         disc=Disc(iso)
         try:
             found=set()
+            if levels:
+                from .levels import import_levels
+                import_levels(disc,stage,cancel,raw)
             for e in disc.walk(*disc.root):
                 check_cancel(cancel)
                 name=e['path'].upper()
@@ -134,11 +115,11 @@ def import_title(iso,exe,output,cancel=None):
                 p=stage/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(disc.read(e['sector'],e['size']));found.add(name)
         finally:disc.file.close()
         if found!=required:raise ValueError(f'Missing title assets: {required-found}')
-        s=load(stage/'DATA/TITLE.TRC');cache=stage/'CACHE';cache.mkdir()
-        lang=(stage/'ENGLISH.DAT').read_bytes();count=sum(struct.unpack_from('<3H',lang));base=12+2*count
+        s=load(stage/'DATA/TITLE.TRC');cache=stage/'CACHE';cache.mkdir(exist_ok=True)
+        from .inventory import language_label
+        lang=(stage/'ENGLISH.DAT').read_bytes()
         def label(i):
-            at=base+struct.unpack_from('<H',lang,12+i*2)[0]
-            return bytes(v^165 for v in lang[at:lang.index(0,at)])
+            return language_label(lang, i)
         labels=[label(i) for i in (161,160,255,287)]
         assert labels==[b'New Game',b'Load Game',b'Options',b'Exit']
         packed=(stage/'DATA/LOGO512.PAK').read_bytes();rgb=zlib.decompress(packed[4:]);assert len(rgb)==512*256*3
@@ -149,12 +130,13 @@ def import_title(iso,exe,output,cancel=None):
             for name in music:f.write(name.encode('ascii').ljust(64,b'\0'))
         export_scene(s,cache,raw)
         records = inventory(stage, cancel)
-        publish_assets(stage, output, dict(format=1, scope='title-only',
+        publish_assets(stage, output, dict(format=1, scope='title-and-levels' if levels else 'title-only',
                        authority_sha256=EXPECTED, files=records), 'TR5', 'PC', cancel=cancel)
-    print(f'Imported {len(records)} verified Chronicles title files into {output}')
+    print(f'Imported {len(records)} verified Chronicles files into {output}')
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('iso','exe','output'):p.add_argument('--'+name,required=True,type=Path)
-    a=p.parse_args();import_title(a.iso.resolve(),a.exe.resolve(),a.output.resolve())
+    p.add_argument("--levels",action="store_true",help="Include all 13 PC campaign levels")
+    a=p.parse_args();import_title(a.iso.resolve(),a.exe.resolve(),a.output.resolve(),levels=a.levels)

@@ -6,9 +6,9 @@ static int read_labels(const unsigned char *p,size_t size,size_t *pos,unsigned c
   if(at+j==bytes)return 0;out[i*stride+j]=0;
  }*pos+=bytes;return 1;
 }
-static int flow_read(void){
- int ps1=campaign_ps1();
- size_t size;unsigned char *p=asset_read(ps1?"DATA/TOMBPSX.DAT":"DATA/TOMBPC.DAT",&size);if(!p)return 0;
+static int flow_read_source(const char *root,int ps1){
+ char path[MAX_PATH];snprintf(path,sizeof path,"%s/DATA/%s",root,ps1?"TOMBPSX.DAT":"TOMBPC.DAT");
+ size_t size;unsigned char *p=read_asset_file(fopen(path,"rb"),&size);if(!p)return 0;
  int ok=0;intro_count=0;memset(flow_movies,0,sizeof flow_movies);
  if(size<390 || tr2_u32(p)!=3 || tr2_u16(p+260)!=128)goto done;
  const unsigned char *h=p+262;unsigned levels=tr2_u16(h+64),movies=tr2_u16(h+70);size_t pos=390;
@@ -79,6 +79,54 @@ static int flow_read(void){
  }
 done:free(p);return ok;
 done_bad:free(p);return 0;
+}
+/* Both original scripts use level numbers starting at one. Preserve the
+   base movie/cutscene tables and insert only Gold's playable entries. */
+typedef struct {
+ char name[128],file[128],labels[10][96],picture[128];
+ int music,movie,flags,sunset,item,extra,reward[27];
+ uint16_t after;
+} CampaignEntry;
+static void read_entry(CampaignEntry *e,int i){
+ memcpy(e->name,level_names[i],sizeof e->name);
+ memcpy(e->file,level_files[i],sizeof e->file);
+ memcpy(e->labels,item_labels[i],sizeof e->labels);
+ memcpy(e->picture,loading_pictures[i],sizeof e->picture);
+ memcpy(e->reward,rewards[i],sizeof e->reward);
+ e->music=level_music[i];e->movie=level_movie[i];e->flags=entry_flags[i];
+ e->sunset=entry_sunset[i];e->item=entry_item[i];e->extra=entry_extra[i];e->after=flow_after_level[i];
+}
+static void write_entry(int i,const CampaignEntry *e){
+ memcpy(level_names[i],e->name,sizeof e->name);
+ memcpy(level_files[i],e->file,sizeof e->file);
+ memcpy(item_labels[i],e->labels,sizeof e->labels);
+ memcpy(loading_pictures[i],e->picture,sizeof e->picture);
+ memcpy(rewards[i],e->reward,sizeof e->reward);
+ level_music[i]=e->music;level_movie[i]=e->movie;entry_flags[i]=e->flags;
+ entry_sunset[i]=e->sunset;entry_item[i]=e->item;entry_extra[i]=e->extra;flow_after_level[i]=e->after;
+}
+static int flow_read(void){
+ if(!combined())return flow_read_source(asset_root,campaign_ps1());
+ if(!flow_read_source(gold_root,0) || level_count!=6)return 0;
+ CampaignEntry gold[5],house;
+ for(int i=1;i<=5;i++){
+  unsigned at=flow_after_level[i];
+  /* Gold has no post-level movies or cutscenes. Kingdom now gives
+     ordinary results; only Home Sweet Home runs the finale. */
+  if(level_movie[i]>=0 || at+1>=GOLD_RESULTS_SCRIPT || flow_words[at]!=(i==4?FLOW_FINALE:FLOW_RESULTS) || flow_words[at+1]!=FLOW_END)return 0;
+  read_entry(&gold[i-1],i);
+ }
+ if(!flow_read_source(asset_root,campaign_ps1()) || level_count!=19)return 0;
+ read_entry(&house,18);
+ write_entry(HOME_SWEET_HOME,&house);
+ for(int i=COLD_WAR;i<=VEGAS;i++)if(combined_gold(i)){
+  write_entry(i,&gold[native_level(i)-1]);
+  flow_after_level[i]=GOLD_RESULTS_SCRIPT;
+ }
+ flow_words[GOLD_RESULTS_SCRIPT]=FLOW_RESULTS;
+ flow_words[GOLD_RESULTS_SCRIPT+1]=FLOW_END;
+ level_count=VEGAS+1;
+ return 1;
 }
 static int title_init(void){
  if(title_level)return 1;char path[MAX_PATH],error[256];asset_path(path,"DATA/TITLE.TR2");

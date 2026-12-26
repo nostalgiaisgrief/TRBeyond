@@ -79,7 +79,21 @@ static void upload_pages(const Tr2Level *assets,GLuint *pages,int tinted){
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f /* GL_CLAMP_TO_EDGE */);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,256,256,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
     }
 }
+/* A reflective mesh excludes the entire model, including uncoated parts. */
+static uint8_t reflective_models[265];
+static int reflective_model(unsigned id){
+    return id<sizeof reflective_models && reflective_models[id];
+}
 static void init_geometry(void){
+    memset(reflective_models,0,sizeof reflective_models);
+    for(uint32_t i=0;i<level->models.count;i++){
+        const uint8_t *m=level->models.data+i*18;
+        unsigned id=tr2_u32(m);
+        if(id>=sizeof reflective_models)continue;
+        for(unsigned j=0;j<tr2_u16(m+4);j++){
+            if(tr2_reflective_face(level,tr2_u16(m+6)+j,0,-1)){reflective_models[id]=1;break;}
+        }
+    }
     upload_pages(level,textures,0);upload_pages(level,water_textures,1);
     mesh_lists=glGenLists((GLsizei)level->mesh_offsets.count);
     water_mesh_lists=glGenLists((GLsizei)level->mesh_offsets.count);

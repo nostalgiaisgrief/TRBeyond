@@ -597,6 +597,10 @@ void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2L
     tr2_world_begin_tick(l,w,a,input,look);
     if((uint32_t)w->vehicle<w->count && w->objects[w->vehicle].id==13 &&
        (!w->player_contacts_done || (w->objects[w->vehicle].flags&256)))tr2_snow_view_tick(l,w,w->vehicle,a,input,look);
+    /* Tomb2.exe 427699 checks for an extra animation before object contact.
+       A wheel starts one during contact (43853A), so this tick still supplies
+       the floor trigger to TestTriggers (4276E2). */
+    const int check_floor_trigger=!a->extra_animation;
     for(uint32_t i=0;i<w->count;i++){
         Tr2Object *o=w->objects+i;
         if(o->id==14 && !w->player_contacts_done)tr2_boat_use(l,w,(int)i,a,input);
@@ -617,9 +621,9 @@ void tr2_world_view_tick(Tr2Level *l,Tr2World *w,Tr2Actor *a,uint32_t input,Tr2L
     /* AboveWater calls LaraGun before TestTriggers (4276d7/4276e2).
        The boat rider also runs LaraGun (4276ed). */
     if(look && look->active)w->camera_active=TR2_CAMERA_LOOK;
+    if(w->vehicle>=0 && w->combat)w->combat->flare_throw_pending=0;
     if(w->vehicle<0 || ((uint32_t)w->vehicle<w->count && w->objects[w->vehicle].id==14))tr2_combat_view_tick(l,w,a,input,look);
-    /* LaraAboveWater (427560) skips collision/floor triggers during extras. */
-    Tr2Height h;if(!a->extra_animation && w->vehicle<0 && tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))tr2_world_trigger(l,w,a,h.trigger,0);
+    Tr2Height h;if(check_floor_trigger && w->vehicle<0 && tr2_query(l,a->x,a->y,a->z,a->room,&h,NULL))tr2_world_trigger(l,w,a,h.trigger,0);
     tr2_inventory_reward(w,a);
     if(w->assault_active)w->assault_ticks++;
     if(w->effect==28){w->assault_active=w->assault_visible=0;}

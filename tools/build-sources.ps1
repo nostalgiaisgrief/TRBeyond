@@ -18,13 +18,19 @@ function Get-BeyondBuildSources {
         'tr1/encounters/folly.c','tr1/encounters/peru.c','shared/render/render_interpolation.c','tr1/render/lighting.c','tr1/ui/ui_dialog.c','tr1/save/save.c'
         'tr1/encounters/city.c','tr1/combat/combat.c','tr1/diagnostics/combat_fixture.c','tr1/ui/interface.c','tr1/inventory/ring.c','tr1/ui/text.c'
         'tr1/inventory/inventory.c','tr1/inventory/pickup.c','tr1/inventory/pickup_runtime.c','tr1/runtime/progression.c','tr3/media/tr3_movie.c','tr4/ui/tr4_title.c'
-        'tr4/media/tr4_cutscene.c','tr4/runtime/tr4_gameplay.c','tr5/ui/tr5_title.c','tr4/runtime/tr4_runtime.c','tr4/runtime/tr4_host.c','tr4/settings/tr4_options.c'
+        'tr4/media/tr4_cutscene.c','tr4/runtime/tr4_gameplay.c',
+        'tr5/ui/tr5_title.c','tr5/render/tr5_scene.c','tr5/data/tr5_world.c','tr5/runtime/tr5_level.c','tr5/camera/tr5_director.c','tr5/render/tr5_cinematic.c',
+        'tr5/ui/tr5_inventory_view.c','tr5/ui/tr5_font.c','tr5/player/tr5_weapons.c','tr5/ai/tr5_creature.c','tr5/ai/tr5_dog.c','tr5/ai/tr5_rome.c','tr5/ai/tr5_rome_boss.c','tr5/ai/tr5_mechanical_head.c','tr5/ai/tr5_gunman.c','tr5/ai/tr5_guard.c','tr5/ai/tr5_chef.c','tr5/ai/tr5_submarine.c','tr5/player/tr5_combat.c','tr5/player/tr5_sight.c','tr5/player/tr5_targeting.c','tr5/objects/tr5_inventory.c','tr5/objects/tr5_objects.c','tr5/objects/tr5_trigger.c','tr5/objects/tr5_effects.c','tr5/objects/tr5_traps.c','tr5/objects/tr5_crane.c','tr5/objects/tr5_interaction.c','tr5/render/tr5_items.c',
+        'tr5/player/tr5_motion.c','tr5/player/tr5_player.c','tr5/player/tr5_floor.c','tr5/player/tr5_collision.c',
+        'tr5/player/tr5_static_collision.c','tr5/player/tr5_water.c','tr5/player/tr5_pose.c','tr5/camera/tr5_camera.c','tr5/render/tr5_lara.c',
+        'tr4/runtime/tr4_runtime.c','tr4/runtime/tr4_host.c','tr4/settings/tr4_options.c'
         'tr4/startup/tr4_startup.c','tr2/data/tr2_level.c','tr2/ui/tr2_menu.c','tr2/modes/tr2_shooter.c','tr2/player/tr2_control.c','tr2/math/tr2_fixed.c'
         'tr2/render/tr2_skeleton.c','tr2/player/tr2_hair.c','tr2/render/tr2_lighting.c','tr2/world/tr2_geometry.c','tr2/player/tr2_animation.c','tr2/world/tr2_contact.c'
         'tr2/world/tr2_object_contact.c','tr2/player/tr2_ground.c','tr2/player/tr2_air.c','tr2/player/tr2_climb.c','tr2/player/tr2_ladder.c','tr2/player/tr2_water.c'
         'tr2/camera/tr2_camera.c','tr2/world/tr2_world.c','tr2/world/tr2_home_objects.c','tr2/ai/tr2_navigation.c','tr2/inventory/tr2_inventory.c','tr2/world/tr2_traps.c'
         'tr2/world/tr2_block.c','tr2/vehicles/tr2_boat.c','tr2/vehicles/tr2_snowmobile.c','tr2/world/tr2_hazards.c','tr2/combat/tr2_combat.c','tr2/combat/tr2_flare.c'
         'tr2/ai/tr2_enemy.c','tr2/runtime/tr2_level_runtime.c','tr2/save/tr2_scores.c','tr2/audio/tr2_audio.c','tr2/save/tr2_save.c'
+        'tr2/render/tr2_room_priority.c'
     )
     $startup = 'tr4/startup/tr4_startup_player.c'
     $files = @{}
