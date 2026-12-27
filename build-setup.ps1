@@ -36,6 +36,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unfinished Business asset preparation failed' }
     & $Python tools/prepare_gm.py data_reference_files/TR2/GM/data "$payload/Source/TR2/GM"
     if ($LASTEXITCODE -ne 0) { throw 'Golden Mask asset preparation failed' }
+    & $Python tools/prepare_tte.py data_reference_files/TR4/TTE "$payload/Source/TR4/TTE" --bundle
+    if ($LASTEXITCODE -ne 0) { throw 'The Times Exclusive asset preparation failed' }
     # Remove documentation staged by earlier builds; only runtime files ship.
     Get-ChildItem -LiteralPath $payload -File -Filter '*.md' | ForEach-Object {
         Remove-Item -LiteralPath $_.FullName

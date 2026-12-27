@@ -83,7 +83,7 @@ void tr2_home_render(int w,int h){
         int weapon=world.combat->weapon;
         if(actor.gun_status==4 && weapon>=2 && weapon<=7)
             tr2_draw_ammo(level,textures,hud_width,hud_height,world.combat->ammo[weapon]/(weapon==4?6:1));
-        if(level_name_seconds>0 && !world.finished && !world.cinematic_active &&
+        if(level_name_ticks>0 && !world.finished && !world.cinematic_active &&
            (level->custom.options&TR2_SHOW_LEVEL_NAME))
             tr2_draw_hud_text(level,textures,hud_width,hud_height,hud_width*.5f,hud_height-24,
                               level_name_caption,1);

@@ -156,7 +156,7 @@ def export_lara(scene,path,raw):
                 for vertex in vertices:f.write(struct.pack('<2I8f',*vertex))
 
 
-def export_hair(scene,path,raw,young=False):
+def export_hair(scene,path,raw,young=False,*,atan_address=0x4b4680):
     hair=next(m for m in scene['moveables'] if m[0]==30)
     skin=next(m for m in scene['moveables'] if m[0]==8)
     with path.open('wb') as f:
@@ -165,7 +165,7 @@ def export_hair(scene,path,raw,young=False):
         for joint in (0,7,14,8,11):
             offset=scene['mesh_offsets'][skin[2]+joint]
             f.write(struct.pack('<4i',*struct.unpack_from('<4h',scene['arrays']['mesh_words'],offset)))
-        f.write(exe_data(raw,0x4b4680,32+4098))
+        f.write(exe_data(raw,atan_address,32+4098))
         head=scene['meshes'][scene['mesh_offsets'][skin[2]+14]]
         for address in (0x4addbc,0x4addc8) if young else (0x4addb0,):
             for index in exe_data(raw,address,4):f.write(struct.pack('<6f',*head['vertices'][index],*normalize(head['normals'][index])))

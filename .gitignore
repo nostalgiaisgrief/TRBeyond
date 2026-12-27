@@ -44,11 +44,13 @@
 !/tools/import_tr2_ps1.py
 !/tools/convert_tr2_ps1.py
 !/tools/import_tr3_ps1.py
+!/tools/import_tr3_tla.py
 !/tools/extract_tr3_visual_tables.py
 !/tools/convert_tr3_ps1.py
 !/tools/prepare_tr2_movies.py
 !/tools/prepare_ub.py
 !/tools/prepare_gm.py
+!/tools/prepare_tte.py
 !/tools/tr2_math_tables.py
 !/tools/ps1_picture.py
 !/tools/prepare_movies.py

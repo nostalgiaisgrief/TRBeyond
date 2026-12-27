@@ -1031,7 +1031,7 @@ static void rider_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
     Tr2Actor *s=&sled->pose,*r=&rider->pose;
     Tr2Creature *c=w->creatures+child;
     const uint8_t *rm=tr2_model(l,52),*sm=tr2_model(l,51);
-    int turn=0,box=box_at(l,s),state=s->control.current;
+    int turn=0,box=box_at(l,s),state=s->control.current,firing=0;
     if(s->control.health<=0){
         if(r->control.current!=7){
             r->x=s->x;r->y=s->y;r->z=s->z;r->yaw=s->yaw;r->room=s->room;
@@ -1053,12 +1053,15 @@ static void rider_tick(const Tr2Level *l,Tr2World *w,int index,Tr2Actor *lara){
             for(int j=0;j<2;j++)enemy_shoot(l,w,sled,lara,&info,can,0,l->golden_mask?1-j:j);
             if(can)c->attack=5;
         }
-        if(c->attack){if(s->event_count<16){int n=s->event_count++;s->event_kind[n]=5;s->event_value[n]=43;}c->attack--;}
+        if(c->attack){firing=1;c->attack--;}
     }
-    if(s->event_count<16){int n=s->event_count++;s->event_kind[n]=5;s->event_value[n]=state==1?153:155;}
     sled->effect_counter=state==1?0:sled->effect_counter==1?2:1;
     if(state!=1)tr2_snow_spray(l,w,s);
     s->move_angle=s->yaw;tr2_creature_move(l,sled,&c->lot,box,turn,341,c->target[1]);
+    /* PC 43f06c / Gold 43f5ac choose sounds before movement. Queue them
+       afterwards because advancing the sled animation clears pose events. */
+    if(firing && s->event_count<16){int n=s->event_count++;s->event_kind[n]=5;s->event_value[n]=43;}
+    if(s->event_count<16){int n=s->event_count++;s->event_kind[n]=5;s->event_value[n]=state==1?153:155;}
     if(r->control.current!=7){
         r->x=s->x;r->y=s->y;r->z=s->z;r->yaw=s->yaw;r->room=s->room;tr2_world_room(w,index,r->room);
         int anim=tr2_u16(rm+16)+s->control.animation-tr2_u16(sm+16);

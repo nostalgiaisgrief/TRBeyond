@@ -226,8 +226,10 @@ void tr2_blade_contact(const Tr2Level *l,Tr2World *w,const Tr2Object *o,Tr2Actor
     if(tr2_object_overlap(l,&o->pose,a,contact->radius) && tr2_touch(l,&o->pose,o->id,a,0))
         tr2_object_push_bounds(l,&o->pose,a,contact,contact->flags&16,0);
 }
-/* TrapCollision 0x4139a0: active fan supplies touch bits, stopped fan is solid. */
+/* LaraBaddieCollision skips non-collidable items before TrapCollision.
+   Gold 4416e7 clears this bit when the fan stops, 413b2b tests it. */
 void tr2_propeller_contact(const Tr2Level *l,Tr2World *w,const Tr2Object *o,Tr2Actor *a,Tr2Contact *contact){
+    if(!(o->pose.control.flags&32))return;
     (void)w;if(((o->id==87 || o->id==64 || o->id==94) && (o->status==1 || o->status==3)) || !(contact->flags&8))return;
     if(tr2_object_overlap(l,&o->pose,a,contact->radius) && tr2_touch(l,&o->pose,o->id,a,0))tr2_object_push(l,&o->pose,a,contact);
 }

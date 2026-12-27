@@ -43,7 +43,6 @@ int tr2_home_return_title(void);
 void tr2_draw_ammo(const Tr2Level *font,const unsigned *pages,int width,int height,int count);
 void tr2_draw_hud_text(const Tr2Level *font,const unsigned *pages,int width,int height,float x,float y,const char *text,int align);
 void tr2_home_level_name(const char *name,double seconds);
-void tr2_home_level_name_tick(double seconds);
 void tr2_home_render(int width,int height);
 void tr2_home_resolution(int setting);
 void tr2_home_force43(int enabled);

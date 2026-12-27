@@ -39,6 +39,11 @@ def bundled_campaign_files(payload, cancel=None):
         from importers.tr2.golden_mask import FILES
         _verify_bundle(base, FILES, 'GM', 'Golden Mask', cancel)
         files += ['Source/TR2/GM/'+name for name in FILES + ['import-manifest.json']]
+    base = Path(payload)/'Source/TR4/TTE'
+    if base.exists():
+        from importers.tr4.times_files import FILES as TTE_FILES
+        _verify_bundle(base, TTE_FILES, 'TTE', 'The Times Exclusive', cancel)
+        files += ['Source/TR4/TTE/'+name for name in TTE_FILES + ['import-manifest.json']]
     return files
 
 
@@ -55,7 +60,8 @@ def install_bundled_campaign(destination, payload, cancel=None):
 
 def bundled_campaign_directories(destination, files):
     for prefix, folders in [('Source/TR1/UB/', ('SAVES', 'AUDIO', 'FMV')),
-                            ('Source/TR2/GM/', ('SAVES',))]:
+                            ('Source/TR2/GM/', ('SAVES',)),
+                            ('Source/TR4/TTE/', ('SAVES',))]:
         if any(name.startswith(prefix) for name in files):
             for folder in folders:
                 (Path(destination)/prefix/folder).mkdir(parents=True, exist_ok=True)

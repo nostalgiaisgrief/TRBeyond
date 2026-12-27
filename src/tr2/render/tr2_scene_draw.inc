@@ -218,8 +218,10 @@ static void render(void){
 
 static int render_eye_room(const Tr2Position *p,int *room){
     Tr2Height h;Tr2Sector sector;
+    /* A ceiling at -127 clicks can bound open space above a valid floor.
+       Gold MoveCamera (410b95) uses the actual ceiling in its height test. */
     if(!tr2_query(level,p->x,p->y,p->z,p->room,&h,&sector) ||
-       h.floor==TR2_NO_HEIGHT || h.ceiling==TR2_NO_HEIGHT || p->y>h.floor || p->y<h.ceiling)return 0;
+       h.floor==TR2_NO_HEIGHT || p->y>h.floor || p->y<h.ceiling)return 0;
     *room=sector.room;return 1;
 }
 static void update_eye(void){

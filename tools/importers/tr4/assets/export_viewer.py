@@ -27,8 +27,8 @@ def uv_speed(level):
             pos+={0x4516df:1,0x4516e2:3,0x4516e7:4,0x4516f4:5,0x4516f9:9,0x4516fe:25}.get(dest,2)
     raise ValueError('Level absent from original script: '+level)
 
-def export(level="ANGKOR1", filename="angkor.bv4", out=None):
-    s=load(ROOT/f'assets/DATA/{level}.TR4')
+def export(level="ANGKOR1", filename="angkor.bv4", out=None, *, assets=None, speed=None):
+    s=load((assets or ROOT/'assets')/f'DATA/{level}.TR4')
     out=out or ROOT/'build';out.mkdir(parents=True,exist_ok=True)
     stats={'room_triangles':0,'static_triangles':0,'static_instances':0}
     statics={v[0]:v for v in s['statics']}
@@ -82,14 +82,14 @@ def export(level="ANGKOR1", filename="angkor.bv4", out=None):
     # Parallel bindings preserve the stable BV42 geometry format. Only animated
     # surfaces use these original texture IDs and corner indices at runtime.
     with (out/(filename+'.animation')).open('wb') as f:
-        f.write(struct.pack('<4s3Ii',b'T4A1',len(s['animated_textures'])//2,s['uv_count'],len(s['textures']),uv_speed(level)))
+        f.write(struct.pack('<4s3Ii',b'T4A1',len(s['animated_textures'])//2,s['uv_count'],len(s['textures']),uv_speed(level) if speed is None else speed))
         f.write(s['animated_textures'])
         for t in s['textures']:f.write(struct.pack('<2I8f',t['page'],t['attr'],*(v for uv in t['uv'] for v in uv)))
         f.write(struct.pack('<I',len(animation_bindings)))
         for entries in animation_bindings:
             f.write(struct.pack('<I',len(entries)))
             for texture,tri in entries:f.write(struct.pack('<I3Bx',texture,*tri))
-    (ROOT/f'analysis/{level.lower()}-viewer-export.json').write_text(json.dumps(stats,indent=2)+'\n')
+    if assets is None:(ROOT/f'analysis/{level.lower()}-viewer-export.json').write_text(json.dumps(stats,indent=2)+'\n')
     print(json.dumps(stats))
 
 if __name__=='__main__':export()

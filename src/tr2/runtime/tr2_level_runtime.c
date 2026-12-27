@@ -29,13 +29,10 @@
 #include "../render/tr2_reflection_gl.h"
 static Tr2Level *level;
 static char level_name_caption[128];
-static double level_name_seconds;
+static int level_name_ticks;
 void tr2_home_level_name(const char *name,double seconds){
     snprintf(level_name_caption,sizeof level_name_caption,"%s",name);
-    level_name_seconds=seconds;
-}
-void tr2_home_level_name_tick(double seconds){
-    level_name_seconds=fmax(0,level_name_seconds-seconds);
+    level_name_ticks=(int)lround(seconds*30);
 }
 static int texture_filtering=1;
 static int draw_distance_setting;
@@ -110,7 +107,12 @@ void tr2_level_give(int id){tr2_give_weapon(&world,id);}
 int tr2_level_use(int item,int request){
     int result=tr2_inventory_use(&world,&actor,item);
     if(result && request>=2 && (unsigned)(request-2)<world.count){
-        tr2_detonator_use(level,&world,&world.objects[request-2],&actor,TR2_ACTION);
+        /* The original ring returns inside the contact handler (4389cb,
+           438c0e). Finish that contact before accepting movement again. */
+        Tr2Object *o=&world.objects[request-2];
+        if(o->id>=201 && o->id<=204)tr2_key_use(level,&world,o,&actor,TR2_ACTION);
+        else if(o->id>=182 && o->id<=185)tr2_puzzle_use(level,&world,o,&actor,TR2_ACTION);
+        else tr2_detonator_use(level,&world,o,&actor,TR2_ACTION);
         world.inventory->selected=-1;
     }
     if(result==116)tr2_home_menu_sound(result);
@@ -230,6 +232,9 @@ void tr2_home_update(double seconds,uint32_t input){
             if(world.cinematic_frame+1>=(int)level->cinematic.count)world.finished=1;
             accumulator-=1.0/30;continue;
         }
+        /* Count gameplay ticks only. The first frame can include a whole
+           movie or load, and scripted arrivals hide the HUD caption. */
+        if(level_name_ticks>0 && !world.cinematic_active)level_name_ticks--;
         unsigned finishes=world.assault_scores.total;
         uint32_t pressed=input&~previous_input;previous_input=input;
         if(!tr2_shooter.mode)input=tr2_swim_toggle(level,&actor,&water,&look,input);

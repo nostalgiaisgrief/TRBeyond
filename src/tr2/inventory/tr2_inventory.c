@@ -263,7 +263,7 @@ int tr2_key_use(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uint32_t 
     if(o->status){puzzle_refuse(w,a);return 0;}
     int key=o->id-8,selected=w->inventory->selected;
     if(selected<0){ /* Root 4389c4: DisplayInventory(INV_KEYS). */
-        if(has_ring_item(w->inventory)){w->inventory_request=1;return 0;}
+        if(has_ring_item(w->inventory)){w->inventory_request=2+(int)(o-w->objects);return 0;}
         puzzle_refuse(w,a);return 0;
     }
     w->refusal_position[1]=a->y-1;w->inventory->selected=-1;
@@ -290,7 +290,7 @@ int tr2_puzzle_use(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uint32
     if(o->status){puzzle_refuse(w,a);return 0;}
     int selected=w->inventory->selected,key=o->id-8;
     if(selected<0){
-        if(has_ring_item(w->inventory)){w->inventory_request=1;return 0;}
+        if(has_ring_item(w->inventory)){w->inventory_request=2+(int)(o-w->objects);return 0;}
         puzzle_refuse(w,a);return 0;
     }
     w->refusal_position[1]=a->y-1;w->inventory->selected=-1;
@@ -336,7 +336,7 @@ int tr2_detonator_use(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uin
 /* Failed GongBongerCollision restores orientation then calls ObjectCollision. */
 int tr2_detonator_contact(const Tr2Level *l,Tr2World *w,Tr2Object *o,Tr2Actor *a,uint32_t input,Tr2Contact *contact){
     if(a->extra_animation)return 0;
-    if(tr2_detonator_use(l,w,o,a,input) || w->inventory_request>=2)return 1;
+    if(tr2_detonator_use(l,w,o,a,input) || w->inventory_request==2+(int)(o-w->objects))return 1;
     if((contact->flags&8) && tr2_object_overlap(l,&o->pose,a,contact->radius) && tr2_touch(l,&o->pose,o->id,a,0))tr2_object_push(l,&o->pose,a,contact);
     return 0;
 }

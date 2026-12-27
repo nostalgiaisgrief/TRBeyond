@@ -3,7 +3,7 @@ from importers.shared.executable import exe_data
 """Disposable gameplay cache: original level records and root EXE trig constants."""
 import hashlib,struct
 from .config import ROOT
-from ..title import AUTHORITY as EXPECTED
+from ..edition import RETAIL
 from ..scene import load
 from .sound_assets import export as sound_export
 
@@ -37,19 +37,21 @@ def export_models(s,selected,path):
                 f.write(struct.pack('<I',len(triangles)))
                 for page,attr,row in triangles:f.write(struct.pack('<2I24f',page,attr,*row))
 
-def export(level="ANGKOR1", out=None):
-    s=load(ROOT/f'assets/DATA/{level}.TR4')
+def export(level="ANGKOR1", out=None, *, assets=None, raw=None, edition=RETAIL, include_sound=True):
+    assets=assets or ROOT/"assets"
+    s=load(assets/f'DATA/{level}.TR4')
     out=out or ROOT/'build';out.mkdir(parents=True,exist_ok=True)
-    raw=EXE.read_bytes()
-    assert hashlib.sha256(raw).hexdigest()==EXPECTED
-    sound_export(ROOT/f'assets/DATA/{level}.TR4',s,out/'sounds.bv4')
+    if raw is None:raw=EXE.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=edition.sha256:raise ValueError("Wrong TR4 executable edition")
+    if include_sound:
+        sound_export(assets/f'DATA/{level}.TR4',s,out/'sounds.bv4')
     with (out/'runtime.bv4').open('wb') as f:
         def pack(fmt,*v):f.write(struct.pack('<'+fmt,*v))
         pack('4s',b'RT58')
         for key in ['animations','states','dispatches','commands','frames']:
             b=s['arrays'][key];pack('I',len(b));f.write(b)
-        f.write(exe_data(raw, 0x4b56a4,16384))
-        f.write(exe_data(raw, 0x4b4680,4130))
+        f.write(exe_data(raw, edition.trig,16384))
+        f.write(exe_data(raw, edition.atan,4130))
         lara=next(m for m in s['moveables'] if m[0]==0)
         f.write(s['arrays']['bones'][lara[3]*4:lara[3]*4+224])
         for j in range(15):
@@ -88,7 +90,7 @@ def export(level="ANGKOR1", out=None):
         f.write(exe_data(raw, 0x4ad458,122))
         for key in ['boxes','overlaps','zones']:pack('I',len(s[key]));f.write(s[key])
         # Level opcode 81: name byte, flags word, file byte, music byte.
-        script=(ROOT/'assets/SCRIPT.DAT').read_bytes();names=0x38+script[10]*2;table=names+struct.unpack_from('<H',script,12)[0];base=table+2*script[9];ambient=None
+        script=(assets/'SCRIPT.DAT').read_bytes();names=0x38+script[10]*2;table=names+struct.unpack_from('<H',script,12)[0];base=table+2*script[9];ambient=None
         for index in range(1,script[9]):
             begin=base+struct.unpack_from('<H',script,table+2*index)[0];end=base+(struct.unpack_from('<H',script,table+2*(index+1))[0] if index+1<script[9] else struct.unpack_from('<H',script,14)[0])
             command=script[begin:end][-7:];assert command[0]==0x81 and command[-1]==0x83
@@ -140,13 +142,17 @@ def export(level="ANGKOR1", out=None):
         animations={m[0]:(-1 if m[5]==65535 else m[5]) for m in s['moveables']}
         pack('465h',*(animations.get(obj,-1) for obj in range(465)))
         pack('I',len(s['flybys']));f.write(s['flybys'])
-        audio=list((ROOT/'assets/AUDIO').glob('*.WAV'))
+        audio=list((assets/'AUDIO').glob('*.WAV'))
         for track in range(112):
-            name=exe_data(raw, 0x4b06c0+track*64,64).split(b'\0')[0].decode('ascii')
+            name=exe_data(raw, edition.audio+track*64,64).split(b'\0')[0].decode('ascii')
             matches=[p for p in audio if p.name[:4].lower()==name[:4].lower()]
-            assert len(matches)==1,(track,name,matches)
+            if not matches and edition.sparse_audio:
+                # Keep the original filename for absent tracks. Never redirect to retail.
+                f.write(name.encode('ascii').ljust(64,b'\0'))
+                continue
+            if len(matches)!=1:raise ValueError(f'Expected one audio file for {track}: {name}')
             f.write(matches[0].name.encode('ascii').ljust(64,b'\0'))
-        f.write(exe_data(raw, 0x4b96a4,4))
+        f.write(exe_data(raw, edition.seed,4))
         pack('3i',index,struct.unpack_from('<H',command,2)[0],int(90 in objects))
     if index in (36,37,38):
         models=[m for m in s['moveables'] if m[0] in placed.intersection({41,43,45,90,91,102,135,148,154,155,306,345,348})]
@@ -219,6 +225,7 @@ def export(level="ANGKOR1", out=None):
     if level=='SETTOMB2':selected.update((1,36,47,91,136,321,344))
     if level=='ANG_RACE':selected.update((118,431,443,449,453,455,457))
     if level=='SETTOMB1':selected.update((1,37,91,106,134,172,321,260,261,272,273,418))
+    if edition.include_placed:selected.update(placed)
     export_models(s,selected,out/'items.bv4')
     print('Exported original animation tables, skeleton, skin, items, sectors and trig constants')
 

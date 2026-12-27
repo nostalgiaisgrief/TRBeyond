@@ -2,8 +2,8 @@
 import struct
 from importers.shared.executable import exe_data
 
-def tables(raw):
- trig=struct.unpack('<8192h',exe_data(raw,0x4b56a4,16384));random=0x1d96d
+def tables(raw, trig_address=0x4b56a4):
+ trig=struct.unpack('<8192h',exe_data(raw,trig_address,16384));random=0x1d96d
  table=bytearray(21*256)
  def permutation(group,index):
   nonlocal random
@@ -21,8 +21,8 @@ def tables(raw):
  wibble=[float(trig[i*256]*8>>14) for i in range(32)]
  return bytes(table),wibble
 
-def export(scene,path,raw):
- table,wibble=tables(raw)
+def export(scene,path,raw,*,trig_address=0x4b56a4):
+ table,wibble=tables(raw,trig_address)
  with path.open('wb') as f:
   f.write(b'T4W1'+table+struct.pack('<32fI',*wibble,len(scene['rooms'])))
   f.write(bytes(r['water'] for r in scene['rooms']))

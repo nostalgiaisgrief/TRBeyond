@@ -52,7 +52,6 @@ int tr2_menu_run(const Tr2MenuHost *platform,int argc,char **argv){
    if(home_playing){
     if(!game_paused){
      const Tr2World *before=tr2_level_world();int health=before->lara->control.health,falling=before->lara->control.flags&8,speed=before->lara->fall_speed,shots=before->combat->shots;
-     if(campaign_screen==PLAY)tr2_home_level_name_tick(dt);
      tr2_home_update(fmin(dt,.1),home_input());
      if(control_pad && (tr2_shooter.mode?tps_vibration:control_vibration) && campaign_screen==PLAY){const Tr2World *after=tr2_level_world();
       if(after->lara->control.health<health || (falling && !(after->lara->control.flags&8) && speed>100))SDL_RumbleGamepad(control_pad,40000,24000,180);
