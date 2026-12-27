@@ -17,6 +17,7 @@ static int home_install(Tr3Level *next,Tr3Home initial){
         if(tr3_u32(p)==356)font_base=tr3_i16(p+6);
     }
     if(!load_movement_effects())return 0;
+    memset(inventory_cursor,0,sizeof inventory_cursor);inventory_captured=0;
     home_test_half_tick=0;tr3_home_clock_reset();home_phase=HOME_PLAY;inventory_motion=inventory_use=menu_return_age=0;home_death_ticks=home_death_requested=0;home_death_buttons=0;
     visual_tick=0;memset(visual_cache,0,sizeof visual_cache);memset(visual_cache_tick,255,sizeof visual_cache_tick);
     memset(&home_hair,0,sizeof home_hair);if(!save_installing)home_hair_update();
@@ -55,7 +56,7 @@ static void home_simulation_tick(unsigned keys){
         unsigned death_input=keys|home_death_buttons;home_death_buttons=0;
         if(home.health<=0 && (home_death_requested || tr3_death_ready(home_death_ticks,death_input))){
             if(start_level==0){int audio=play_audio;tr3_title_end();if(!tr3_title_begin(audio))home_phase=HOME_FAILED;return;}
-            if(home_death_requested){clear_home_sound();home_phase=HOME_PASSPORT;passport_page=option_index=0;passport_pose=14;inventory_motion=inventory_use=menu_return_age=0;inventory_age=0;inventory_selected=1;inventory_select_age=inventory_turn=0;memset(inventory_spin,0,sizeof inventory_spin);c_block_all();return;}
+            if(home_death_requested){inventory_enter();home_phase=HOME_PASSPORT;passport_page=option_index=0;passport_pose=0;inventory_motion=inventory_use=menu_return_age=0;inventory_age=0;inventory_selected=1;inventory_select_age=inventory_turn=0;memset(inventory_spin,0,sizeof inventory_spin);c_block_all();return;}
             /* Original first arms inventory mode 2, then opens it next tick. */
             home_death_requested=1;
         }

@@ -73,28 +73,31 @@ static void ending_totals(void){
  for(int i=1;i<=19;i++){const Tr3Statistics *s=ending_carry.history+i;total.ticks+=s->ticks;total.shots+=s->shots;total.hits+=s->hits;total.distance+=s->distance;ending_total_kills+=s->kills;ending_total_medipacks+=s->medipacks;for(int k=0;k<8;k++)total.secrets+=(s->secrets>>k)&1;}
  ending_statistics=total;
 }
+static void draw_statistics_rows(Tr3Statistics stats,int final){
+ /* 43a220/439370: seven 18-pixel rows, bottom offset -32, no panel
+    when the end-level caller supplies requester background=0. */
+ home_menu_text(final?"Game Statistics":campaign_levels[start_level].name,284,0);
+ unsigned t=stats.ticks/30,secrets=0;for(int i=0;i<8;i++)secrets+=(stats.secrets>>i)&1;
+ if(final)secrets=stats.secrets;
+ const char *labels[]={"Time Taken","Secrets Found","Kills","Ammo Used","Hits","Health Packs Used","Distance Travelled"};
+ char values[7][40];
+ snprintf(values[0],sizeof values[0],"%02u:%02u:%02u",t/3600,t/60%60,t%60);
+ snprintf(values[1],sizeof values[1],"%u of %u",secrets,final?59u:(start_level==19 || start_level==20)?0u:start_level==9 || start_level==10?5u:start_level==8 || start_level==12?1u:start_level==11?6u:(start_level>=5 && start_level<=7) || (start_level==13 || start_level==14 || start_level==15 || start_level==16 || start_level==17 || start_level==18)?3u:start_level==4?0u:start_level==3?5u:start_level==2?4u:6u);
+ snprintf(values[2],sizeof values[2],"%u",final?ending_total_kills:stats.kills);
+ snprintf(values[3],sizeof values[3],"%u",stats.shots);
+ snprintf(values[4],sizeof values[4],"%u",stats.hits);
+ unsigned packs=final?ending_total_medipacks:stats.medipacks;
+ snprintf(values[5],sizeof values[5],"%u%s",packs/2,packs&1?".5":".0");
+ unsigned metres=(unsigned)(((uint64_t)stats.distance*0x93459be7u)>>40);
+ if(metres<1000)snprintf(values[6],sizeof values[6],"%um",metres);else snprintf(values[6],sizeof values[6],"%u.%02ukm",metres/1000,metres%100);
+ for(int i=0;i<7;i++){c_text_at(176,312+i*18,labels[i],0);c_text_at(464-tr3_menu_text_width(values[i]),312+i*18,values[i],0);}
+}
 static void ending_draw(void){
  glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
  glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
  glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
  if(loading_picture){glBindTexture(GL_TEXTURE_2D,loading_picture);glColor3f(1,1,1);glBegin(GL_QUADS);glTexCoord2f(0,0);glVertex2i(0,0);glTexCoord2f(1,0);glVertex2i(640,0);glTexCoord2f(1,1);glVertex2i(640,480);glTexCoord2f(0,1);glVertex2i(0,480);glEnd();}
- /* 43a220/439370: seven 18-pixel rows, bottom offset -32, no panel
-    when the end-level caller supplies requester background=0. */
- home_menu_text(start_level==19?"Game Statistics":campaign_levels[start_level].name,284,0);
- unsigned t=ending_statistics.ticks/30,secrets=0;for(int i=0;i<8;i++)secrets+=(ending_statistics.secrets>>i)&1;
- if(start_level==19)secrets=ending_statistics.secrets;
- const char *labels[]={"Time Taken","Secrets Found","Kills","Ammo Used","Hits","Health Packs Used","Distance Travelled"};
- char values[7][40];
- snprintf(values[0],sizeof values[0],"%02u:%02u:%02u",t/3600,t/60%60,t%60);
- snprintf(values[1],sizeof values[1],"%u of %u",secrets,start_level==19?59u:start_level==20?0u:start_level==9 || start_level==10?5u:start_level==8 || start_level==12?1u:start_level==11?6u:(start_level>=5 && start_level<=7) || (start_level==13 || start_level==14 || start_level==15 || start_level==16 || start_level==17 || start_level==18)?3u:start_level==4?0u:start_level==3?5u:start_level==2?4u:6u);
- snprintf(values[2],sizeof values[2],"%u",start_level==19?ending_total_kills:ending_statistics.kills);
- snprintf(values[3],sizeof values[3],"%u",ending_statistics.shots);
- snprintf(values[4],sizeof values[4],"%u",ending_statistics.hits);
- unsigned packs=start_level==19?ending_total_medipacks:ending_statistics.medipacks;
- snprintf(values[5],sizeof values[5],"%u%s",packs/2,packs&1?".5":".0");
- unsigned metres=(unsigned)(((uint64_t)ending_statistics.distance*0x93459be7u)>>40);
- if(metres<1000)snprintf(values[6],sizeof values[6],"%um",metres);else snprintf(values[6],sizeof values[6],"%u.%02ukm",metres/1000,metres%100);
- for(int i=0;i<7;i++){c_text_at(176,312+i*18,labels[i],0);c_text_at(464-tr3_menu_text_width(values[i]),312+i*18,values[i],0);}
+ draw_statistics_rows(ending_statistics,start_level==19);
 }
 #include "../ui/tr3_world_selection.h"
 

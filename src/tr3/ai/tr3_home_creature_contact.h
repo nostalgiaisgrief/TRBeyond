@@ -35,7 +35,7 @@ static void creature_push_spaz(Tr3Home *h,const Tr3HomeItem *p,HomeContact *coll
     int x=(dx*c-dz*s)>>14,z=(dz*c+dx*s)>>14,r=enemy?0:coll->radius;
     int xmin=tr3_i16(f)-r,xmax=tr3_i16(f+2)+r,zmin=tr3_i16(f+8)-r,zmax=tr3_i16(f+10)+r;
     if(abs(dx)>4608 || abs(dz)>4608 || x<xmin || x>xmax || z<zmin || z>zmax)return;
-    if(enemy && spaz)creature_flinch(h,p,1);
+    if(spaz && (enemy || world_door(p->object)))creature_flinch(h,p,1);
     int left=x-xmin,right=xmax-x,front=zmax-z,back=z-zmin;
     if(left<=right && left<=front && left<=back)x-=left;
     else if(right<=left && right<=front && right<=back)x+=right;

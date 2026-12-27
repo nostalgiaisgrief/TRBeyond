@@ -261,10 +261,10 @@ static int ladder_up(const Tr3Home *h,int y,int *adjust){
 }
 /* Original LaraTestClimbPos / LaraTestClimb (449090 / 448be0).
    -1 means hands can hold but the feet cannot remain on the ladder. */
-static int ladder_test(const Tr3Home *h,int side,int origin,int height,int *shift){
+static int ladder_test_radius(const Tr3Home *h,int radius,int side,int origin,int height,int *shift){
     *shift=0;if(!h->can_climb)return 0;
     int a=(h->yaw+8192)&0xc000,sx=sine(a)/16384,sz=sine(a+16384)/16384;
-    int x=h->x+100*sx+side*sz,z=h->z+100*sz-side*sx,y=h->y+origin;
+    int x=h->x+radius*sx+side*sz,z=h->z+radius*sz-side*sx,y=h->y+origin;
     Sector near=actor_sector(h,x,y-128,z);
     if(near.floor==-32512)return 0;
     int floor=near.floor-y-height-128;if(floor< -70)return 0;if(floor<0)*shift=floor;
@@ -291,11 +291,17 @@ static int ladder_test(const Tr3Home *h,int side,int origin,int height,int *shif
     if(ceiling>442 && *shift<=0){*shift=ceiling-512;return 1;}
     return hang?-1:0;
 }
-static int ladder_stance(Tr3Home *h){
-    int a,b;if(ladder_test(h,220,-700,512,&a)!=1 || ladder_test(h,-220,-700,512,&b)!=1)return 0;
+static int ladder_test(const Tr3Home *h,int side,int origin,int height,int *shift){
+    return ladder_test_radius(h,100,side,origin,height,shift);
+}
+static int ladder_stance_radius(Tr3Home *h,int radius){
+    int a,b;
+    if(ladder_test_radius(h,radius,radius+120,-700,512,&a)!=1 ||
+       ladder_test_radius(h,radius,-radius-120,-700,512,&b)!=1)return 0;
     if(a && b && ((a<0)!=(b<0)))return 0;
     h->y+=!a?b:!b?a:a<0?(a<b?a:b):(a>b?a:b);return 1;
 }
+static int ladder_stance(Tr3Home *h){return ladder_stance_radius(h,100);}
 static void ladder_step(Tr3Home *h,unsigned keys){
     int left=keys&(TR3_LEFT|TR3_STEP_LEFT),right=keys&(TR3_RIGHT|TR3_STEP_RIGHT);
     int old_anim=h->animation,old_frame=h->frame;

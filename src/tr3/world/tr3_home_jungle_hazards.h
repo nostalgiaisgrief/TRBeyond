@@ -54,6 +54,12 @@ static void world_rolling_ball(Tr3Home *h,Tr3HomeItem *p){
 }
 static void world_jungle_hazard_hit(Tr3Home *h,Tr3HomeItem *p,int state,HomeContact *coll){
  HomeWorld *w=h->level->home_world;
+  /* TR3 PC DoorCollision 41ec90 keeps the animated panel solid even
+     when its portal is open. Only a moving door can make Lara flinch. */
+  if(world_door(p->object)){
+   if(creature_push_enabled(state))creature_push_spaz(h,p,coll,p->state!=p->goal && creature_spaz_enabled(state));
+   return;
+  }
   if(p->object==120){if(p->status!=1 && creature_push_enabled(state))creature_push(h,p,coll);return;}
   if(p->object==106){if(h->water!=1){int push=creature_push_enabled(state);creature_contact_response(h,p,coll,(push?0x10:0)|(push && creature_spaz_enabled(state)?0x20:0));}return;}
   if(p->object==110){world_train_hit(h,p);return;}
@@ -85,7 +91,7 @@ static void world_jungle_hazard_contacts(Tr3Home *h,int state,int oldx,int oldy,
   int adjacent=p->room==h->room;
   for(unsigned j=0;!adjacent && j<room->portals.count;j++)adjacent=p->room==tr3_u16(room->portals.data+32*j);
   if(!adjacent || (p->object==101 && (p->flags&0x100)) || (p->object==120 && p->status==2))continue;
-  if((p->object!=282 && p->object!=86 && p->object!=121 && (p->object<349 || p->object>353) && p->object!=373 && p->object!=110 && p->object!=101 && p->object!=58 && p->object!=106 && p->object!=119 && p->object!=120 && p->object!=87 && p->object!=88 && p->object!=89 && p->object!=114 && p->object!=90 && p->object!=94 && p->object!=107 && p->object!=108 && p->object!=111 && p->object!=116) || p->status==3 || abs(h->x-p->x)>=4096 || abs(h->y-p->y)>=4096 || abs(h->z-p->z)>=4096 || !creature_bounds(h,p,100))continue;
+  if((!world_door(p->object) && p->object!=282 && p->object!=86 && p->object!=121 && (p->object<349 || p->object>353) && p->object!=373 && p->object!=110 && p->object!=101 && p->object!=58 && p->object!=106 && p->object!=119 && p->object!=120 && p->object!=87 && p->object!=88 && p->object!=89 && p->object!=114 && p->object!=90 && p->object!=94 && p->object!=107 && p->object!=108 && p->object!=111 && p->object!=116) || p->status==3 || abs(h->x-p->x)>=4096 || abs(h->y-p->y)>=4096 || abs(h->z-p->z)>=4096 || !creature_bounds(h,p,100))continue;
   p->touch=(int)creature_touch(h,p);if(!p->touch)continue;
   world_jungle_hazard_hit(h,p,state,&coll);
  }

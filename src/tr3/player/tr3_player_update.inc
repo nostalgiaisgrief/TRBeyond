@@ -407,22 +407,19 @@ static void move_lara(Tr3Home *h,unsigned keys){
             }else if(!h->gravity && !obstructed)h->y=h->ledge-frame_bound(h,4);
             h->speed=h->gravity?2:speed;h->gravity=h->fall=0;
             if(h->state==10 && h->can_climb && h->animation==96 && h->frame==tr3_u16(anim(h)+16)+21 && ladder_stance(h))h->goal=56;
-            /* A climbable wall owns the hang-to-ladder transition. Its sector
-               floor is not a ledge Lara may pull through (gym's middle frame). */
-            if(h->state==10 && !h->can_climb && h->goal==10 && forward && !obstructed && h->ledge-h->y> -850 && h->ledge-h->y< -650){
-                int facing=(h->yaw+8192)&0xc000;
-                Sector shelf=actor_sector(h,h->x+((256*sine(facing))>>14),h->y-381,
-                                    h->z+((256*sine(facing+16384))>>14));
-                if(shelf.floor-shelf.ceiling>=762)h->goal=walk?54:19;
-            }
-            /* HangCollision 442787: a 512-high opening admits the crouched
-               pull-up (87), with clearance checked at all three front probes. */
+            /* PC 4426ed / 442787 use the same three front probes for both
+               pull-ups. Their ceilings are relative to standing head height.
+               A deeper shelf sample can resolve to the room above a crawlspace. */
             if(h->state==10 && h->goal==10 && (keys&(TR3_FORWARD|TR3_CROUCH)) && !obstructed){
                 HomeContact c={0};c.radius=100;c.positive=32512;c.negative=-384;c.facing=(int16_t)h->yaw;
                 int facing=(int16_t)((h->yaw+8192)&0xc000);
                 home_contact(h,&c,h->x+((4*sine(facing))>>14),h->y,h->z+((4*sine(facing+16384))>>14),h->room,762);
-                if(c.front.floor> -850 && c.front.floor< -650 && !c.hit_static &&
-                   c.front.floor-c.front.ceiling>=-256 && c.left2.floor-c.left2.ceiling>=-256 && c.right2.floor-c.right2.ceiling>=-256)h->goal=87;
+                if(c.front.floor> -850 && c.front.floor< -650 && !c.hit_static){
+                    int front=c.front.floor-c.front.ceiling;
+                    int left=c.left2.floor-c.left2.ceiling,right=c.right2.floor-c.right2.ceiling;
+                    if(forward && front>=0 && left>=0 && right>=0)h->goal=walk?54:19;
+                    else if(front>=-256 && left>=-256 && right>=-256)h->goal=87;
+                }
             }
         }
         camera(h,0);return;

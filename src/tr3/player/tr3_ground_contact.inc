@@ -31,6 +31,7 @@ static int animation_speed(const Tr3Home *h){
 }
 /* 43d980 handles two- and three-click vaults when walking or running into a
    face with Action held. Both hands must fit on the same clear ledge. */
+static int ladder_stance_radius(Tr3Home *h,int radius);
 static int ground_vault_contact(Tr3Home *h,int x,int z,const HomeContact *previous){
     if(h->hands_busy)return 0;
     int facing=(int16_t)((h->yaw+8192)&0xc000);
@@ -43,7 +44,18 @@ static int ground_vault_contact(Tr3Home *h,int x,int z,const HomeContact *previo
     home_contact(h,&c,x,h->y,z,h->room,762);
     if(previous)c=*previous;
     int rise=-c.front.floor;
-    if(c.type!=1 || rise<384 || rise>1920 || abs(c.left2.floor-c.right2.floor)>=60)return 0;
+    if(c.type!=1)return 0;
+    if(rise<384 || rise>1920 || abs(c.left2.floor-c.right2.floor)>=60){
+        /* TR3 PC 43dc6c: stopped waders can mount a ladder after the
+           vault checks. Use the widened contact for both hand probes. */
+        if(previous || h->water!=4 || h->state!=2 || !h->can_climb ||
+           (rise<=1024 && c.front.ceiling<506) || c.mid.ceiling> -518)return 0;
+        h->x+=c.shift[0];h->z+=c.shift[2];
+        if(!ladder_stance_radius(h,c.radius))return 0;
+        set_anim(h,11,-1);h->goal=56;advance(h);
+        h->yaw=facing;h->hands_busy=1;
+        return 1;
+    }
     if(rise<=896 && (c.front.floor<c.front.ceiling || c.left2.floor<c.left2.ceiling || c.right2.floor<c.right2.ceiling))return 0;
     h->x=x+c.shift[0];h->z=z+c.shift[2];
     h->yaw=facing;

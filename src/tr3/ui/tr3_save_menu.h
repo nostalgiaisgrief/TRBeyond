@@ -54,7 +54,7 @@ static void save_tick(unsigned buttons){
  if((buttons&32) && save_cursor+1<TOMB_MANUAL_SLOTS)save_cursor++;
  if(save_cursor<save_first)save_first=save_cursor;if(save_cursor>=save_first+10)save_first=save_cursor-9;
  if(!(buttons&TOMB_RING_SELECT))return;
- if(save_screen==1){if(save_write_slot(save_cursor)){save_available=1;save_screen=0;home_phase=HOME_PLAY;inventory_selected=inventory_select_age=0;c_block_all();}else save_error=1;}
+ if(save_screen==1){if(save_write_slot(save_cursor)){save_available=1;save_screen=0;inventory_music(0);inventory_captured=0;home_phase=HOME_PLAY;inventory_selected=inventory_select_age=0;c_block_all();}else save_error=1;}
  else if(save_levels[save_cursor]>=0){if(!save_load_slot(save_cursor))save_error=1;}
 }
 static void save_draw(void){

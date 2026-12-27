@@ -27,6 +27,8 @@ static int inventory_labels_read(FILE *f,unsigned levels,unsigned demos){
  return 1;
 }
 static const char *inventory_label(int level,int object){
+ if(object>=244 && object<=247)object-=4;
+ if(object==238 || object==239)object-=21;
  if(level>=0 && level<32){
   if(object>=209 && object<=212)return inventory_level_labels[object-209][level];
   if(object>=217 && object<=218)return inventory_level_labels[4+object-217][level];

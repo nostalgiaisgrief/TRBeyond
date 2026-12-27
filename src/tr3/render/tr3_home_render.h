@@ -81,6 +81,10 @@ static int home_geometry_bounds(const uint8_t *frame,const int clip[4]){
 static void home_room(unsigned id){
     Tr3Room *r=level->rooms+id;
     home_room_faces(r,r->quads,4);home_room_faces(r,r->triangles,3);
+    if(!r->statics.count)return;
+    /* PC 425196 tests static bounds against the room aperture, but 401af0
+       projects accepted meshes against the full viewport, including blends. */
+    glDisable(GL_SCISSOR_TEST);
     for(unsigned i=0;i<r->statics.count;i++){
         const uint8_t *p=r->statics.data+i*20;
         for(unsigned j=0;j<level->statics.count;j++){
@@ -95,6 +99,7 @@ static void home_room(unsigned id){
             break;
         }
     }
+    glEnable(GL_SCISSOR_TEST);
 }
 static void home_actor_shadow(const uint8_t *b,int size,int x,int y,int z,int yaw);
 /* DrawAnimatingItem 4260c1/42645a, gun table entry 6: flash at joint 7.
@@ -186,11 +191,15 @@ static void home_sky(void){
     glPushMatrix();double rotation[16];memcpy(rotation,visual_view,sizeof rotation);rotation[12]=rotation[13]=rotation[14]=0;glLoadMatrixd(rotation);
     glDisable(GL_DEPTH_TEST);visual_mesh=2;visual_sky_pass=1;visual_water=0;rotate_frame(&frame,end);draw_mesh(tr3_u16(model+6));visual_mesh=visual_sky_pass=0;glEnable(GL_DEPTH_TEST);glPopMatrix();
 }
+#include "tr3_ring_draw.h"
 static void home_draw(int w,int h){
     if(w<1 || h<1)return;
     int full_w=w,full_h=h;detail_extent(full_w,full_h,&w,&h);
-    home_render_prepare();
     visual_width=w;visual_height=h;visual_pixel_scale=(double)w*full_h/(h*(double)full_w);
+    if(home_phase>=HOME_INVENTORY && inventory_captured){
+        inventory_draw(w,h,full_w,full_h);return;
+    }
+    home_render_prepare();
     blend_count=0;
     visual_world_geometry=1;glDepthRange(.005,.995);
     visual_animate_textures();
@@ -276,53 +285,7 @@ static void home_draw(int w,int h){
     visual_mesh=0;visual_blend_draw();glDepthMask(GL_TRUE);glDisable(GL_BLEND);
     visual_world_geometry=0;glDepthRange(0,1);
     if(home_phase>=HOME_INVENTORY){
-        glClear(GL_DEPTH_BUFFER_BIT);glLoadIdentity();
-        double open=inventory_age/32.,selected=inventory_select_age/16.;
-        double camera_y=-1536+1280*open,radius=688*open;
-        double pitch=atan2(-96-camera_y,598)-1024*2*PI/65536.;
-        if((inventory_motion==1 || inventory_motion==2) && inventory_destination!=HOME_PLAY){pitch+=inventory_switch_direction*(1-open)*PI/4;}
-        glRotated(pitch*180/PI,1,0,0);glScaled(-1,-1,1);glTranslated(0,-camera_y,-radius-598);
-        double rotation=inventory_turn?inventory_direction*(24-inventory_turn)/24.:0;
-        int entries[32];int items=home_phase==HOME_INVENTORY || home_phase==HOME_RECORDS || home_phase==HOME_KEYS;
-        int count=items?home_inventory_list(home_phase==HOME_KEYS,entries):4;
-        glRotated(-90-(count?360./count:0)*(option_index+rotation)+180*(1-open),0,1,0);
-        for(int i=0;i<count;i++){
-            const Tr3TitleItem *entry=items?home_inventory_items+entries[i]:tr3_title_items+i;
-            double amount=inventory_selected && i==option_index?selected:0;
-            glPushMatrix();glRotated(360.*i/count,0,1,0);glTranslated(radius,0,0);glRotated(90,0,1,0);
-            glRotated(amount*entry->pt_select*360./65536.,1,0,0);
-            glTranslated(0,amount*entry->ytrans,amount*entry->ztrans);
-            glRotated(((1-amount)*inventory_spin[i]+amount*entry->y_select)*360./65536.,0,1,0);
-            glRotated((entry->x_idle+amount*(entry->x_select-entry->x_idle))*360./65536.,1,0,0);
-            if(home_phase!=HOME_PASSPORT || i!=0){
-                int frame=-1;const uint8_t *m=tr3_model(level,entry->object);
-                if(inventory_selected && i==option_index && inventory_use && m && tr3_u16(m+16)<level->animations.count)frame=tr3_u16(level->animations.data+32*tr3_u16(m+16)+16)+inventory_item_frame;
-                draw_pose(entry->object,entry->object,-1,frame,~0u);
-            }
-            else{
-                const uint8_t *m=tr3_model(level,145);
-                if(m && tr3_u16(m+16)<level->animations.count){
-                    const uint8_t *a=level->animations.data+32*tr3_u16(m+16);
-                    draw_pose(145,145,-1,tr3_u16(a+16)+(int)(passport_pose*selected),59);
-                }
-            }
-            glPopMatrix();
-        }
-        detail_present(w,h,full_w,full_h);
-        if(font_base>=0 && (unsigned)font_base+110<=level->sprites.count){
-            detail_ui_viewport(full_w,full_h);
-            glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,.1f);
-            glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,640,480,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
-            glColor3f(1,1,1);
-            const char *name=(inventory_age<32 || inventory_turn || menu_return_age || inventory_motion || sound_screen || c_screen || detail_screen)?"":home_phase==HOME_RECORDS?"":items && count?home_inventory_name(home_inventory_items[entries[option_index]].object):home_phase==HOME_OPTIONS?title_names[option_index]:passport_page==0?"Load Game":passport_page==1?"Save Game":"Exit to Title";
-            home_menu_text(name,420,0);
-            if(items && count && inventory_age==32 && !inventory_turn && !inventory_motion && home_phase!=HOME_RECORDS){int object=home_inventory_items[entries[option_index]].object;if(object==203 || tr3_home_inventory_count(&home,object)>1){char quantity[24];snprintf(quantity,sizeof quantity,"%d",tr3_home_inventory_count(&home,object));home_menu_text(quantity,396,0);}}
-            if(home_phase==HOME_RECORDS && !menu_return_age && inventory_select_age==16)home_records_draw();
-            if(sound_screen && sound_age==16)sound_options_draw();
-            if(c_screen && c_age==16)c_draw();
-            if(detail_screen && detail_age==16)detail_draw();
-            glViewport(0,0,full_w,full_h);
-        }
+        inventory_draw(w,h,full_w,full_h);
     }else{
         detail_present(w,h,full_w,full_h);
         if(home_phase==HOME_PLAY || home_phase==HOME_LOAD_FADE_OUT)home_hud_draw(full_w,full_h);

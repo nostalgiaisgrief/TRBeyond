@@ -46,7 +46,7 @@ static void detail_draw(void){
  for(int row=0;row<rows;row++){
   int setting=detail_setting(row),y=top+46+26*row;const char *value="PC";char line[128];
   static const char *const resolutions[]={"Full","1024x768","800x600","640x480","512x240"};
-  if(setting==0 && (tr3_sources[0] || tr3_sources[1] || tr3_sources[2] || tr3_sources[3]))value="Custom";
+  if(setting==0)for(int i=0;i<TR3_SOURCE_COUNT;i++)if(tr3_sources[i])value="Custom";
   if(setting==1)value=detail_resolution || detail_force43 || detail_framerate || !detail_filtering || detail_particles || detail_water || detail_ps1_effects?"Custom":"PC";
   else if(setting==2)value=resolutions[detail_resolution];
   else if(setting==3)value=detail_force43?"On":"Off";

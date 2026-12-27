@@ -11,7 +11,7 @@ static const int detail_limits[]={5,2,3,2,2,2,2};
 static void detail_load(void){
  for(int i=0;i<7;i++){int v=(int)GetPrivateProfileIntA("Display",detail_keys[i],i==3,tr3_config_path);*detail_values[i]=v>=0 && v<detail_limits[i]?v:i==3;}
  detail_screen=detail_age=detail_row=0;
- if(!tr3_source_ready[0])detail_water=0;
+ if(!tr3_source_ready[TR3_SOURCE_LEVEL])detail_water=0;
 }
 static void detail_filter(void){
  hybrid_water_filter();
@@ -36,10 +36,10 @@ static void detail_ui_viewport(int w,int h){
  int cw=w,ch=h;tomb_render_fit43(&cw,&ch);glViewport((w-cw)/2,(h-ch)/2,cw,ch);
 }
 int tr3_title_framerate(void){return detail_framerate==1?60:detail_framerate==2?30:0;}
-static int detail_rows(void){return home_phase>=HOME_PLAY?9:14;}
-static int detail_setting(int row){static const int settings[]={0,1,2,3,4,6,7,8,12,14,9,13,10,11};return settings[row+(home_phase>=HOME_PLAY)];}
-static int detail_source_index(int setting){return setting==9?0:setting==13?1:setting==10?2:setting==11?3:-1;}
-static int detail_editable(int setting){int source=detail_source_index(setting);return source>=0?tr3_source_ready[source]:setting==8?tr3_source_ready[0]:setting==1 || setting==2 || setting==3 || setting==4 || setting==6 || setting==12 || setting==14;}
+static int detail_rows(void){return home_phase>=HOME_PLAY?9:10+TR3_SOURCE_COUNT;}
+static int detail_setting(int row){static const int settings[]={0,1,2,3,4,6,7,8,12,14,9,10,11};return settings[row+(home_phase>=HOME_PLAY)];}
+static int detail_source_index(int setting){return setting>=9 && setting<=11?setting-9:-1;}
+static int detail_editable(int setting){int source=detail_source_index(setting);return source>=0?tr3_source_ready[source]:setting==8?tr3_source_ready[TR3_SOURCE_LEVEL]:setting==1 || setting==2 || setting==3 || setting==4 || setting==6 || setting==12 || setting==14;}
 static void detail_open(void){detail_screen=1;detail_age=0;detail_row=home_phase>=HOME_PLAY?0:1;}
 static void detail_tick(unsigned buttons){
  if(detail_age<16){detail_age++;if(home_phase>=HOME_PLAY)inventory_select_age=detail_age;return;}
